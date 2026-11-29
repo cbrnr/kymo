@@ -45,44 +45,16 @@ pub fn fit(
 
     // Per channel and pixel column, the lowest and highest value drawn there, in SI.
     let mut drawn: HashMap<ChannelId, Vec<(f64, f64)>> = HashMap::new();
-    for placed in &query.draw {
-        let tile = &placed.tile;
-        let key = tile.key();
-        let grid = recording.grid(key.block.grid);
-        let visible = samples_in(grid, &time);
-        let start = placed.samples.start.max(visible.start);
-        let end = placed.samples.end.min(visible.end);
-        if start >= end {
-            continue;
-        }
-        let first_sample = key.sample_range().start;
-        let bucket = key.level.bucket_len();
-        let items = (start - first_sample) / bucket..(end - first_sample).div_ceil(bucket);
-        for (row, &channel) in key.block.channels(grid).iter().enumerate() {
-            if !wanted.contains_key(&channel) {
-                continue;
-            }
-            let (gain, offset) = recording.channel(channel).tile_scaling();
-            let to_si = view.to_si(channel);
-            let si = |native: f64| (native * gain + offset) * to_si;
-            let columns = drawn
-                .entry(channel)
-                .or_insert_with(|| vec![(f64::INFINITY, f64::NEG_INFINITY); width]);
-            for valid in tile.valid() {
-                let lo = u64::from(valid.start).max(items.start);
-                let hi = u64::from(valid.end).min(items.end);
-                for item in lo..hi {
-                    // NaN drops out here: `min` and `max` return the other value.
-                    let (a, b) = extremes(tile, row, item as usize);
-                    let (a, b) = (si(a), si(b));
-                    let x = column(grid.time_of(first_sample + item * bucket));
-                    let (low, high) = &mut columns[x];
-                    *low = low.min(a.min(b));
-                    *high = high.max(a.max(b));
-                }
-            }
-        }
-    }
+    let want = |c: ChannelId| wanted.contains_key(&c);
+    visit_drawn(recording, view, query, want, |channel, t, low, high| {
+        let to_si = view.to_si(channel);
+        let columns = drawn
+            .entry(channel)
+            .or_insert_with(|| vec![(f64::INFINITY, f64::NEG_INFINITY); width]);
+        let (lo, hi) = &mut columns[column(t)];
+        *lo = lo.min(low * to_si);
+        *hi = hi.max(high * to_si);
+    });
 
     let mut deviations: HashMap<ScaleGroup, Vec<f64>> = HashMap::new();
     for (channel, mut items) in drawn {
@@ -107,6 +79,73 @@ pub fn fit(
             (amplitude.is_finite() && amplitude > 0.0).then_some((group, amplitude))
         })
         .collect()
+}
+
+/// Per channel `wanted` with anything drawn in the window of `view`, the lowest and
+/// highest physical value (in the channel's own unit) of what `query` draws there; NaN and
+/// gaps left out. Its cost grows with the screen's width per channel wanted.
+pub fn window_extremes(
+    recording: &Recording,
+    view: &ViewState,
+    query: &Query,
+    wanted: impl Fn(ChannelId) -> bool,
+) -> HashMap<ChannelId, (f64, f64)> {
+    let mut extremes: HashMap<ChannelId, (f64, f64)> = HashMap::new();
+    visit_drawn(recording, view, query, wanted, |channel, _, low, high| {
+        let (lo, hi) = extremes
+            .entry(channel)
+            .or_insert((f64::INFINITY, f64::NEG_INFINITY));
+        *lo = lo.min(low);
+        *hi = hi.max(high);
+    });
+    extremes.retain(|_, (lo, hi)| lo <= hi);
+    extremes
+}
+
+/// Calls `visit` with each item `query` draws of the channels `wanted` within the window of
+/// `view` (a sample, or a bucket when zoomed out): its channel, its time, and its low and
+/// high physical value in the channel's own unit. NaN may come as either end, where `min`
+/// and `max` drop it.
+fn visit_drawn(
+    recording: &Recording,
+    view: &ViewState,
+    query: &Query,
+    wanted: impl Fn(ChannelId) -> bool,
+    mut visit: impl FnMut(ChannelId, f64, f64, f64),
+) {
+    let time = view.time();
+    for placed in &query.draw {
+        let tile = &placed.tile;
+        let key = tile.key();
+        let grid = recording.grid(key.block.grid);
+        let visible = samples_in(grid, &time);
+        let start = placed.samples.start.max(visible.start);
+        let end = placed.samples.end.min(visible.end);
+        if start >= end {
+            continue;
+        }
+        let first_sample = key.sample_range().start;
+        let bucket = key.level.bucket_len();
+        let items = (start - first_sample) / bucket..(end - first_sample).div_ceil(bucket);
+        for (row, &channel) in key.block.channels(grid).iter().enumerate() {
+            if !wanted(channel) {
+                continue;
+            }
+            let (gain, offset) = recording.channel(channel).tile_scaling();
+            let physical = |native: f64| native * gain + offset;
+            for valid in tile.valid() {
+                let lo = u64::from(valid.start).max(items.start);
+                let hi = u64::from(valid.end).min(items.end);
+                for item in lo..hi {
+                    let (a, b) = extremes(tile, row, item as usize);
+                    let (a, b) = (physical(a), physical(b));
+                    // NaN drops out here: `min` and `max` return the other value.
+                    let t = grid.time_of(first_sample + item * bucket);
+                    visit(channel, t, a.min(b), a.max(b));
+                }
+            }
+        }
+    }
 }
 
 /// The low and high end of item `item` of row `row` in native units: a sample twice at

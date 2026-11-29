@@ -147,3 +147,26 @@ fn with_unit(number: String, unit: &str) -> String {
         format!("{number} {unit}")
     }
 }
+
+/// The edge of its row a trace has wholly left by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Above,
+    Below,
+}
+
+/// Which edge of its row a trace has left by when all it draws in the window, from `low`
+/// to `high`, lies beyond it: the row spans `baseline` ± `amplitude` (all in the
+/// channel's own unit). `None` while any of it is in the row, or without a finite scale.
+pub fn edge(baseline: f64, amplitude: f64, (low, high): (f64, f64)) -> Option<Edge> {
+    if !(baseline.is_finite() && amplitude.is_finite() && amplitude > 0.0) {
+        return None;
+    }
+    if low > baseline + amplitude {
+        Some(Edge::Above)
+    } else if high < baseline - amplitude {
+        Some(Edge::Below)
+    } else {
+        None
+    }
+}

@@ -2021,6 +2021,41 @@ fn rows_show_their_values() {
     assert!(rows.iter().all(|(_, v)| v.labels.is_empty()), "{rows:?}");
 }
 
+/// A trace whose window lies wholly beyond its row gets a marker at that edge: the
+/// generator's ramp, zoomed in at the start and scaled up, takes EEG centered on the whole
+/// recording out of its rows. Removing drift centers it on the window, back in its row.
+#[test]
+fn traces_beyond_their_row_are_marked_at_its_edge() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    assert!(viewer(&harness).edges().is_empty());
+    remove_eeg_drift(&mut harness, false);
+    for _ in 0..4 {
+        press(&mut harness, command(), Key::Equals);
+    }
+    let mut presses = 0;
+    while viewer(&harness).edges().is_empty() {
+        assert!(presses < 20, "no trace left its row");
+        press(&mut harness, command() | Modifiers::ALT, Key::Equals);
+        ready(&mut harness);
+        step_until(&mut harness, "the means", baselines_are_means);
+        presses += 1;
+    }
+    let view = viewer(&harness).view();
+    for (channel, _) in viewer(&harness).edges() {
+        assert!(!view.kind_of(*channel).is_stim() && !view.removes_drift(*channel));
+    }
+    remove_eeg_drift(&mut harness, true);
+    step_until(&mut harness, "the window means", baselines_are_means);
+    harness.run_steps(2);
+    assert!(
+        viewer(&harness).edges().is_empty(),
+        "{:?}",
+        viewer(&harness).edges()
+    );
+}
+
 /// Each channel of a type scaled each channel on its own has a scale bar (the photo sensor in
 /// mV and the temperature in °C by default, the EEG channels once ticked in their popup),
 /// and Settings' Restore Defaults puts the channel types back.

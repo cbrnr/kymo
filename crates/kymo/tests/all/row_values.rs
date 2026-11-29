@@ -1,7 +1,7 @@
 //! The values beside each row: round values in the scale bar's unit, the baseline alone
 //! far from 0, a zero line, and room for labels.
 
-use kymo::row_values::{RowLabel, RowValues, format_number, row_values};
+use kymo::row_values::{Edge, RowLabel, RowValues, edge, format_number, row_values};
 use proptest::prelude::*;
 
 fn label(offset: f64, text: &str) -> RowLabel {
@@ -83,6 +83,18 @@ fn low_rows_get_no_labels() {
 fn labels_keep_apart() {
     let values = row_values(0.0, 1.9, 1.0, "V", 1.0 / 3.0);
     assert_labels(&values, &[label(0.0, "0 V")]);
+}
+
+/// A trace leaves its row only when all it draws lies beyond one edge.
+#[test]
+fn the_edge_a_trace_left_by() {
+    // The row spans 4 to 6.
+    assert_eq!(edge(5.0, 1.0, (6.5, 9.0)), Some(Edge::Above));
+    assert_eq!(edge(5.0, 1.0, (1.0, 3.9)), Some(Edge::Below));
+    assert_eq!(edge(5.0, 1.0, (5.9, 9.0)), None);
+    assert_eq!(edge(5.0, 1.0, (0.0, 9.0)), None);
+    assert_eq!(edge(5.0, 0.0, (7.0, 9.0)), None);
+    assert_eq!(edge(f64::NAN, 1.0, (7.0, 9.0)), None);
 }
 
 #[test]

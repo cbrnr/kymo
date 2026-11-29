@@ -2,6 +2,7 @@
 //! and scrollbars, and the status line.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -25,7 +26,7 @@ use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
 use crate::render::{Frame, Scene, faded};
-use crate::row_values::{RowValues, row_values};
+use crate::row_values::{Edge, RowValues, edge, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::stim_annotations::{StimAnnotations, Update};
@@ -82,6 +83,9 @@ const SCALE_BAR_CAP: f32 = 6.0;
 const SCALE_BAR_GAP: f32 = 4.0;
 /// Points from the trace area's left edge to a row value's label, past its tick.
 const ROW_VALUE_GAP: f32 = 2.0;
+/// Half the width and the height, in points, of the marker at the edge a trace has left
+/// its row by.
+const EDGE_MARKER: (f32, f32) = (6.0, 7.0);
 /// How near an annotation's mark the pointer must be, in points, for the status line to
 /// name it; 1-pixel lines are hard to hit exactly.
 const POINTER_SLACK: f32 = 2.0;
@@ -230,6 +234,51 @@ fn draw_row_values(
     }
 }
 
+/// A triangle in the middle of a row's edge, pointing out of the row at `side`, where its
+/// trace has gone (see [`edge`]): in `color`, on a halo of the traces' background.
+fn draw_edge_marker(
+    painter: &egui::Painter,
+    traces: Rect,
+    height: f64,
+    slot: Slot,
+    side: Edge,
+    color: Color32,
+    visuals: &egui::Visuals,
+) {
+    let opacity = slot.opacity as f32;
+    let (half, tall) = EDGE_MARKER;
+    let x = traces.center().x;
+    let (tip, base) = match side {
+        Edge::Above => {
+            let top = traces.top() + (slot.top * height) as f32 + 1.0;
+            (top, top + tall)
+        }
+        Edge::Below => {
+            let bottom = traces.top() + ((slot.top + slot.height) * height) as f32 - 1.0;
+            (bottom, bottom - tall)
+        }
+    };
+    let triangle = |grow: f32| {
+        let dir = if base > tip { 1.0 } else { -1.0 };
+        vec![
+            pos2(x, tip - dir * grow),
+            pos2(x + half + grow, base + dir * grow / 2.0),
+            pos2(x - half - grow, base + dir * grow / 2.0),
+        ]
+    };
+    let halo = visuals.extreme_bg_color.gamma_multiply(opacity);
+    painter.add(egui::Shape::convex_polygon(
+        triangle(1.0),
+        halo,
+        Stroke::NONE,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        triangle(0.0),
+        color.gamma_multiply(opacity),
+        Stroke::NONE,
+    ));
+}
+
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
 pub struct Shown {
@@ -293,6 +342,8 @@ pub struct Viewer {
     /// The values beside each row of the last frame with absolute values (neither stim
     /// nor removing drift), top to bottom.
     row_values: Vec<(ChannelId, RowValues)>,
+    /// The rows of the last frame whose trace lay wholly beyond an edge, and which.
+    edges: Vec<(ChannelId, Edge)>,
     /// Where each scale group's bar was when the rows last set off.
     bars_from: Vec<(ScaleGroup, Rect)>,
     /// Whether the minimap is shown, its height in points as set, whether it shows signals,
@@ -386,6 +437,7 @@ impl Viewer {
             show_scale_bars: true,
             scale_bars: Vec::new(),
             row_values: Vec::new(),
+            edges: Vec::new(),
             bars_from: Vec::new(),
             show_minimap: false,
             minimap_height: minimap::DEFAULT_HEIGHT,
@@ -723,6 +775,12 @@ impl Viewer {
     /// [`crate::row_values`]): neither stim rows nor rows that remove drift, top to bottom.
     pub fn row_values(&self) -> &[(ChannelId, RowValues)] {
         &self.row_values
+    }
+
+    /// The rows of the last frame whose trace lay wholly above or below them over the
+    /// window (stim rows, clipped to theirs, never), top to bottom.
+    pub fn edges(&self) -> &[(ChannelId, Edge)] {
+        &self.edges
     }
 
     /// Draws channel types in the colors picked for them, the others in their defaults.
@@ -1576,6 +1634,23 @@ impl Viewer {
                 (c, slot, values)
             })
             .collect();
+        // Rows whose trace is wholly beyond an edge, for a marker there: only those with
+        // absolute values can be, as a window mean lies within what the window draws.
+        let absolute =
+            |c: ChannelId| !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c);
+        let shown: HashSet<ChannelId> = slots.iter().map(|&(c, _)| c).collect();
+        let extremes = scale::window_extremes(rec, &self.view, &query, |c| {
+            absolute(c) && shown.contains(&c)
+        });
+        let edges: Vec<_> = slots
+            .iter()
+            .filter(|&&(c, _)| absolute(c))
+            .filter_map(|&(c, slot)| {
+                let range = *extremes.get(&c)?;
+                let side = edge(self.baseline(c), self.view.channel_amplitude(c), range)?;
+                Some((c, slot, side))
+            })
+            .collect();
         let grid = painter.with_clip_rect(traces);
         let zero_color = visuals.widgets.noninteractive.bg_stroke.color;
         for (_, slot, values) in &values {
@@ -1621,6 +1696,11 @@ impl Viewer {
             Vec::new()
         };
         draw_row_values(&overlay, traces, area.height, &values, &small, visuals);
+        for &(channel, slot, side) in &edges {
+            let color = self.channel_color(channel, visuals);
+            draw_edge_marker(&overlay, traces, area.height, slot, side, color, visuals);
+        }
+        self.edges = edges.into_iter().map(|(c, _, side)| (c, side)).collect();
         self.row_values = values.into_iter().map(|(c, _, v)| (c, v)).collect();
         let label_width = self.draw_measurement(ui, id, &overlay, traces, size_px[0]);
         if let Some((channel, time)) = self.measure_start {
