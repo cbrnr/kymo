@@ -25,6 +25,7 @@ use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
 use crate::render::{Frame, Scene, faded};
+use crate::row_values::{RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::stim_annotations::{StimAnnotations, Update};
@@ -79,6 +80,8 @@ const LABEL_PLATE_ALPHA: f32 = 0.85;
 const SCALE_BAR_INSET: f32 = 10.0;
 const SCALE_BAR_CAP: f32 = 6.0;
 const SCALE_BAR_GAP: f32 = 4.0;
+/// Points from the trace area's left edge to a row value's label, past its tick.
+const ROW_VALUE_GAP: f32 = 2.0;
 /// How near an annotation's mark the pointer must be, in points, for the status line to
 /// name it; 1-pixel lines are hard to hit exactly.
 const POINTER_SLACK: f32 = 2.0;
@@ -189,6 +192,44 @@ pub struct StatusLine {
     pub widest_range: String,
 }
 
+/// Each row's values (see [`crate::row_values`]) at the left edge of `traces`, `height`
+/// points high: a tick, then the label on a plate of the background, as scale bars have,
+/// in the weak text color the time axis has.
+fn draw_row_values(
+    painter: &egui::Painter,
+    traces: Rect,
+    height: f64,
+    rows: &[(ChannelId, Slot, RowValues)],
+    font: &FontId,
+    visuals: &egui::Visuals,
+) {
+    let ppp = painter.ctx().pixels_per_point();
+    let plate = visuals.extreme_bg_color.gamma_multiply(LABEL_PLATE_ALPHA);
+    for (_, slot, values) in rows {
+        let opacity = slot.opacity as f32;
+        let color = visuals.weak_text_color().gamma_multiply(opacity);
+        for label in &values.labels {
+            let y = (slot.center() - label.offset * slot.height / 2.0) * height;
+            let y = traces.top() + y as f32;
+            let tick = (y * ppp).round() / ppp + 0.5 / ppp;
+            painter.hline(
+                traces.left()..=traces.left() + TICK,
+                tick,
+                (1.0 / ppp, color),
+            );
+            let galley = painter.layout_no_wrap(label.text.clone(), font.clone(), color);
+            let pos = pos2(
+                traces.left() + TICK + ROW_VALUE_GAP,
+                y - galley.size().y / 2.0,
+            );
+            let rect =
+                Rect::from_min_size(pos, galley.size()).expand2(vec2(LABEL_PLATE_MARGIN, 0.0));
+            painter.rect_filled(rect, 2.0, plate.gamma_multiply(opacity));
+            painter.galley(pos, galley, color);
+        }
+    }
+}
+
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
 pub struct Shown {
@@ -249,6 +290,8 @@ pub struct Viewer {
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
+    /// The values beside each row of the last frame but stim rows, top to bottom.
+    row_values: Vec<(ChannelId, RowValues)>,
     /// Where each scale group's bar was when the rows last set off.
     bars_from: Vec<(ScaleGroup, Rect)>,
     /// Whether the minimap is shown, its height in points as set, whether it shows signals,
@@ -341,6 +384,7 @@ impl Viewer {
             antialias: false,
             show_scale_bars: true,
             scale_bars: Vec::new(),
+            row_values: Vec::new(),
             bars_from: Vec::new(),
             show_minimap: false,
             minimap_height: minimap::DEFAULT_HEIGHT,
@@ -672,6 +716,12 @@ impl Viewer {
     /// label), in points.
     pub fn scale_bars(&self) -> &[(ScaleBar, Rect)] {
         &self.scale_bars
+    }
+
+    /// The values beside each row of the last frame (see [`crate::row_values`]), stim rows
+    /// left out, top to bottom.
+    pub fn row_values(&self) -> &[(ChannelId, RowValues)] {
+        &self.row_values
     }
 
     /// Draws channel types in the colors picked for them, the others in their defaults.
@@ -1505,6 +1555,37 @@ impl Viewer {
             row.color = faded(rgba(self.channel_color(row.channel, visuals)), slot.opacity);
             row.baseline = self.baseline(row.channel);
         }
+        // What each row spans, and a line where 0 falls in rows centered on the whole
+        // recording, under the traces as the grid is.
+        let label_height = f64::from(painter.ctx().fonts_mut(|f| f.row_height(&small)));
+        let values: Vec<_> = slots
+            .iter()
+            .filter(|(c, _)| !self.view.kind_of(*c).is_stim())
+            .map(|&(c, slot)| {
+                let (unit, factor) = reading_unit(rec, &self.view, c);
+                let row_height = slot.height * area.height;
+                let room = label_height / row_height.max(f64::MIN_POSITIVE);
+                let values = row_values(
+                    self.baseline(c),
+                    self.view.channel_amplitude(c),
+                    factor,
+                    &unit,
+                    room,
+                    self.view.follows_drift(c),
+                );
+                (c, slot, values)
+            })
+            .collect();
+        let grid = painter.with_clip_rect(traces);
+        let zero_color = visuals.widgets.noninteractive.bg_stroke.color;
+        for (_, slot, values) in &values {
+            if let Some(zero) = values.zero {
+                let y = (slot.center() - zero * slot.height / 2.0) * area.height;
+                let y = ((traces.top() + y as f32) * ppp).round() / ppp + 0.5 / ppp;
+                let color = zero_color.gamma_multiply(slot.opacity as f32);
+                grid.hline(traces.x_range(), y, (1.0 / ppp, color));
+            }
+        }
         let frame = Frame::new(rec, &scene, &query);
         gpu.paint(&painter, traces, frame, self.serial);
         if let Some(error) = gpu.error() {
@@ -1539,6 +1620,8 @@ impl Viewer {
         } else {
             Vec::new()
         };
+        draw_row_values(&overlay, traces, area.height, &values, &small, visuals);
+        self.row_values = values.into_iter().map(|(c, _, v)| (c, v)).collect();
         let label_width = self.draw_measurement(ui, id, &overlay, traces, size_px[0]);
         if let Some((channel, time)) = self.measure_start {
             let visuals = ui.visuals();

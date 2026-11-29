@@ -1971,6 +1971,54 @@ fn follow_drift_centers_only_the_types_ticked() {
     assert!(viewer(&harness).baseline(temp) > 10.0);
 }
 
+/// Rows tall enough show their values in their scale bar's unit, the temperature's as they
+/// are; rows centered on the whole recording get a zero line where 0 falls in them, those
+/// following drift none; stim rows nothing, and rows too low no labels.
+#[test]
+fn rows_show_their_values() {
+    let file = TempFile::preset("bvrf-int16");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    step_until(&mut harness, "the means", baselines_are_means);
+    harness.run_steps(2);
+    let values = |harness: &Harness<'_, KymoApp>, name: &str| {
+        let channel = channel_named(harness, name);
+        viewer(harness)
+            .row_values()
+            .iter()
+            .find(|(c, _)| *c == channel)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    let temp = values(&harness, "Temp");
+    assert!(temp.labels[0].text.ends_with(" \u{b0}C"), "{temp:?}");
+    // 25 °C or so: read as it is.
+    let top: f64 = temp.labels[0]
+        .text
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(top > 10.0, "{temp:?}");
+    assert_eq!(temp.zero, None);
+    let photo = values(&harness, "Photo_AUX1");
+    assert!(photo.zero.is_some(), "{photo:?}");
+    let fz = values(&harness, "Fz");
+    assert!(!fz.labels.is_empty() && fz.zero.is_none(), "{fz:?}");
+    let view = viewer(&harness).view();
+    let rows = viewer(&harness).row_values();
+    assert!(rows.iter().all(|(c, _)| !view.kind_of(*c).is_stim()));
+
+    // A window too low for three labels a row.
+    let mut low = screenshot_window_sized(file.path(), egui::vec2(1200.0, 260.0));
+    ready(&mut low);
+    low.run_steps(2);
+    let rows = viewer(&low).row_values();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|(_, v)| v.labels.is_empty()), "{rows:?}");
+}
+
 /// Each channel of a type scaled each channel on its own has a scale bar (the photo sensor in
 /// mV and the temperature in °C by default, the EEG channels once ticked in their popup),
 /// and Settings' Restore Defaults puts the channel types back.
