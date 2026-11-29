@@ -57,7 +57,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(Settings::load(Some(&Memory::default())), defaults);
 }
 
-/// The default per-type settings with DC removal off for `no_dc`, scaling each channel on
+/// The default per-type settings with Remove Drift off for `no_dc`, scaling each channel on
 /// its own flipped for `flipped` and the colors `picked`.
 fn types(
     no_dc: &[ChannelKind],
@@ -66,7 +66,7 @@ fn types(
 ) -> TypeSettings {
     let mut types = TypeSettings::default();
     for kind in no_dc {
-        types.set_remove_dc(kind, false);
+        types.set_remove_drift(kind, false);
     }
     for kind in flipped {
         let own = types.own_scale(kind);
@@ -90,7 +90,6 @@ fn saved_settings_read_back() {
         minimap: true,
         minimap_height: 80.5,
         minimap_signals: false,
-        remove_dc: false,
         types: types(
             &[
                 ChannelKind::EEG,
@@ -123,7 +122,7 @@ fn saved_settings_read_back() {
     assert_eq!(Settings::load(Some(&storage)), settings);
     // The types by name, a type kymo doesn't know as first given.
     let loaded = Settings::load(Some(&storage)).types;
-    assert!(!loaded.remove_dc(&ChannelKind::named("GAZE")));
+    assert!(!loaded.remove_drift(&ChannelKind::named("GAZE")));
     let names: Vec<&str> = loaded.entries().map(|t| t.name.as_str()).collect();
     assert!(
         names.contains(&"Gaze") && names.contains(&"tab\there"),
@@ -171,7 +170,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
         minimap: true,
         minimap_height: 80.5,
         minimap_signals: false,
-        remove_dc: false,
         types: types(
             &[ChannelKind::EEG],
             &[ChannelKind::MISC],
@@ -249,13 +247,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
-            "kymo.remove_dc",
-            Settings {
-                remove_dc: defaults.remove_dc,
-                ..saved.clone()
-            },
-        ),
-        (
             "kymo.auto_scale_on_open",
             Settings {
                 auto_scale_on_open: defaults.auto_scale_on_open,
@@ -323,7 +314,6 @@ fn values_out_of_range_are_clamped() {
         minimap: false,
         minimap_height: 1.0,
         minimap_signals: true,
-        remove_dc: true,
         types: TypeSettings::default(),
         auto_scale_on_open: false,
         theme: Theme::System,
@@ -551,10 +541,9 @@ fn recent_recordings_are_kept_in_storage() {
     assert_eq!(Recent::load(Some(&storage)).paths().len(), 1);
 }
 
-/// DC removal centers brain signals, EOG, ECG, EMG and respiration, not misc, other
+/// Brain signals, EOG, ECG and EMG remove drift, not respiration, misc, other
 /// biological signals, MNE's other types and types kymo doesn't know (and never stim);
-/// misc, other biological signals, respiration and those others are scaled each channel on
-/// its own.
+/// those are centered on the whole recording and scaled each channel on its own.
 #[test]
 fn per_type_defaults() {
     use crate::kinds::*;
@@ -574,26 +563,26 @@ fn per_type_defaults() {
         Dbs,
     ];
     for kind in &shared {
-        assert!(types.remove_dc(kind), "{kind:?}");
+        assert!(types.remove_drift(kind), "{kind:?}");
         assert!(!types.own_scale(kind), "{kind:?}");
     }
-    assert!(types.remove_dc(&Resp) && types.own_scale(&Resp));
     for kind in [
+        Resp,
         Misc,
         Bio,
         named("SaO2"),
         named("Temperature"),
         named("Gaze"),
     ] {
-        assert!(!types.remove_dc(&kind), "{kind:?}");
+        assert!(!types.remove_drift(&kind), "{kind:?}");
         assert!(types.own_scale(&kind), "{kind:?}");
     }
-    assert!(!types.remove_dc(&Stim) && !types.own_scale(&Stim));
+    assert!(!types.remove_drift(&Stim) && !types.own_scale(&Stim));
     // Ticked, stim stays as it is.
     let mut ticked = TypeSettings::default();
-    ticked.set_remove_dc(&Stim, true);
+    ticked.set_remove_drift(&Stim, true);
     ticked.set_own_scale(&Stim, true);
-    assert!(!ticked.remove_dc(&Stim) && !ticked.own_scale(&Stim));
+    assert!(!ticked.remove_drift(&Stim) && !ticked.own_scale(&Stim));
 }
 
 /// Settings per type kept before types were names, a key per setting and type by MNE's
@@ -616,11 +605,11 @@ fn old_per_type_keys_are_read_once() {
         types.color(&ChannelKind::EOG),
         Some(Color32::from_rgb(10, 11, 12))
     );
-    assert!(!types.remove_dc(&ChannelKind::EEG));
+    assert!(!types.remove_drift(&ChannelKind::EEG));
     assert!(types.own_scale(&ChannelKind::REF_MEG));
     // As they start: nothing set.
     assert!(types.own_scale(&ChannelKind::MISC));
-    assert!(!types.remove_dc(&ChannelKind::BIO));
+    assert!(!types.remove_drift(&ChannelKind::BIO));
     assert_eq!(types.entries().count(), 3);
     loaded.save(&mut storage);
     assert!(storage.0.keys().all(|k| !k.starts_with("kymo.color.")));
@@ -631,8 +620,21 @@ fn old_per_type_keys_are_read_once() {
     assert!(
         Settings::load(Some(&storage))
             .types
-            .remove_dc(&ChannelKind::EOG)
+            .remove_drift(&ChannelKind::EOG)
     );
+}
+
+/// The global Remove DC switch, gone since each type alone decides whether it follows
+/// drift: a stored one changes nothing, and saving removes it.
+#[test]
+fn the_old_global_remove_dc_is_ignored_and_removed() {
+    let mut storage = Memory::default();
+    storage.set_string("kymo.remove_dc", "false".into());
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded, Settings::default());
+    assert!(loaded.types.remove_drift(&ChannelKind::EEG));
+    loaded.save(&mut storage);
+    assert!(!storage.0.contains_key("kymo.remove_dc"));
 }
 
 #[test]
@@ -647,13 +649,13 @@ fn channel_types_skip_unreadable_lines_and_values() {
     let types = Settings::load(Some(&storage)).types;
     let gaze = ChannelKind::named("gaze");
     assert_eq!(types.color(&gaze), Some(Color32::from_rgb(0, 0, 255)));
-    assert!(types.remove_dc(&gaze));
+    assert!(types.remove_drift(&gaze));
     assert!(types.own_scale(&gaze));
-    assert!(!types.remove_dc(&ChannelKind::ECG));
+    assert!(!types.remove_drift(&ChannelKind::ECG));
     assert!(!types.own_scale(&ChannelKind::ECG));
     let pupil = ChannelKind::named("Pupil");
     assert_eq!(types.color(&pupil), None);
-    assert!(!types.remove_dc(&pupil) && types.own_scale(&pupil));
+    assert!(!types.remove_drift(&pupil) && types.own_scale(&pupil));
     let names: Vec<&str> = types.entries().map(|t| t.name.as_str()).collect();
     assert_eq!(names.len(), 3, "{names:?}");
 }
@@ -671,7 +673,7 @@ proptest! {
         for (name, color, dc, own) in &set {
             let kind = ChannelKind::named(name);
             types.set_color(&kind, color.map(|[r, g, b]| Color32::from_rgb(r, g, b)));
-            types.set_remove_dc(&kind, *dc);
+            types.set_remove_drift(&kind, *dc);
             types.set_own_scale(&kind, *own);
         }
         let settings = Settings { types, ..Settings::default() };

@@ -1,4 +1,4 @@
-//! The min/max pyramid of one grid, and the block sums for DC removal.
+//! The min/max pyramid of one grid, and the block sums for window means.
 //!
 //! Level `L ≥ 1` holds the minimum and maximum of every bucket of `32 · 4^(L-1)` samples,
 //! in the grid's native type, over present samples only: gaps never count, and a bucket that
@@ -73,7 +73,7 @@ pub trait PyramidStorage: Send + Sync {
     fn changes(&self, row: usize) -> Vec<Change>;
 }
 
-/// A channel's native values summed over the present samples of a block (for DC removal),
+/// A channel's native values summed over the present samples of a block (for window means),
 /// missing ones left out and counted: a float channel's missing samples (GDF's, XDF's) are
 /// NaN, and values beyond float32's range are infinite, which the renderer skips as well.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -30,8 +30,8 @@ pub struct Row {
     pub height: f64,
     /// Pixels per physical unit; larger values are drawn higher.
     pub px_per_unit: f64,
-    /// The physical value drawn at `center`: the channel's DC value with DC removal on,
-    /// otherwise 0.
+    /// The physical value drawn at `center`: the channel's mean over the window or the whole
+    /// recording (see `Viewer::baseline`), 0 for stim channels.
     pub baseline: f64,
     /// Premultiplied RGBA, written as given.
     pub color: [f32; 4],
@@ -59,7 +59,7 @@ pub struct Scene {
 
 impl Scene {
     /// The visible rows of `view` in a trace area of `size` physical pixels, all in
-    /// `color`, without DC removal. As in MNE, a channel's amplitude fills half a row:
+    /// `color`, with a baseline of 0. As in MNE, a channel's amplitude fills half a row:
     /// ±amplitude spans the row.
     pub fn from_view(view: &ViewState, size: [u32; 2], color: [f32; 4]) -> Scene {
         let rows = view.rows() as f64;

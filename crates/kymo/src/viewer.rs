@@ -2,6 +2,7 @@
 //! and scrollbars, and the status line.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -25,11 +26,13 @@ use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
 use crate::render::{Frame, Scene, faded};
+use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock};
+use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
     AnnotationPanel, DescriptionField, HeaderSource, description_field_id, header_panel,
@@ -74,13 +77,16 @@ const ANNOTATION_LABEL_GAP: f32 = 8.0;
 /// [`ANNOTATION_LABEL_PAD`], so the onset's line shows), and its opacity.
 const LABEL_PLATE_MARGIN: f32 = 2.0;
 const LABEL_PLATE_ALPHA: f32 = 0.85;
-/// The label of the status line's DC removal chip.
-pub const DC_CHIP: &str = "DC";
 /// A scale bar: its distance from the traces' right edge, its end caps' width, and the gap
 /// to its label, in points.
 const SCALE_BAR_INSET: f32 = 10.0;
 const SCALE_BAR_CAP: f32 = 6.0;
 const SCALE_BAR_GAP: f32 = 4.0;
+/// Points from the trace area's left edge to a row value's label, past its tick.
+const ROW_VALUE_GAP: f32 = 2.0;
+/// Half the width and the height, in points, of the marker at the edge a trace has left
+/// its row by.
+const EDGE_MARKER: (f32, f32) = (6.0, 7.0);
 /// How near an annotation's mark the pointer must be, in points, for the status line to
 /// name it; 1-pixel lines are hard to hit exactly.
 const POINTER_SLACK: f32 = 2.0;
@@ -191,11 +197,98 @@ pub struct StatusLine {
     pub widest_range: String,
 }
 
+/// Each row's values (see [`crate::row_values`]) at the left edge of `traces`, `height`
+/// points high: a tick, then the label on a plate of the background, as scale bars have,
+/// in the weak text color the time axis has.
+fn draw_row_values(
+    painter: &egui::Painter,
+    traces: Rect,
+    height: f64,
+    rows: &[(ChannelId, Slot, RowValues)],
+    font: &FontId,
+    visuals: &egui::Visuals,
+) {
+    let ppp = painter.ctx().pixels_per_point();
+    let plate = visuals.extreme_bg_color.gamma_multiply(LABEL_PLATE_ALPHA);
+    for (_, slot, values) in rows {
+        let opacity = slot.opacity as f32;
+        let color = visuals.weak_text_color().gamma_multiply(opacity);
+        for label in &values.labels {
+            let y = (slot.center() - label.offset * slot.height / 2.0) * height;
+            let y = traces.top() + y as f32;
+            let tick = (y * ppp).round() / ppp + 0.5 / ppp;
+            painter.hline(
+                traces.left()..=traces.left() + TICK,
+                tick,
+                (1.0 / ppp, color),
+            );
+            let galley = painter.layout_no_wrap(label.text.clone(), font.clone(), color);
+            let pos = pos2(
+                traces.left() + TICK + ROW_VALUE_GAP,
+                y - galley.size().y / 2.0,
+            );
+            let rect =
+                Rect::from_min_size(pos, galley.size()).expand2(vec2(LABEL_PLATE_MARGIN, 0.0));
+            painter.rect_filled(rect, 2.0, plate.gamma_multiply(opacity));
+            painter.galley(pos, galley, color);
+        }
+    }
+}
+
+/// A triangle in the middle of a row's edge, pointing out of the row at `side`, where its
+/// trace has gone (see [`edge`]): in `color`, on a halo of the traces' background.
+fn draw_edge_marker(
+    painter: &egui::Painter,
+    traces: Rect,
+    height: f64,
+    slot: Slot,
+    side: Edge,
+    color: Color32,
+    visuals: &egui::Visuals,
+) {
+    let opacity = slot.opacity as f32;
+    let (half, tall) = EDGE_MARKER;
+    let x = traces.center().x;
+    let (tip, base) = match side {
+        Edge::Above => {
+            let top = traces.top() + (slot.top * height) as f32 + 1.0;
+            (top, top + tall)
+        }
+        Edge::Below => {
+            let bottom = traces.top() + ((slot.top + slot.height) * height) as f32 - 1.0;
+            (bottom, bottom - tall)
+        }
+    };
+    let triangle = |grow: f32| {
+        let dir = if base > tip { 1.0 } else { -1.0 };
+        vec![
+            pos2(x, tip - dir * grow),
+            pos2(x + half + grow, base + dir * grow / 2.0),
+            pos2(x - half - grow, base + dir * grow / 2.0),
+        ]
+    };
+    let halo = visuals.extreme_bg_color.gamma_multiply(opacity);
+    painter.add(egui::Shape::convex_polygon(
+        triangle(1.0),
+        halo,
+        Stroke::NONE,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        triangle(0.0),
+        color.gamma_multiply(opacity),
+        Stroke::NONE,
+    ));
+}
+
+/// What a row's values come from: its baseline, amplitude and label room (as bits) and
+/// the channel types' revision, as the unit follows the type.
+type RowValuesKey = (u64, u64, u64, u64);
+
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
 pub struct Shown {
-    /// An action the app performs, as it changes a setting: the DC chip's
-    /// [`Action::ToggleDc`], the range's [`Action::GoToTime`], the format's
+    /// An action the app performs, as it changes a setting: the range's
+    /// [`Action::GoToTime`], the format's
     /// [`Action::RecordingInfo`].
     pub action: Option<Action>,
     /// Whether a type's popup asked for the Channel Types window.
@@ -251,6 +344,16 @@ pub struct Viewer {
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
+    /// The values beside each row of the last frame with absolute values (neither stim
+    /// nor removing drift), top to bottom.
+    row_values: Vec<(ChannelId, RowValues)>,
+    /// Each row's values as last worked out, with what they came from (see
+    /// [`RowValuesKey`]): they change only with the scale, a baseline or the row's height.
+    row_values_cache: HashMap<ChannelId, (RowValuesKey, RowValues)>,
+    /// The rows of the last frame whose trace lay wholly beyond an edge, and which.
+    edges: Vec<(ChannelId, Edge)>,
+    /// The dotted grid lines' pattern, made at the first frame.
+    dots: Option<egui::TextureHandle>,
     /// Where each scale group's bar was when the rows last set off.
     bars_from: Vec<(ScaleGroup, Rect)>,
     /// Whether the minimap is shown, its height in points as set, whether it shows signals,
@@ -343,6 +446,10 @@ impl Viewer {
             antialias: false,
             show_scale_bars: true,
             scale_bars: Vec::new(),
+            row_values: Vec::new(),
+            row_values_cache: HashMap::new(),
+            edges: Vec::new(),
+            dots: None,
             bars_from: Vec::new(),
             show_minimap: false,
             minimap_height: minimap::DEFAULT_HEIGHT,
@@ -609,7 +716,7 @@ impl Viewer {
     }
 
     /// Whether the last frame was final: every tile it wanted, and each row centered on
-    /// its window's mean where DC removal applies.
+    /// its baseline (see [`Viewer::baseline`]).
     pub fn settled(&self) -> bool {
         self.complete() && !self.means_pending
     }
@@ -647,11 +754,6 @@ impl Viewer {
         self.antialias = on;
     }
 
-    /// Whether traces are centered on their window means (DC removal), from now on.
-    pub fn set_remove_dc(&mut self, on: bool) {
-        self.view.set_dc_removed(on);
-    }
-
     /// Whether scale bars are drawn from the next frame on.
     pub fn set_scale_bars(&mut self, on: bool) {
         self.show_scale_bars = on;
@@ -681,8 +783,20 @@ impl Viewer {
         &self.scale_bars
     }
 
+    /// The values beside each row of the last frame with absolute values (see
+    /// [`crate::row_values`]): neither stim rows nor rows that remove drift, top to bottom.
+    pub fn row_values(&self) -> &[(ChannelId, RowValues)] {
+        &self.row_values
+    }
+
+    /// The rows of the last frame whose trace lay wholly above or below them over the
+    /// window (stim rows, clipped to theirs, never), top to bottom.
+    pub fn edges(&self) -> &[(ChannelId, Edge)] {
+        &self.edges
+    }
+
     /// Draws channel types in the colors picked for them, the others in their defaults.
-    /// Which types DC removal centers and which are scaled each channel on its own, from now
+    /// Which types remove drift and which are scaled each channel on its own, from now
     /// on.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.view.set_type_settings(types.clone());
@@ -704,13 +818,25 @@ impl Viewer {
     }
 
     /// The physical value drawn at the middle of `channel`'s row: its mean over the window
-    /// where DC removal centers it (the last one computed, 0 until there is one; see
-    /// [`ViewState::dc_applies`]), otherwise 0. Always 0 for stim channels.
+    /// where it removes drift (see [`ViewState::removes_drift`]), otherwise
+    /// over the whole recording (over the window until the build has ended); the last one
+    /// computed, 0 until there is one. Always 0 for stim channels.
     pub fn baseline(&self, channel: ChannelId) -> f64 {
-        if !self.view.dc_applies(channel) {
+        if self.view.kind_of(channel).is_stim() {
             return 0.0;
         }
         self.service().mean(channel).map_or(0.0, |m| m.value)
+    }
+
+    /// What readings of `channel` are measured from: its window mean where its type removes
+    /// drift, as MNE reads DC-removed traces; otherwise 0, so values read as they are (a
+    /// temperature, a pressure).
+    pub fn reading_baseline(&self, channel: ChannelId) -> f64 {
+        if self.view.removes_drift(channel) {
+            self.baseline(channel)
+        } else {
+            0.0
+        }
     }
 
     /// Applies a view action.
@@ -957,7 +1083,6 @@ impl Viewer {
             self.selected = None;
         }
         let mut relabel = None;
-        let mut toggle_dc = false;
         let mut go_to = false;
         let mut info = false;
         let mut channel_types = false;
@@ -973,15 +1098,6 @@ impl Viewer {
                 }
                 ui.label(&self.status.left);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    // What changes the traces, always in sight and a click away.
-                    let shortcut = Keymap::chord(Action::ToggleDc)
-                        .map(|c| format!(" ({})", c.display(keymap.platform())))
-                        .unwrap_or_default();
-                    let dc =
-                        status::chip(ui, self.view.dc_removed(), DC_CHIP).on_hover_text(format!(
-                            "Remove DC{shortcut}: center each trace on its mean over the window"
-                        ));
-                    toggle_dc = dc.clicked();
                     go_to = self.range_button(ui, keymap).clicked();
                     ui.label(&self.status.right);
                 });
@@ -1054,7 +1170,7 @@ impl Viewer {
         } else if minimap.hide {
             Some(Action::ToggleMinimap)
         } else {
-            toggle_dc.then_some(Action::ToggleDc)
+            None
         };
         let types = (self.types != types_before).then(|| {
             self.view.set_type_settings(self.types.clone());
@@ -1138,7 +1254,7 @@ impl Viewer {
                     let view = self.view.tile_view(self.width_px.max(1));
                     let (unit, factor) = reading_unit(rec, &self.view, id);
                     let reading = readout::read(rec, service.cache(), &view, id, time).map(|r| {
-                        let r = r.relative_to(self.baseline(id)).scaled(factor);
+                        let r = r.relative_to(self.reading_baseline(id)).scaled(factor);
                         status::reading_text(r, &unit)
                     });
                     (info.name.as_str(), reading)
@@ -1371,13 +1487,11 @@ impl Viewer {
         if let Some((generation, keys)) = self.view.request(rec, size_px[0], budget) {
             service.submit(generation, keys);
         }
-        if let Some(windows) = self.view.dc_request(rec) {
+        let whole = service.progress().complete;
+        if let Some(windows) = self.view.mean_request(rec, whole) {
             service.request_means(windows);
         }
-        self.means_pending = self
-            .view
-            .dc_windows()
-            .is_some_and(|windows| !service.means_done(windows));
+        self.means_pending = !service.means_done(self.view.mean_windows());
         let visuals = ui.visuals();
         let painter = ui.painter_at(traces.union(names).union(axis_rect));
         painter.rect_filled(traces, 0.0, visuals.extreme_bg_color);
@@ -1389,10 +1503,16 @@ impl Viewer {
                 .size()
                 .x
         });
+        // Dotted, so they don't read as annotation onsets or measurement edges.
+        let dots = self
+            .dots
+            .get_or_insert_with(|| dotted::texture(ui.ctx()))
+            .id();
+        let mut time_lines = Dots::new(traces, ppp, dots);
         for tick in axis::ticks(self.view.time(), area.width, f64::from(widest + LABEL_GAP)) {
             let x = traces.left() + self.view.x_at(tick.time, area.width) as f32;
+            time_lines.vline(x, traces.y_range(), grid_color);
             let x = (x * ppp).round() / ppp + 0.5 / ppp;
-            painter.vline(x, traces.y_range(), (1.0 / ppp, grid_color));
             painter.vline(
                 x,
                 axis_rect.top()..=axis_rect.top() + TICK,
@@ -1409,6 +1529,7 @@ impl Viewer {
                 label_color,
             );
         }
+        painter.add(time_lines.into_shape());
 
         // Rows on their way to new places are drawn there, those going too (from the
         // tiles they had), with what goes with them: annotations of their channels, scale
@@ -1512,6 +1633,76 @@ impl Viewer {
             row.color = faded(rgba(self.channel_color(row.channel, visuals)), slot.opacity);
             row.baseline = self.baseline(row.channel);
         }
+        // What each row with absolute values spans, and a line where 0 falls in it, under
+        // the traces as the grid is.
+        let label_height = f64::from(painter.ctx().fonts_mut(|f| f.row_height(&small)));
+        // Each row with absolute values once: its slot, baseline (as the scene has it) and
+        // amplitude.
+        let absolute: Vec<(ChannelId, Slot, f64, f64)> = scene
+            .rows
+            .iter()
+            .zip(&slots)
+            .filter(|(row, _)| {
+                let c = row.channel;
+                !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c)
+            })
+            .map(|(row, &(c, slot))| (c, slot, row.baseline, self.view.channel_amplitude(c)))
+            .collect();
+        let revision = self.view.kinds_revision();
+        let mut cache = std::mem::take(&mut self.row_values_cache);
+        let values: Vec<_> = absolute
+            .iter()
+            .map(|&(c, slot, baseline, amplitude)| {
+                let room = label_height / (slot.height * area.height).max(f64::MIN_POSITIVE);
+                let key = (
+                    baseline.to_bits(),
+                    amplitude.to_bits(),
+                    room.to_bits(),
+                    revision,
+                );
+                if let Some((cached, values)) = cache.get(&c)
+                    && *cached == key
+                {
+                    return (c, slot, values.clone());
+                }
+                // The unit only for rows with room for labels: a zero line's place is the
+                // same in any.
+                let values = if room <= MAX_LABEL_ROOM {
+                    let (unit, factor) = reading_unit(rec, &self.view, c);
+                    row_values(baseline, amplitude, factor, &unit, room)
+                } else {
+                    row_values(baseline, amplitude, 1.0, "", room)
+                };
+                cache.insert(c, (key, values.clone()));
+                (c, slot, values)
+            })
+            .collect();
+        // Rows gone from the screen leave the cache, so it stays as large as the screen.
+        cache.retain(|c, _| absolute.iter().any(|&(a, ..)| a == *c));
+        self.row_values_cache = cache;
+        // Rows whose trace is wholly beyond an edge, for a marker there: only those with
+        // absolute values can be, as a window mean lies within what the window draws.
+        let rows: HashMap<ChannelId, (f64, f64)> = absolute
+            .iter()
+            .map(|&(c, _, baseline, amplitude)| (c, (baseline, amplitude)))
+            .collect();
+        let sides = scale::window_edges(rec, &self.view, &query, &rows);
+        let edges: Vec<_> = absolute
+            .iter()
+            .filter_map(|&(c, slot, _, _)| Some((c, slot, *sides.get(&c)?)))
+            .collect();
+        let grid = painter.with_clip_rect(traces);
+        // Dotted, so a zero line never reads as a flat trace.
+        let zero_color = visuals.widgets.noninteractive.bg_stroke.color;
+        let mut zero_lines = Dots::new(traces, ppp, dots);
+        for (_, slot, values) in &values {
+            if let Some(zero) = values.zero {
+                let y = (slot.center() - zero * slot.height / 2.0) * area.height;
+                let color = zero_color.gamma_multiply(slot.opacity as f32);
+                zero_lines.hline(traces.top() + y as f32, traces.x_range(), color);
+            }
+        }
+        grid.add(zero_lines.into_shape());
         let frame = Frame::new(rec, &scene, &query);
         gpu.paint(&painter, traces, frame, self.serial);
         if let Some(error) = gpu.error() {
@@ -1546,6 +1737,13 @@ impl Viewer {
         } else {
             Vec::new()
         };
+        draw_row_values(&overlay, traces, area.height, &values, &small, visuals);
+        for &(channel, slot, side) in &edges {
+            let color = self.channel_color(channel, visuals);
+            draw_edge_marker(&overlay, traces, area.height, slot, side, color, visuals);
+        }
+        self.edges = edges.into_iter().map(|(c, _, side)| (c, side)).collect();
+        self.row_values = values.into_iter().map(|(c, _, v)| (c, v)).collect();
         let label_width = self.draw_measurement(ui, id, &overlay, traces, size_px[0]);
         if let Some((channel, time)) = self.measure_start {
             let visuals = ui.visuals();
@@ -1763,7 +1961,7 @@ impl Viewer {
         let view = self.view.tile_view(width_px);
         let (unit, factor) = reading_unit(rec, &self.view, channel);
         let Some(reading) = readout::read(rec, self.service().cache(), &view, channel, time)
-            .map(|r| r.relative_to(self.baseline(channel)).scaled(factor))
+            .map(|r| r.relative_to(self.reading_baseline(channel)).scaled(factor))
         else {
             return;
         };
@@ -1831,13 +2029,12 @@ impl Viewer {
 
     /// The measurement in full for the status line and screen readers: its channel, the
     /// ends' times, the interval with its samples, and the readings at both ends as the
-    /// status line reads them (measured from the window's mean with DC removal, in the
-    /// scale bar's unit) with their difference.
+    /// status line reads them (see [`Viewer::reading_baseline`], in the scale bar's unit) with their difference.
     fn measurement_details(&self, m: Measurement, span: &Span) -> String {
         let rec = &self.document.recording;
         let view = self.view.tile_view(self.width_px.max(1));
         let (unit, factor) = reading_unit(rec, &self.view, m.channel);
-        let baseline = self.baseline(m.channel);
+        let baseline = self.reading_baseline(m.channel);
         let read = |t: f64| {
             readout::read(rec, self.service().cache(), &view, m.channel, t)
                 .map(|r| r.relative_to(baseline).scaled(factor))

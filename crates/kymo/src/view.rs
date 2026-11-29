@@ -149,19 +149,18 @@ pub struct ViewState {
     /// What scrolling the number of rows left over from rounding to whole rows, as a factor
     /// on the rows shown (see [`Gesture::Rows`]).
     rows_residual: f64,
-    dc: bool,
     types: TypeSettings,
     bad: BTreeSet<ChannelId>,
     direction: Direction,
     generation: u64,
     requested: Option<View>,
-    /// The DC windows last asked for, while DC removal is on.
-    dc_requested: Option<Vec<(ChannelId, Range<u64>)>>,
+    /// The baseline windows last asked for.
+    mean_requested: Vec<(ChannelId, Range<u64>)>,
 }
 
 impl ViewState {
     /// [`DEFAULT_SPAN`] from the start (or the whole recording if shorter), the first
-    /// [`DEFAULT_ROWS`] channels, default amplitudes, DC removal on, the channels the file
+    /// [`DEFAULT_ROWS`] channels, default amplitudes, the channels the file
     /// marks as bad (FIFF) bad.
     pub fn new(recording: &Recording) -> Self {
         Self::with_default_span(recording, DEFAULT_SPAN)
@@ -208,13 +207,12 @@ impl ViewState {
             scale: 1.0,
             alone: BTreeSet::new(),
             rows_residual: 1.0,
-            dc: true,
             types: TypeSettings::default(),
             bad: recording.bad_channels().iter().copied().collect(),
             direction: Direction::Forward,
             generation: 0,
             requested: None,
-            dc_requested: None,
+            mean_requested: Vec::new(),
         };
         state.set_default_span(seconds);
         state.span = state.default_span;
@@ -569,20 +567,11 @@ impl ViewState {
         !std::mem::take(&mut self.selected).is_empty()
     }
 
-    pub fn dc_removed(&self) -> bool {
-        self.dc
-    }
-
-    /// Turns DC removal on or off; the app's setting decides, as [`Action::ToggleDc`]
-    /// changes the setting, not the view.
-    pub fn set_dc_removed(&mut self, on: bool) {
-        self.dc = on;
-    }
-
-    /// Whether DC removal centers `channel`: it is on, the channel's type is one it
-    /// centers, and the channel isn't a stim channel.
-    pub fn dc_applies(&self, channel: ChannelId) -> bool {
-        self.dc && self.types.remove_dc(self.kind_of(channel))
+    /// Whether `channel` removes drift, centered on its mean over the window and read from
+    /// it: its type's Remove Drift (never stim). Other channels but stim ones are centered on their mean
+    /// over the whole recording.
+    pub fn removes_drift(&self, channel: ChannelId) -> bool {
+        self.types.remove_drift(self.kind_of(channel))
     }
 
     pub fn type_settings(&self) -> &TypeSettings {
@@ -678,8 +667,7 @@ impl ViewState {
                 self.alone.clear();
                 self.scale = 1.0;
             }
-            Action::ToggleDc
-            | Action::Open
+            Action::Open
             | Action::GoToTime
             | Action::OpenRecent(_)
             | Action::ClearRecent
@@ -994,35 +982,41 @@ impl ViewState {
         Some((self.generation, keys))
     }
 
-    /// The windows to ask for DC means over when they changed since the last call: each
-    /// visible channel's samples in view, top to bottom, except stim channels, which DC
-    /// removal leaves alone. `None` while DC removal is off or nothing changed.
-    pub fn dc_request(&mut self, recording: &Recording) -> Option<Vec<(ChannelId, Range<u64>)>> {
-        if !self.dc {
-            self.dc_requested = None;
-            return None;
-        }
+    /// The windows to ask for baseline means over when they changed since the last call:
+    /// each visible channel's, top to bottom, except stim channels, which keep a baseline
+    /// of 0. Channels centered on the window ([`removes_drift`](Self::removes_drift))
+    /// ask for their samples in view; the others for all their samples once `whole` (the
+    /// pyramid build has ended, so the mean of a whole recording is quick), their samples
+    /// in view until then. `None` while nothing changed.
+    pub fn mean_request(
+        &mut self,
+        recording: &Recording,
+        whole: bool,
+    ) -> Option<Vec<(ChannelId, Range<u64>)>> {
         let time = self.time();
         let windows: Vec<_> = self
             .visible_channels()
             .iter()
-            .filter(|&&c| self.dc_applies(c))
+            .filter(|&&c| !self.kind_of(c).is_stim())
             .map(|&c| {
                 let grid = recording.grid(recording.channel(c).grid);
-                (c, samples_in(grid, &time))
+                if whole && !self.removes_drift(c) {
+                    (c, 0..grid.len())
+                } else {
+                    (c, samples_in(grid, &time))
+                }
             })
             .collect();
-        if self.dc_requested.as_ref() == Some(&windows) {
+        if self.mean_requested == windows {
             return None;
         }
-        self.dc_requested = Some(windows.clone());
+        self.mean_requested = windows.clone();
         Some(windows)
     }
 
-    /// The windows last asked for by [`ViewState::dc_request`], `None` while DC removal is
-    /// off.
-    pub fn dc_windows(&self) -> Option<&[(ChannelId, Range<u64>)]> {
-        self.dc_requested.as_deref()
+    /// The windows last asked for by [`ViewState::mean_request`].
+    pub fn mean_windows(&self) -> &[(ChannelId, Range<u64>)] {
+        &self.mean_requested
     }
 
     /// The rows after a change of what is shown, keeping the first channel on screen (or

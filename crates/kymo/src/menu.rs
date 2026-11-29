@@ -217,8 +217,6 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             a(Action::AutoScale),
             a(Action::DefaultScale),
             Item::Separator,
-            a(Action::ToggleDc),
-            Item::Separator,
             Item::Submenu {
                 title: "Stim Annotations",
                 items: vec![

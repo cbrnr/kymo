@@ -86,7 +86,7 @@ pub fn settings_window(
                                 *channel_types = true;
                             }
                             ui.end_row();
-                            hint(ui, "Color, DC removal, and scaling of each channel type.");
+                            hint(ui, "Color, centering, and scaling of each channel type.");
                             let label = ui.label("Default Window");
                             stepper(
                                 ui,
@@ -171,7 +171,6 @@ pub fn settings_window(
                     scale_bars: settings.scale_bars,
                     minimap: settings.minimap,
                     minimap_height: settings.minimap_height,
-                    remove_dc: settings.remove_dc,
                     ..Settings::default()
                 };
             }

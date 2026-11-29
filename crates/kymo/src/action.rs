@@ -68,7 +68,6 @@ pub enum Action {
     AutoScale,
     /// The amplitudes a recording opens with, per type.
     DefaultScale,
-    ToggleDc,
     /// Shows or hides the sidebar (file header and channel list).
     ToggleSidebar,
     /// Shows or hides the scale bars beside the traces (a setting, on by default).
@@ -107,7 +106,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 58] = [
+    pub const ALL: [Action; 57] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -148,7 +147,6 @@ impl Action {
         Action::ScaleSelectedDown,
         Action::AutoScale,
         Action::DefaultScale,
-        Action::ToggleDc,
         Action::ToggleSidebar,
         Action::ToggleScaleBars,
         Action::ToggleMinimap,
@@ -212,7 +210,6 @@ impl Action {
             Action::ScaleSelectedDown => "Scale Selected Channels Down",
             Action::AutoScale => "Auto Scale",
             Action::DefaultScale => "Default Scale",
-            Action::ToggleDc => "Remove DC",
             Action::ToggleSidebar => "Show Sidebar",
             Action::ToggleScaleBars => "Show Scale Bars",
             Action::ToggleMinimap => "Show Minimap",
@@ -237,8 +234,7 @@ impl Action {
     pub fn checkable(self) -> bool {
         matches!(
             self,
-            Action::ToggleDc
-                | Action::ToggleSidebar
+            Action::ToggleSidebar
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
                 | Action::ToggleAntialias
@@ -302,7 +298,6 @@ impl Action {
                 | Action::Shortcuts
                 | Action::About
                 | Action::CheckForUpdates
-                | Action::ToggleDc
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
                 | Action::ToggleAntialias
