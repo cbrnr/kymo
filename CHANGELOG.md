@@ -3,11 +3,12 @@
 ## [UNRELEASED] · 2026-11-29
 ### ✨ Added
 - Mark the edge of a row whose trace has wholly left it above or below ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
-- Show the values that rows of types without Remove Drift span at their left edge where rows are tall enough, or their middle value where it lies far from zero, and a line at zero ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
+- Show the values that rows of types without Remove Drift span at their left edge where rows are tall enough, or their middle value where it lies far from zero, and a dotted line at zero ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show the time, channel and value of the sample under the pointer next to it while ⇧ (Shift) is held over the traces ([#27](https://github.com/cbrnr/kymo/pull/27) by [Clemens Brunner](https://github.com/cbrnr)).
 - Limit the disk cache in Settings (5 GB by default, or unlimited), removing the overviews of the recordings used longest ago beyond it, keep them only until Kymo quits with Session, or keep overviews in memory and write nothing with Off ([#22](https://github.com/cbrnr/kymo/pull/22) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
+- Draw the time grid lines dotted, apart from annotation onsets and measurement edges ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Replace Remove DC (View menu, status line chip and ⌘D) with Remove Drift for each channel type, set in the type's menu in the sidebar or in the Channel Types window; other types are centered on their mean over the whole recording instead of 0, so they stay in their rows and still while zooming ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show respiration channels with their absolute values by default, centered on the whole recording, instead of removing drift ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Scroll the traces smoothly to a channel, type or stream clicked in the sidebar ([#32](https://github.com/cbrnr/kymo/pull/32) by [Clemens Brunner](https://github.com/cbrnr)).

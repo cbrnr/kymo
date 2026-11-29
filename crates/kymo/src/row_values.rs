@@ -16,6 +16,10 @@ use crate::scale_bar::{fitted, round_below};
 /// The most steps from 0 a row's round values may lie: four digits at most.
 const MAX_STEPS: f64 = 1000.0;
 
+/// The largest share of a row's height a label may take: rows get labels from three
+/// label heights up.
+pub const MAX_LABEL_ROOM: f64 = 1.0 / 3.0;
+
 /// How far apart labels stand at least, in label heights.
 const LABEL_SPACING: f64 = 1.1;
 
@@ -53,7 +57,7 @@ pub fn row_values(baseline: f64, amplitude: f64, factor: f64, unit: &str, room: 
         return RowValues::default();
     }
     let zero = (center.abs() < half).then(|| -center / half);
-    let labels = if room > 0.0 && room <= 1.0 / 3.0 {
+    let labels = if room > 0.0 && room <= MAX_LABEL_ROOM {
         labels(center, half, unit, 1.0 - room)
     } else {
         Vec::new()

@@ -5,6 +5,7 @@
 
 pub mod axis;
 pub mod color;
+pub mod dotted;
 pub mod fonts;
 pub mod go_to;
 pub mod gpu;

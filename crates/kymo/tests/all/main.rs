@@ -11,6 +11,7 @@ mod kinds;
 mod annotations;
 mod app_mode;
 mod axis;
+mod dotted;
 mod frame;
 mod history;
 mod icon;

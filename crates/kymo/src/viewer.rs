@@ -26,12 +26,13 @@ use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
 use crate::render::{Frame, Scene, faded};
-use crate::row_values::{Edge, RowValues, row_values};
+use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock};
+use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
     AnnotationPanel, DescriptionField, HeaderSource, description_field_id, header_panel,
@@ -279,6 +280,10 @@ fn draw_edge_marker(
     ));
 }
 
+/// What a row's values come from: its baseline, amplitude and label room (as bits) and
+/// the channel types' revision, as the unit follows the type.
+type RowValuesKey = (u64, u64, u64, u64);
+
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
 pub struct Shown {
@@ -342,8 +347,13 @@ pub struct Viewer {
     /// The values beside each row of the last frame with absolute values (neither stim
     /// nor removing drift), top to bottom.
     row_values: Vec<(ChannelId, RowValues)>,
+    /// Each row's values as last worked out, with what they came from (see
+    /// [`RowValuesKey`]): they change only with the scale, a baseline or the row's height.
+    row_values_cache: HashMap<ChannelId, (RowValuesKey, RowValues)>,
     /// The rows of the last frame whose trace lay wholly beyond an edge, and which.
     edges: Vec<(ChannelId, Edge)>,
+    /// The dotted grid lines' pattern, made at the first frame.
+    dots: Option<egui::TextureHandle>,
     /// Where each scale group's bar was when the rows last set off.
     bars_from: Vec<(ScaleGroup, Rect)>,
     /// Whether the minimap is shown, its height in points as set, whether it shows signals,
@@ -437,7 +447,9 @@ impl Viewer {
             show_scale_bars: true,
             scale_bars: Vec::new(),
             row_values: Vec::new(),
+            row_values_cache: HashMap::new(),
             edges: Vec::new(),
+            dots: None,
             bars_from: Vec::new(),
             show_minimap: false,
             minimap_height: minimap::DEFAULT_HEIGHT,
@@ -1491,10 +1503,16 @@ impl Viewer {
                 .size()
                 .x
         });
+        // Dotted, so they don't read as annotation onsets or measurement edges.
+        let dots = self
+            .dots
+            .get_or_insert_with(|| dotted::texture(ui.ctx()))
+            .id();
+        let mut time_lines = Dots::new(traces, ppp, dots);
         for tick in axis::ticks(self.view.time(), area.width, f64::from(widest + LABEL_GAP)) {
             let x = traces.left() + self.view.x_at(tick.time, area.width) as f32;
+            time_lines.vline(x, traces.y_range(), grid_color);
             let x = (x * ppp).round() / ppp + 0.5 / ppp;
-            painter.vline(x, traces.y_range(), (1.0 / ppp, grid_color));
             painter.vline(
                 x,
                 axis_rect.top()..=axis_rect.top() + TICK,
@@ -1511,6 +1529,7 @@ impl Viewer {
                 label_color,
             );
         }
+        painter.add(time_lines.into_shape());
 
         // Rows on their way to new places are drawn there, those going too (from the
         // tiles they had), with what goes with them: annotations of their channels, scale
@@ -1617,45 +1636,73 @@ impl Viewer {
         // What each row with absolute values spans, and a line where 0 falls in it, under
         // the traces as the grid is.
         let label_height = f64::from(painter.ctx().fonts_mut(|f| f.row_height(&small)));
-        let values: Vec<_> = slots
+        // Each row with absolute values once: its slot, baseline (as the scene has it) and
+        // amplitude.
+        let absolute: Vec<(ChannelId, Slot, f64, f64)> = scene
+            .rows
             .iter()
-            .filter(|(c, _)| !self.view.kind_of(*c).is_stim() && !self.view.removes_drift(*c))
-            .map(|&(c, slot)| {
-                let (unit, factor) = reading_unit(rec, &self.view, c);
-                let row_height = slot.height * area.height;
-                let room = label_height / row_height.max(f64::MIN_POSITIVE);
-                let values = row_values(
-                    self.baseline(c),
-                    self.view.channel_amplitude(c),
-                    factor,
-                    &unit,
-                    room,
+            .zip(&slots)
+            .filter(|(row, _)| {
+                let c = row.channel;
+                !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c)
+            })
+            .map(|(row, &(c, slot))| (c, slot, row.baseline, self.view.channel_amplitude(c)))
+            .collect();
+        let revision = self.view.kinds_revision();
+        let mut cache = std::mem::take(&mut self.row_values_cache);
+        let values: Vec<_> = absolute
+            .iter()
+            .map(|&(c, slot, baseline, amplitude)| {
+                let room = label_height / (slot.height * area.height).max(f64::MIN_POSITIVE);
+                let key = (
+                    baseline.to_bits(),
+                    amplitude.to_bits(),
+                    room.to_bits(),
+                    revision,
                 );
+                if let Some((cached, values)) = cache.get(&c)
+                    && *cached == key
+                {
+                    return (c, slot, values.clone());
+                }
+                // The unit only for rows with room for labels: a zero line's place is the
+                // same in any.
+                let values = if room <= MAX_LABEL_ROOM {
+                    let (unit, factor) = reading_unit(rec, &self.view, c);
+                    row_values(baseline, amplitude, factor, &unit, room)
+                } else {
+                    row_values(baseline, amplitude, 1.0, "", room)
+                };
+                cache.insert(c, (key, values.clone()));
                 (c, slot, values)
             })
             .collect();
+        // Rows gone from the screen leave the cache, so it stays as large as the screen.
+        cache.retain(|c, _| absolute.iter().any(|&(a, ..)| a == *c));
+        self.row_values_cache = cache;
         // Rows whose trace is wholly beyond an edge, for a marker there: only those with
         // absolute values can be, as a window mean lies within what the window draws.
-        let rows: HashMap<ChannelId, (f64, f64)> = slots
+        let rows: HashMap<ChannelId, (f64, f64)> = absolute
             .iter()
-            .filter(|&&(c, _)| !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c))
-            .map(|&(c, _)| (c, (self.baseline(c), self.view.channel_amplitude(c))))
+            .map(|&(c, _, baseline, amplitude)| (c, (baseline, amplitude)))
             .collect();
         let sides = scale::window_edges(rec, &self.view, &query, &rows);
-        let edges: Vec<_> = slots
+        let edges: Vec<_> = absolute
             .iter()
-            .filter_map(|&(c, slot)| Some((c, slot, *sides.get(&c)?)))
+            .filter_map(|&(c, slot, _, _)| Some((c, slot, *sides.get(&c)?)))
             .collect();
         let grid = painter.with_clip_rect(traces);
+        // Dotted, so a zero line never reads as a flat trace.
         let zero_color = visuals.widgets.noninteractive.bg_stroke.color;
+        let mut zero_lines = Dots::new(traces, ppp, dots);
         for (_, slot, values) in &values {
             if let Some(zero) = values.zero {
                 let y = (slot.center() - zero * slot.height / 2.0) * area.height;
-                let y = ((traces.top() + y as f32) * ppp).round() / ppp + 0.5 / ppp;
                 let color = zero_color.gamma_multiply(slot.opacity as f32);
-                grid.hline(traces.x_range(), y, (1.0 / ppp, color));
+                zero_lines.hline(traces.top() + y as f32, traces.x_range(), color);
             }
         }
+        grid.add(zero_lines.into_shape());
         let frame = Frame::new(rec, &scene, &query);
         gpu.paint(&painter, traces, frame, self.serial);
         if let Some(error) = gpu.error() {
