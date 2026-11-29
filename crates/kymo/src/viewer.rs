@@ -74,8 +74,6 @@ const ANNOTATION_LABEL_GAP: f32 = 8.0;
 /// [`ANNOTATION_LABEL_PAD`], so the onset's line shows), and its opacity.
 const LABEL_PLATE_MARGIN: f32 = 2.0;
 const LABEL_PLATE_ALPHA: f32 = 0.85;
-/// The label of the status line's Center on Window chip.
-pub const CENTER_CHIP: &str = "Center";
 /// A scale bar: its distance from the traces' right edge, its end caps' width, and the gap
 /// to its label, in points.
 const SCALE_BAR_INSET: f32 = 10.0;
@@ -194,8 +192,8 @@ pub struct StatusLine {
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
 pub struct Shown {
-    /// An action the app performs, as it changes a setting: the DC chip's
-    /// [`Action::ToggleDc`], the range's [`Action::GoToTime`], the format's
+    /// An action the app performs, as it changes a setting: the range's
+    /// [`Action::GoToTime`], the format's
     /// [`Action::RecordingInfo`].
     pub action: Option<Action>,
     /// Whether a type's popup asked for the Channel Types window.
@@ -647,11 +645,6 @@ impl Viewer {
         self.antialias = on;
     }
 
-    /// Whether traces are centered on their window means (Center on Window), from now on.
-    pub fn set_remove_dc(&mut self, on: bool) {
-        self.view.set_dc_removed(on);
-    }
-
     /// Whether scale bars are drawn from the next frame on.
     pub fn set_scale_bars(&mut self, on: bool) {
         self.show_scale_bars = on;
@@ -682,7 +675,7 @@ impl Viewer {
     }
 
     /// Draws channel types in the colors picked for them, the others in their defaults.
-    /// Which types Center on Window centers and which are scaled each channel on its own, from now
+    /// Which types follow drift and which are scaled each channel on its own, from now
     /// on.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.view.set_type_settings(types.clone());
@@ -704,7 +697,7 @@ impl Viewer {
     }
 
     /// The physical value drawn at the middle of `channel`'s row: its mean over the window
-    /// where Center on Window centers it (see [`ViewState::centers_on_window`]), otherwise
+    /// where it follows drift (see [`ViewState::follows_drift`]), otherwise
     /// over the whole recording (over the window until the build has ended); the last one
     /// computed, 0 until there is one. Always 0 for stim channels.
     pub fn baseline(&self, channel: ChannelId) -> f64 {
@@ -714,11 +707,11 @@ impl Viewer {
         self.service().mean(channel).map_or(0.0, |m| m.value)
     }
 
-    /// What readings of `channel` are measured from: its window mean where Center on Window
-    /// centers it, as MNE reads DC-removed traces; otherwise 0, so values centered on the
+    /// What readings of `channel` are measured from: its window mean where it follows
+    /// drift, as MNE reads DC-removed traces; otherwise 0, so values centered on the
     /// whole recording read as they are (a temperature, a pressure).
     pub fn reading_baseline(&self, channel: ChannelId) -> f64 {
-        if self.view.centers_on_window(channel) {
+        if self.view.follows_drift(channel) {
             self.baseline(channel)
         } else {
             0.0
@@ -969,7 +962,6 @@ impl Viewer {
             self.selected = None;
         }
         let mut relabel = None;
-        let mut toggle_dc = false;
         let mut go_to = false;
         let mut info = false;
         let mut channel_types = false;
@@ -985,16 +977,6 @@ impl Viewer {
                 }
                 ui.label(&self.status.left);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    // What changes the traces, always in sight and a click away.
-                    let shortcut = Keymap::chord(Action::ToggleDc)
-                        .map(|c| format!(" ({})", c.display(keymap.platform())))
-                        .unwrap_or_default();
-                    let dc =
-                        status::chip(ui, self.view.dc_removed(), CENTER_CHIP).on_hover_text(format!(
-                            "Center on Window{shortcut}: center each trace on its mean over the window, \
-                             not over the whole recording"
-                        ));
-                    toggle_dc = dc.clicked();
                     go_to = self.range_button(ui, keymap).clicked();
                     ui.label(&self.status.right);
                 });
@@ -1067,7 +1049,7 @@ impl Viewer {
         } else if minimap.hide {
             Some(Action::ToggleMinimap)
         } else {
-            toggle_dc.then_some(Action::ToggleDc)
+            None
         };
         let types = (self.types != types_before).then(|| {
             self.view.set_type_settings(self.types.clone());

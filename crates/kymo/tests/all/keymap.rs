@@ -69,7 +69,6 @@ fn looks_up_the_tables_bindings() {
             (Key::Plus, true, true, true, Action::ScaleSelectedUp),
             (Key::Equals, true, true, true, Action::ScaleSelectedUp),
             (Key::Minus, true, true, true, Action::ScaleSelectedDown),
-            (Key::D, true, false, false, Action::ToggleDc),
             (Key::W, true, false, false, Action::Close),
             (Key::S, true, false, false, Action::SaveAnnotations),
             (Key::G, true, false, false, Action::GoToTime),

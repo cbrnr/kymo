@@ -70,11 +70,11 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 - Mark a channel as bad (or good again) by clicking its name next to the traces, or from the menu at the end of its row in the sidebar, where bad channels say **Bad**. Bad marks can be undone. Channels the recording already marks as bad are recognized.
 - Channel types are names, not a fixed list. Kymo recognizes common types (including those of MNE-Python, BIDS, and EDF+) and keeps any other type names found in the recording.
 - Change the type of a channel from the menu at the end of its row, or of the selected channels from the bar below the list: choose an existing type, enter a new name, or select **From File** to restore the types stored in the recording.
-- Each channel type has its own color, centering, and scale, set in the sidebar or in the **Channel Types** window. Kymo remembers these settings by type name across recordings.
+- Each channel type has its own color, Follow Drift setting, and scale, set in the sidebar or in the **Channel Types** window. Kymo remembers these settings by type name across recordings.
 - Save and load channel types and bad channels to/from a [BIDS](https://bids.neuroimaging.io) `channels.tsv` file.
 - Channels of the same type and unit share an amplitude scale. Use **Auto Scale** to fit the scales to the current view, or set them manually. Scale bars and values use a suitable unit (for example, 2 mV instead of 2000 µV).
 - Scale a single channel by <kbd>⌥⇧⌘</kbd>-scrolling or -pinching over its trace, or the selected channels with <kbd>⌥⇧⌘+</kbd> and <kbd>⌥⇧⌘−</kbd>. A ↕ next to the channel name marks it; click it to return to the type's scale.
-- Each trace is centered in its row, however large its offset. With **Center on Window** (on by default), brain and other body potentials (EEG, MEG, EOG, ECG, EMG) are centered on their mean over the window, which follows slow drifts. All other types, such as respiration, temperature, or oxygen saturation, are centered on their mean over the whole recording, so they stay still while you scroll or zoom and their values read as they are.
+- Each trace is centered in its row, however large its offset. Types set to **Follow Drift** (by default brain and other body potentials such as EEG, MEG, EOG, ECG, and EMG) are centered on their mean over the window, so they follow slow drifts. All other types, such as respiration, temperature, or oxygen saturation, are centered on their mean over the whole recording, so they stay still while you scroll or zoom and their values read as they are. Change it for a type in its menu in the sidebar.
 
 ### Measuring
 

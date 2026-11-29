@@ -149,7 +149,6 @@ pub struct ViewState {
     /// What scrolling the number of rows left over from rounding to whole rows, as a factor
     /// on the rows shown (see [`Gesture::Rows`]).
     rows_residual: f64,
-    dc: bool,
     types: TypeSettings,
     bad: BTreeSet<ChannelId>,
     direction: Direction,
@@ -161,7 +160,7 @@ pub struct ViewState {
 
 impl ViewState {
     /// [`DEFAULT_SPAN`] from the start (or the whole recording if shorter), the first
-    /// [`DEFAULT_ROWS`] channels, default amplitudes, Center on Window on, the channels the file
+    /// [`DEFAULT_ROWS`] channels, default amplitudes, the channels the file
     /// marks as bad (FIFF) bad.
     pub fn new(recording: &Recording) -> Self {
         Self::with_default_span(recording, DEFAULT_SPAN)
@@ -208,7 +207,6 @@ impl ViewState {
             scale: 1.0,
             alone: BTreeSet::new(),
             rows_residual: 1.0,
-            dc: true,
             types: TypeSettings::default(),
             bad: recording.bad_channels().iter().copied().collect(),
             direction: Direction::Forward,
@@ -569,22 +567,11 @@ impl ViewState {
         !std::mem::take(&mut self.selected).is_empty()
     }
 
-    /// Whether Center on Window is on.
-    pub fn dc_removed(&self) -> bool {
-        self.dc
-    }
-
-    /// Turns Center on Window on or off; the app's setting decides, as
-    /// [`Action::ToggleDc`] changes the setting, not the view.
-    pub fn set_dc_removed(&mut self, on: bool) {
-        self.dc = on;
-    }
-
-    /// Whether `channel` is centered on its mean over the window: Center on Window is on
-    /// and the channel's type is one it centers (never stim). Other channels but stim ones
-    /// are centered on their mean over the whole recording.
-    pub fn centers_on_window(&self, channel: ChannelId) -> bool {
-        self.dc && self.types.remove_dc(self.kind_of(channel))
+    /// Whether `channel` follows drift, centered on its mean over the window: its type's
+    /// Follow Drift (never stim). Other channels but stim ones are centered on their mean
+    /// over the whole recording.
+    pub fn follows_drift(&self, channel: ChannelId) -> bool {
+        self.types.follow_drift(self.kind_of(channel))
     }
 
     pub fn type_settings(&self) -> &TypeSettings {
@@ -680,8 +667,7 @@ impl ViewState {
                 self.alone.clear();
                 self.scale = 1.0;
             }
-            Action::ToggleDc
-            | Action::Open
+            Action::Open
             | Action::GoToTime
             | Action::OpenRecent(_)
             | Action::ClearRecent
@@ -998,7 +984,7 @@ impl ViewState {
 
     /// The windows to ask for baseline means over when they changed since the last call:
     /// each visible channel's, top to bottom, except stim channels, which keep a baseline
-    /// of 0. Channels centered on the window ([`centers_on_window`](Self::centers_on_window))
+    /// of 0. Channels centered on the window ([`follows_drift`](Self::follows_drift))
     /// ask for their samples in view; the others for all their samples once `whole` (the
     /// pyramid build has ended, so the mean of a whole recording is quick), their samples
     /// in view until then. `None` while nothing changed.
@@ -1014,7 +1000,7 @@ impl ViewState {
             .filter(|&&c| !self.kind_of(c).is_stim())
             .map(|&c| {
                 let grid = recording.grid(recording.channel(c).grid);
-                if whole && !self.centers_on_window(c) {
+                if whole && !self.follows_drift(c) {
                     (c, 0..grid.len())
                 } else {
                     (c, samples_in(grid, &time))

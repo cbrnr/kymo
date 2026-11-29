@@ -766,7 +766,6 @@ fn menu_items_are_enabled_as_the_state_allows() {
     assert!(enabled(&mut harness, "View", "Zoom In"));
     assert!(enabled(&mut harness, "File", "Close"));
     assert!(enabled(&mut harness, "View", "Show Sidebar"));
-    assert!(enabled(&mut harness, "View", "Center on Window"));
     assert!(enabled(&mut harness, "Edit", "Settings"));
 
     harness.key_press_modifiers(command(), Key::W);
@@ -788,9 +787,6 @@ fn menu_items_act_and_disabled_ones_dont() {
     assert_eq!(viewer(&harness).view().time(), 0.0..10.0);
     choose(&mut harness, "Go", "End of Recording");
     assert_eq!(viewer(&harness).view().time(), 50.0..60.0);
-    // On by default: the item turns it off.
-    choose(&mut harness, "View", "Center on Window");
-    assert!(!viewer(&harness).view().dc_removed());
     choose(&mut harness, "Edit", "Settings");
     assert!(harness.state().settings_open());
     harness.get_by_label("Tile Cache");
@@ -927,7 +923,7 @@ fn window_mean(
 }
 
 /// Whether every visible channel's baseline is its brute-force mean over the view where
-/// Center on Window centers it, else over the whole recording (0 for stim channels).
+/// Follow Drift centers it, else over the whole recording (0 for stim channels).
 fn baselines_are_means(app: &KymoApp) -> bool {
     let viewer = app.viewer().unwrap();
     let view = viewer.view();
@@ -935,7 +931,7 @@ fn baselines_are_means(app: &KymoApp) -> bool {
     view.visible_channels().iter().all(|&c| {
         let want = if rec.channel(c).kind == kymo_core::ChannelKind::STIM {
             0.0
-        } else if view.centers_on_window(c) {
+        } else if view.follows_drift(c) {
             window_mean(rec, c, view.time()).unwrap()
         } else {
             window_mean(rec, c, 0.0..view.duration()).unwrap()
@@ -977,8 +973,8 @@ fn centering_leaves_missing_samples_out_of_the_mean() {
 
     let mut harness = window(file.path());
     ready(&mut harness);
-    assert!(viewer(&harness).view().dc_removed());
     let cz = kymo_core::ChannelId(0);
+    assert!(viewer(&harness).view().follows_drift(cz));
     let time = viewer(&harness).view().time();
     let rec = &viewer(&harness).document().recording;
     let want = window_mean(rec, cz, time.clone()).unwrap();
@@ -996,18 +992,18 @@ fn centering_leaves_missing_samples_out_of_the_mean() {
 }
 
 #[test]
-fn center_on_window_centers_each_trace_on_its_window_mean() {
+fn follow_drift_centers_each_trace_on_its_window_mean() {
     let file = offset_preset("bdf+c-small", -21_000.0);
     let mut harness = window(file.path());
     ready(&mut harness);
     let a1 = kymo_core::ChannelId(0);
-    assert!(checked(&mut harness, "View", "Center on Window"));
+    assert!(viewer(&harness).view().follows_drift(a1));
     // Off: centered on the whole recording's mean, which stays as the view moves.
     dc_off(&mut harness);
     step_until(&mut harness, "the recording's means", baselines_are_means);
     let whole = viewer(&harness).baseline(a1);
     assert!((-21_100.0..-20_900.0).contains(&whole), "{whole}");
-    assert!(!checked(&mut harness, "View", "Center on Window"));
+    assert!(!viewer(&harness).view().follows_drift(a1));
 
     // The value under the pointer reads as it is off, and from the window's mean on.
     let layout = viewer(&harness).layout().unwrap();
@@ -1023,9 +1019,8 @@ fn center_on_window_centers_each_trace_on_its_window_mean() {
     let raw = reading_numbers(&viewer(&harness).status().left);
     assert!(raw.iter().all(|&x| x < -20_000.0), "{raw:?}");
 
-    harness.key_press_modifiers(command(), Key::D);
-    harness.step();
-    assert!(viewer(&harness).view().dc_removed());
+    follow_eeg_drift(&mut harness, true);
+    assert!(viewer(&harness).view().follows_drift(a1));
     step_until(&mut harness, "the means", baselines_are_means);
     let mean = viewer(&harness).baseline(a1);
     assert!((-21_100.0..-20_900.0).contains(&mean), "{mean}");
@@ -1036,7 +1031,6 @@ fn center_on_window_centers_each_trace_on_its_window_mean() {
         // Four significant digits of the raw value: within 10 uV.
         assert!((r - mean - c).abs() <= 10.0, "{r} − {mean} ≠ {c}");
     }
-    assert!(checked(&mut harness, "View", "Center on Window"));
 
     // The means follow the window.
     harness.key_press(Key::ArrowRight);
@@ -1045,48 +1039,9 @@ fn center_on_window_centers_each_trace_on_its_window_mean() {
     assert_eq!(viewer(&harness).view().time(), 5.0..25.0);
 
     // Off again: back to the recording's mean, whatever the window.
-    harness.key_press_modifiers(command(), Key::D);
-    harness.step();
+    follow_eeg_drift(&mut harness, false);
     step_until(&mut harness, "the recording's means", baselines_are_means);
     assert_eq!(viewer(&harness).baseline(a1), whole);
-    assert!(!checked(&mut harness, "View", "Center on Window"));
-}
-
-/// The status line's Center chip shows whether Center on Window is on, toggles it with a click, as
-/// ⌘D and the menu item do, and says what it does on hover.
-#[test]
-fn the_center_chip_shows_and_toggles_center_on_window() {
-    use egui::accesskit::{Role, Toggled};
-    let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
-    ready(&mut harness);
-    let chip = |h: &Harness<'_, KymoApp>| {
-        let node = h.get_by_role_and_label(Role::Button, kymo::viewer::CENTER_CHIP);
-        node.accesskit_node().toggled() == Some(Toggled::True)
-    };
-    assert!(chip(&harness));
-    harness
-        .get_by_role_and_label(Role::Button, kymo::viewer::CENTER_CHIP)
-        .click();
-    harness.run_steps(2);
-    assert!(!viewer(&harness).view().dc_removed());
-    assert!(!chip(&harness));
-    assert!(!checked(&mut harness, "View", "Center on Window"));
-    // ⌘D turns it back on, and the chip follows.
-    harness.key_press_modifiers(command(), Key::D);
-    harness.run_steps(2);
-    assert!(viewer(&harness).view().dc_removed());
-    assert!(chip(&harness));
-    let rect = harness
-        .get_by_role_and_label(Role::Button, kymo::viewer::CENTER_CHIP)
-        .rect();
-    hover(&mut harness, rect.center());
-    let tip = "Center on Window";
-    let shown = Instant::now() + Duration::from_secs(2);
-    while harness.query_by_label_contains(tip).is_none() && Instant::now() < shown {
-        harness.step();
-    }
-    harness.get_by_label_contains(tip);
 }
 
 /// The status line shows the window's start and end, which follow scrolling, and a click
@@ -1098,14 +1053,7 @@ fn the_status_line_range_shows_the_window_and_opens_go_to_time() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
-    // As tall as the Center chip beside it.
-    let range = harness
-        .get_by_role_and_label(Role::Button, "0:00.0 to 0:20.0")
-        .rect();
-    let dc = harness
-        .get_by_role_and_label(Role::Button, kymo::viewer::CENTER_CHIP)
-        .rect();
-    assert_eq!(range.height(), dc.height());
+    harness.get_by_role_and_label(Role::Button, "0:00.0 to 0:20.0");
     harness.key_press_modifiers(command(), Key::G);
     harness.run_steps(2);
     harness.get_by_role(Role::TextInput).type_text("12.5");
@@ -1125,61 +1073,25 @@ fn the_status_line_range_shows_the_window_and_opens_go_to_time() {
     assert_eq!(field, "12.5 s");
 }
 
-/// Center on Window is a setting, as the rule for settings has it: the chip, the View menu and ⌘D
-/// change it, and the recording opened next and the stored settings keep it.
-#[test]
-fn remove_dc_is_a_setting_kept_for_the_next_recording() {
-    use egui::accesskit::Role;
-    let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
-    ready(&mut harness);
-    assert!(harness.state().settings().remove_dc);
-    harness
-        .get_by_role_and_label(Role::Button, kymo::viewer::CENTER_CHIP)
-        .click();
-    harness.run_steps(2);
-    assert!(!harness.state().settings().remove_dc);
-    assert!(!viewer(&harness).view().dc_removed());
-    // The next recording opens with it off.
-    let ctx = harness.ctx.clone();
-    harness.state_mut().open(&ctx, file.path().to_owned());
-    ready(&mut harness);
-    assert!(!viewer(&harness).view().dc_removed());
-    // View → Center on Window shows it, and turns it back on.
-    assert!(!checked(&mut harness, "View", "Center on Window"));
-    choose(&mut harness, "View", "Center on Window");
-    assert!(harness.state().settings().remove_dc);
-    assert!(viewer(&harness).view().dc_removed());
-    // ⌘D changes the setting too.
-    harness.key_press_modifiers(command(), Key::D);
-    harness.run_steps(2);
-    assert!(!harness.state().settings().remove_dc);
-    // Settings doesn't repeat what the View menu sets, and Restore Defaults leaves it.
-    harness.key_press_modifiers(command(), Key::Comma);
-    harness.run_steps(2);
-    for label in ["Center on Window", "Scale Bars", "Anti-Aliased"] {
-        assert!(
-            harness
-                .query_by_role_and_label(Role::CheckBox, label)
-                .is_none(),
-            "{label}"
-        );
-    }
-    harness.get_by_label("Restore Defaults").click();
-    harness.run_steps(2);
-    assert!(!harness.state().settings().remove_dc);
-    // The stored settings keep it.
-    let mut storage = Memory::default();
-    eframe::App::save(harness.state_mut(), &mut storage);
-    assert!(!Settings::load(Some(&storage)).remove_dc);
+/// Turns EEG's Follow Drift on or off, as its type's menu does.
+fn follow_eeg_drift(harness: &mut Harness<'_, KymoApp>, on: bool) {
+    let mut settings = harness.state().settings().clone();
+    settings.types.set_follow_drift(&ChannelKind::EEG, on);
+    harness.state_mut().set_settings(settings);
+    harness.step();
 }
 
-/// Turns Center on Window off, after checking that it is on, as recordings open.
+/// Turns EEG's Follow Drift off, after checking that it is on, as it starts.
 fn dc_off(harness: &mut Harness<'_, KymoApp>) {
-    assert!(viewer(harness).view().dc_removed(), "on as recordings open");
-    harness.key_press_modifiers(command(), Key::D);
-    harness.step();
-    assert!(!viewer(harness).view().dc_removed());
+    assert!(
+        harness
+            .state()
+            .settings()
+            .types
+            .follow_drift(&ChannelKind::EEG),
+        "on as it starts"
+    );
+    follow_eeg_drift(harness, false);
 }
 
 /// The numbers of the status line's reading of the Status channel, if it shows one. Codes
@@ -1197,7 +1109,7 @@ fn status_reading(status: &str) -> Option<Vec<f64>> {
 }
 
 #[test]
-fn stim_channels_read_their_codes_centered_on_the_window_or_not() {
+fn stim_channels_read_their_codes_following_drift_or_not() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
@@ -1235,8 +1147,7 @@ fn stim_channels_read_their_codes_centered_on_the_window_or_not() {
     assert!(numbers.iter().any(|&x| x > 0.0), "{raw:?}");
 
     // Centering leaves the codes as they are.
-    harness.key_press_modifiers(command(), Key::D);
-    harness.step();
+    follow_eeg_drift(&mut harness, true);
     step_until(&mut harness, "the means", baselines_are_means);
     assert_eq!(viewer(&harness).baseline(status), 0.0);
     assert_ne!(viewer(&harness).baseline(kymo_core::ChannelId(0)), 0.0);
@@ -2019,11 +1930,11 @@ fn close_popup(harness: &mut Harness<'_, KymoApp>) {
     );
 }
 
-/// Center on Window centers the types ticked in their popups in the sidebar on the window
+/// Follow Drift centers the types ticked in their popups in the sidebar on the window
 /// (EEG by default, not temperature), the next frame after a box changes, and the others on
-/// the whole recording; the master switch over them all.
+/// the whole recording.
 #[test]
-fn center_on_window_centers_only_the_types_ticked() {
+fn follow_drift_centers_only_the_types_ticked() {
     let file = TempFile::preset("bvrf-int16");
     let mut harness = fonts_window(file.path(), options());
     ready(&mut harness);
@@ -2033,7 +1944,7 @@ fn center_on_window_centers_only_the_types_ticked() {
     );
     let windows = |harness: &Harness<'_, KymoApp>| {
         let view = viewer(harness).view();
-        (view.centers_on_window(fz), view.centers_on_window(temp))
+        (view.follows_drift(fz), view.follows_drift(temp))
     };
     assert_eq!(windows(&harness), (true, false));
     step_until(&mut harness, "the means", baselines_are_means);
@@ -2041,29 +1952,23 @@ fn center_on_window_centers_only_the_types_ticked() {
     assert!(viewer(&harness).baseline(temp) > 10.0);
 
     type_options(&mut harness, "EEG channels");
-    harness.get_by_label("Center EEG on Window").click();
+    harness.get_by_label("Follow Drift of EEG").click();
     harness.run_steps(2);
     assert!(
         !harness
             .state()
             .settings()
             .types
-            .remove_dc(&ChannelKind::EEG)
+            .follow_drift(&ChannelKind::EEG)
     );
     assert_eq!(windows(&harness), (false, false));
     step_until(&mut harness, "Fz's recording mean", baselines_are_means);
     type_options(&mut harness, "Temperature channels");
-    harness.get_by_label("Center Temperature on Window").click();
+    harness.get_by_label("Follow Drift of Temperature").click();
     harness.run_steps(2);
     assert_eq!(windows(&harness), (false, true));
     step_until(&mut harness, "Temp's window mean", baselines_are_means);
     assert!(viewer(&harness).baseline(temp) > 10.0);
-
-    // Off, none.
-    harness.key_press_modifiers(command(), Key::D);
-    harness.run_steps(2);
-    assert_eq!(windows(&harness), (false, false));
-    step_until(&mut harness, "the recording means", baselines_are_means);
 }
 
 /// Each channel of a type scaled each channel on its own has a scale bar (the photo sensor in
@@ -2137,7 +2042,7 @@ fn change_type(harness: &mut Harness<'_, KymoApp>, name: &str, path: &[&str]) {
 
 /// A channel given another type follows it everywhere: its type, its place in the order
 /// (the traces and the list, under its new type's row, by its place in the file), the
-/// amplitude it shares with its new type's channels, its color and Center on Window; the type it
+/// amplitude it shares with its new type's channels, its color and Follow Drift; the type it
 /// leaves goes from the list. From File, enabled only then, gives the file's type back.
 #[test]
 fn a_channel_given_a_type_follows_it() {
@@ -2174,7 +2079,7 @@ fn a_channel_given_a_type_follows_it() {
     assert_eq!(view.group_of(ecg), (None, ChannelKind::EEG));
     assert_eq!(view.scale_group(ecg), view.scale_group(a1));
     assert_eq!(view.channel_amplitude(ecg), view.channel_amplitude(a1));
-    assert!(view.centers_on_window(ecg));
+    assert!(view.follows_drift(ecg));
     assert_eq!(order(&harness), [0, 1, 3, 2, 4]);
     assert_eq!(shown(&harness), [0, 1, 3, 2, 4]);
     let state = harness.state();
@@ -2206,7 +2111,7 @@ fn a_channel_given_a_type_follows_it() {
     harness.get_by_label("Show ECG channels");
 }
 
-/// A changed channel type, Center on Window or Scale Each Channel shows complete in the frame
+/// A changed channel type, Follow Drift or Scale Each Channel shows complete in the frame
 /// after the click: they act when drawing, so no tile is missing and nothing rebuilds.
 #[test]
 fn type_changes_show_complete_in_the_next_frame() {
@@ -2234,16 +2139,16 @@ fn type_changes_show_complete_in_the_next_frame() {
     complete(&harness, "Change Type");
 
     type_options(&mut harness, "EEG channels");
-    let before = viewer(&harness).view().centers_on_window(ecg);
-    harness.get_by_label("Center EEG on Window").click();
+    let before = viewer(&harness).view().follows_drift(ecg);
+    harness.get_by_label("Follow Drift of EEG").click();
     harness.step();
     harness.step();
-    assert_ne!(viewer(&harness).view().centers_on_window(ecg), before);
-    complete(&harness, "Center on Window");
+    assert_ne!(viewer(&harness).view().follows_drift(ecg), before);
+    complete(&harness, "Follow Drift");
 
     let label = kymo::ui::types::own_scale_label(&ChannelKind::EEG);
     let group = viewer(&harness).view().scale_group(ecg);
-    // The click on Center on Window closed the menu.
+    // The click on Follow Drift closed the menu.
     type_options(&mut harness, "EEG channels");
     harness.get_by_label(&label).click();
     harness.step();
@@ -5125,8 +5030,7 @@ fn an_offset_trace_stays_in_its_row_centered_on_the_window_or_not() {
     // 21 mV from 0, centered on the whole recording's mean.
     step_until(&mut harness, "the recording's means", baselines_are_means);
     let off = a1_pixels(&mut harness);
-    harness.key_press_modifiers(command(), Key::D);
-    harness.step();
+    follow_eeg_drift(&mut harness, true);
     step_until(&mut harness, "the means", baselines_are_means);
     let on = a1_pixels(&mut harness);
     assert!(
@@ -5610,8 +5514,7 @@ fn stim_traces_stay_in_their_row() {
         );
     };
     check(&counts(&mut harness));
-    harness.key_press_modifiers(command(), Key::D);
-    harness.step();
+    follow_eeg_drift(&mut harness, true);
     step_until(&mut harness, "the means", baselines_are_means);
     check(&counts(&mut harness));
 }
@@ -7526,10 +7429,10 @@ fn every_stream_has_type_rows() {
     }
 }
 
-/// A type's menu in the sidebar ("⋯"): its Center on Window and Scale Each Channel checked as they
+/// A type's menu in the sidebar ("⋯"): its Follow Drift and Scale Each Channel checked as they
 /// are, each acting at once and closing the menu, as menu items do; Reset while anything
 /// differs from the type's start (its color too), which puts it back; the button gray until
-/// Center on Window or scaling differs, a color alone leaving it so; stim's without the two items; All Types… opens the Channel
+/// Follow Drift or scaling differs, a color alone leaving it so; stim's without the two items; All Types… opens the Channel
 /// Types window and closes the menu. The swatch sets only the color.
 #[test]
 fn a_types_menu_sets_it_and_opens_all_types() {
@@ -7539,7 +7442,7 @@ fn a_types_menu_sets_it_and_opens_all_types() {
     ready(&mut harness);
     let types = |h: &Harness<'_, KymoApp>| h.state().settings().types.clone();
     let eog = ChannelKind::EOG;
-    let remove_dc = "Center EOG on Window";
+    let follow_drift = "Follow Drift of EOG";
     let own_scale = "Scale Each EOG Channel";
     let reset_off =
         |h: &Harness<'_, KymoApp>| h.get_by_label("Reset EOG").accesskit_node().is_disabled();
@@ -7561,13 +7464,16 @@ fn a_types_menu_sets_it_and_opens_all_types() {
     harness.get_by_label("Color of EOG channels").click();
     harness.run_steps(2);
     harness.get_by_role_and_label(Role::SpinButton, "R");
-    assert!(harness.query_by_label(remove_dc).is_none());
+    assert!(harness.query_by_label(follow_drift).is_none());
     assert!(harness.query_by_label(ALL_TYPES).is_none());
     harness.key_press(Key::Escape);
     harness.run_steps(3);
 
     type_options(&mut harness, "EOG channels");
-    assert_eq!(toggled(&harness, Role::CheckBox, remove_dc), Toggled::True);
+    assert_eq!(
+        toggled(&harness, Role::CheckBox, follow_drift),
+        Toggled::True
+    );
     assert_eq!(toggled(&harness, Role::CheckBox, own_scale), Toggled::False);
     assert!(reset_off(&harness));
     harness.get_by_label(own_scale).click();
@@ -7584,9 +7490,9 @@ fn a_types_menu_sets_it_and_opens_all_types() {
     type_options(&mut harness, "EOG channels");
     assert_eq!(toggled(&harness, Role::CheckBox, own_scale), Toggled::True);
     assert!(!reset_off(&harness));
-    harness.get_by_label(remove_dc).click();
+    harness.get_by_label(follow_drift).click();
     harness.run_steps(2);
-    assert!(!types(&harness).remove_dc(&eog));
+    assert!(!types(&harness).follow_drift(&eog));
     type_options(&mut harness, "EOG channels");
     harness.get_by_label("Reset EOG").click();
     harness.run_steps(2);
@@ -7617,7 +7523,7 @@ fn a_types_menu_sets_it_and_opens_all_types() {
 
     type_options(&mut harness, "Stim channels");
     harness.get_by_label("Reset Stim");
-    assert!(harness.query_by_label("Center Stim on Window").is_none());
+    assert!(harness.query_by_label("Follow Drift of Stim").is_none());
     assert!(harness.query_by_label("Scale Each Stim Channel").is_none());
     assert!(!harness.state().channel_types_open());
     harness.get_by_label(ALL_TYPES).click();
@@ -7639,7 +7545,7 @@ fn the_channel_types_window_lists_filters_and_forgets() {
     ready(&mut harness);
     let joystick = ChannelKind::named("Joystick");
     let mut settings = harness.state().settings().clone();
-    settings.types.set_remove_dc(&joystick, true);
+    settings.types.set_follow_drift(&joystick, true);
     harness.state_mut().set_settings(settings);
     // From a type's popup in the sidebar.
     type_options(&mut harness, "EEG channels in Amp");
@@ -7695,10 +7601,10 @@ fn the_channel_types_window_lists_filters_and_forgets() {
     // A custom type set: at once, and forgettable.
     filter(&mut harness, "aux");
     let aux = ChannelKind::named("AUX");
-    harness.get_by_label("Center AUX on Window").click();
+    harness.get_by_label("Follow Drift of AUX").click();
     harness.run_steps(2);
-    assert!(harness.state().settings().types.remove_dc(&aux));
-    assert!(viewer(&harness).view().type_settings().remove_dc(&aux));
+    assert!(harness.state().settings().types.follow_drift(&aux));
+    assert!(viewer(&harness).view().type_settings().follow_drift(&aux));
     harness.get_by_label("Forget AUX").click();
     harness.run_steps(2);
     assert!(!harness.state().settings().types.stored(&aux));
@@ -8857,7 +8763,7 @@ fn shift_dragging_measures_time_and_values() {
 
     // Centered on the window, as drawn: the ends from the window's mean; the difference and the
     // amplitude stay.
-    press(&mut harness, command(), Key::D);
+    follow_eeg_drift(&mut harness, true);
     let baseline = viewer(&harness).baseline(id) * factor;
     assert!(baseline.abs() > 0.01, "{baseline}");
     let at = at_time(&harness, 3.0, dy);

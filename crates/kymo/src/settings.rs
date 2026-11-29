@@ -39,7 +39,9 @@ const SCALE_BARS_KEY: &str = "kymo.scale_bars";
 const MINIMAP_KEY: &str = "kymo.minimap";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
-const REMOVE_DC_KEY: &str = "kymo.remove_dc";
+/// Where the global Remove DC switch was kept, before each type alone decided; removed on
+/// save.
+const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
 const AUTO_SCALE_KEY: &str = "kymo.auto_scale_on_open";
 const THEME_KEY: &str = "kymo.theme";
 const SYSTEM_FONT_KEY: &str = "kymo.system_font";
@@ -49,13 +51,13 @@ const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
 
 /// The types kymo had before types were names, by MNE's names, whose settings were kept
-/// under a key each: `kymo.color.eeg`, `kymo.remove_dc.eeg`, `kymo.own_scale.ref_meg`.
+/// under a key each: `kymo.color.eeg`, `kymo.follow_drift.eeg`, `kymo.own_scale.ref_meg`.
 const OLD_TYPES: [&str; 14] = [
     "eeg", "eog", "ecg", "emg", "stim", "misc", "mag", "grad", "ref_meg", "seeg", "ecog", "dbs",
     "resp", "bio",
 ];
 
-/// The keys an old type's color, Center on Window and scaling each channel on its own were kept
+/// The keys an old type's color, Follow Drift and scaling each channel on its own were kept
 /// under.
 fn old_type_keys(name: &str) -> [String; 3] {
     ["color", "remove_dc", "own_scale"].map(|setting| format!("kymo.{setting}.{name}"))
@@ -138,10 +140,7 @@ pub struct Settings {
     pub minimap_height: f32,
     /// Whether the minimap shows a row per shown channel under the annotations.
     pub minimap_signals: bool,
-    /// Whether each trace is centered on its mean over the window (Center on Window), of the types
-    /// `types` has it for.
-    pub remove_dc: bool,
-    /// Per channel type: its color, Center on Window, and scaling each channel on its own.
+    /// Per channel type: its color, Follow Drift, and scaling each channel on its own.
     pub types: TypeSettings,
     /// Whether a recording opens with Auto Scale instead of the default amplitudes.
     pub auto_scale_on_open: bool,
@@ -171,7 +170,6 @@ impl Default for Settings {
             minimap: true,
             minimap_height: minimap::DEFAULT_HEIGHT,
             minimap_signals: true,
-            remove_dc: true,
             types: TypeSettings::default(),
             auto_scale_on_open: true,
             theme: Theme::System,
@@ -216,9 +214,6 @@ impl Settings {
             minimap_signals: get(MINIMAP_SIGNALS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.minimap_signals),
-            remove_dc: get(REMOVE_DC_KEY)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(defaults.remove_dc),
             types: match get(CHANNEL_TYPES_KEY) {
                 Some(text) => parse_types(&text),
                 None => old_types(&get),
@@ -253,7 +248,7 @@ impl Settings {
         storage.set_string(MINIMAP_KEY, self.minimap.to_string());
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
         storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
-        storage.set_string(REMOVE_DC_KEY, self.remove_dc.to_string());
+        storage.remove_string(OLD_REMOVE_DC_KEY);
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
         for name in OLD_TYPES {
             for key in old_type_keys(name) {
@@ -294,7 +289,6 @@ impl Settings {
                 minimap::DEFAULT_HEIGHT
             },
             minimap_signals: self.minimap_signals,
-            remove_dc: self.remove_dc,
             types: self.types,
             auto_scale_on_open: self.auto_scale_on_open,
             theme: self.theme,
@@ -347,8 +341,8 @@ pub fn nearest(mb: u32, offered: &[u32]) -> u32 {
         .unwrap_or(mb)
 }
 
-/// The settings per channel type as kept: a line per type, its color (`#rrggbb`), whether DC
-/// removal centers it and whether each of its channels is scaled on its own (`true` or
+/// The settings per channel type as kept: a line per type, its color (`#rrggbb`), whether it
+/// follows drift and whether each of its channels is scaled on its own (`true` or
 /// `false`), each empty where nothing was set, then its name with backslashes and line
 /// breaks escaped, separated by tabs.
 fn format_types(types: &TypeSettings) -> String {
@@ -361,7 +355,7 @@ fn format_types(types: &TypeSettings) -> String {
                 .map_or_else(String::new, |c| format_rgb([c.r(), c.g(), c.b()]));
             format!(
                 "{color}\t{}\t{}\t{}\n",
-                flag(t.remove_dc),
+                flag(t.follow_drift),
                 flag(t.own_scale),
                 escape(&t.name)
             )
@@ -385,7 +379,7 @@ fn parse_types(text: &str) -> TypeSettings {
         types.insert(TypeSet {
             name,
             color: parse_rgb(color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
-            remove_dc: dc.trim().parse().ok(),
+            follow_drift: dc.trim().parse().ok(),
             own_scale: own.trim().parse().ok(),
         });
     }
@@ -398,12 +392,12 @@ fn old_types(get: &dyn Fn(&str) -> Option<String>) -> TypeSettings {
     let mut types = TypeSettings::default();
     for name in OLD_TYPES {
         let kind = ChannelKind::named(name);
-        let [color, remove_dc, own_scale] = old_type_keys(name).map(|key| get(&key));
+        let [color, follow_drift, own_scale] = old_type_keys(name).map(|key| get(&key));
         if let Some([r, g, b]) = color.as_deref().and_then(parse_rgb) {
             types.set_color(&kind, Some(Color32::from_rgb(r, g, b)));
         }
-        if let Some(on) = remove_dc.and_then(|v| v.trim().parse().ok()) {
-            types.set_remove_dc(&kind, on);
+        if let Some(on) = follow_drift.and_then(|v| v.trim().parse().ok()) {
+            types.set_follow_drift(&kind, on);
         }
         if let Some(on) = own_scale.and_then(|v| v.trim().parse().ok()) {
             types.set_own_scale(&kind, on);

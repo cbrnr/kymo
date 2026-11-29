@@ -2,7 +2,7 @@
 //!
 //! A type is a name ([`ChannelKind`]); kymo knows some names ([`kymo_core::KNOWN_KINDS`])
 //! and gives them starting values, and any other name starts as misc does. What is set for a
-//! type (its color, whether Center on Window centers it, whether each of its channels is scaled on
+//! type (its color, whether it follows drift, whether each of its channels is scaled on
 //! its own) is kept under its name and applies wherever the name appears.
 
 use std::collections::{BTreeMap, HashMap};
@@ -19,9 +19,9 @@ pub struct Start {
     /// The quantity the amplitude is in (volts for EEG); `None` for types of any quantity
     /// (misc, respiration), whose channels start at the amplitude in whatever unit.
     pub quantity: Option<Quantity>,
-    /// Whether Center on Window centers its channels on their mean over the window (else
-    /// over the whole recording).
-    pub remove_dc: bool,
+    /// Whether its channels follow drift, centered on their mean over the window (else on
+    /// their mean over the whole recording).
+    pub follow_drift: bool,
     /// Whether each of its channels is scaled on its own.
     pub own_scale: bool,
 }
@@ -39,13 +39,13 @@ pub fn start(kind: &ChannelKind) -> Start {
     let shared = |amplitude, quantity| Start {
         amplitude,
         quantity: Some(quantity),
-        remove_dc: true,
+        follow_drift: true,
         own_scale: false,
     };
     let level = |amplitude, quantity| Start {
         amplitude,
         quantity,
-        remove_dc: false,
+        follow_drift: false,
         own_scale: true,
     };
     match kind.key() {
@@ -61,7 +61,7 @@ pub fn start(kind: &ChannelKind) -> Start {
         "stim" => Start {
             amplitude: 1.0,
             quantity: None,
-            remove_dc: false,
+            follow_drift: false,
             own_scale: false,
         },
         "chpi" => level(1e-4, None),
@@ -98,7 +98,7 @@ pub struct TypeSet {
     /// The type's name as first set (how a type kymo doesn't know is shown).
     pub name: String,
     pub color: Option<Color32>,
-    pub remove_dc: Option<bool>,
+    pub follow_drift: Option<bool>,
     pub own_scale: Option<bool>,
 }
 
@@ -110,14 +110,14 @@ pub struct TypeSettings {
 }
 
 impl TypeSettings {
-    /// Whether Center on Window centers `kind`'s channels (when it is on): as set, or as it
-    /// starts; never stim channels.
-    pub fn remove_dc(&self, kind: &ChannelKind) -> bool {
+    /// Whether `kind`'s channels follow drift: as set, or as it starts; never stim
+    /// channels.
+    pub fn follow_drift(&self, kind: &ChannelKind) -> bool {
         !kind.is_stim()
             && self
                 .get(kind)
-                .and_then(|s| s.remove_dc)
-                .unwrap_or_else(|| start(kind).remove_dc)
+                .and_then(|s| s.follow_drift)
+                .unwrap_or_else(|| start(kind).follow_drift)
     }
 
     /// Whether each of `kind`'s channels is scaled on its own: as set, or as it starts;
@@ -135,9 +135,9 @@ impl TypeSettings {
         self.get(kind).and_then(|s| s.color)
     }
 
-    pub fn set_remove_dc(&mut self, kind: &ChannelKind, on: bool) {
-        let differs = on != start(kind).remove_dc;
-        self.update(kind, |s| s.remove_dc = differs.then_some(on));
+    pub fn set_follow_drift(&mut self, kind: &ChannelKind, on: bool) {
+        let differs = on != start(kind).follow_drift;
+        self.update(kind, |s| s.follow_drift = differs.then_some(on));
     }
 
     pub fn set_own_scale(&mut self, kind: &ChannelKind, on: bool) {
@@ -150,18 +150,18 @@ impl TypeSettings {
         self.update(kind, |s| s.color = color);
     }
 
-    /// Whether anything set for `kind` differs from its start (its color, Center on Window or
+    /// Whether anything set for `kind` differs from its start (its color, Follow Drift or
     /// scaling).
     pub fn changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind)
-            .is_some_and(|s| s.color.is_some() || s.remove_dc.is_some() || s.own_scale.is_some())
+            .is_some_and(|s| s.color.is_some() || s.follow_drift.is_some() || s.own_scale.is_some())
     }
 
-    /// Whether `kind`'s Center on Window or scaling differs from its start (not its color, which
+    /// Whether `kind`'s Follow Drift or scaling differs from its start (not its color, which
     /// its swatch shows).
     pub fn options_changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind)
-            .is_some_and(|s| s.remove_dc.is_some() || s.own_scale.is_some())
+            .is_some_and(|s| s.follow_drift.is_some() || s.own_scale.is_some())
     }
 
     /// Whether `kind` has an entry: a known type that something differs for, or a type kymo
@@ -175,7 +175,7 @@ impl TypeSettings {
     pub fn reset(&mut self, kind: &ChannelKind) {
         self.update(kind, |s| {
             s.color = None;
-            s.remove_dc = None;
+            s.follow_drift = None;
             s.own_scale = None;
         });
     }
@@ -209,7 +209,7 @@ impl TypeSettings {
                 ..TypeSet::default()
             });
         change(set);
-        let empty = set.color.is_none() && set.remove_dc.is_none() && set.own_scale.is_none();
+        let empty = set.color.is_none() && set.follow_drift.is_none() && set.own_scale.is_none();
         if empty && kind.known().is_some() {
             self.set.remove(kind.key());
         }

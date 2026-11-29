@@ -351,7 +351,6 @@ impl KymoApp {
                 settings.minimap_height,
                 settings.minimap_signals,
             );
-            viewer.set_remove_dc(settings.remove_dc);
             viewer.set_type_settings(settings.types.clone());
         }
     }
@@ -594,7 +593,6 @@ impl KymoApp {
             antialias: self.options.settings.antialias,
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
-            dc: self.options.settings.remove_dc,
             stim: viewer.is_some_and(Viewer::has_stim),
             shown: viewer.is_some_and(|v| v.legend().shown_count().0 > 0),
             // Not looked for during a drag, which changes the store every frame.
@@ -1018,10 +1016,6 @@ impl KymoApp {
             }
             Action::CheckForUpdates => self.check_for_updates(ctx, true),
             Action::ToggleSidebar => self.show_sidebar = !self.show_sidebar,
-            Action::ToggleDc => self.set_settings(Settings {
-                remove_dc: !self.options.settings.remove_dc,
-                ..self.options.settings.clone()
-            }),
             Action::ToggleScaleBars => self.set_settings(Settings {
                 scale_bars: !self.options.settings.scale_bars,
                 ..self.options.settings.clone()
@@ -1634,7 +1628,6 @@ impl KymoApp {
                     self.options.settings.minimap_height,
                     self.options.settings.minimap_signals,
                 );
-                viewer.set_remove_dc(self.options.settings.remove_dc);
                 viewer.set_type_settings(self.options.settings.types.clone());
                 if self.options.settings.auto_scale_on_open {
                     viewer.apply(Action::AutoScale);
@@ -1695,7 +1688,6 @@ struct AppMenuState {
     scale_bars: bool,
     minimap: bool,
     antialias: bool,
-    dc: bool,
     /// Whether the recording has stim channels, whose codes the rule annotates.
     stim: bool,
     /// Whether any annotations are shown, for Export Shown Annotations to write.
@@ -1738,7 +1730,6 @@ impl MenuState for AppMenuState {
             Action::ToggleScaleBars => Some(self.scale_bars),
             Action::ToggleMinimap => Some(self.minimap),
             Action::ToggleAntialias => Some(self.antialias),
-            Action::ToggleDc => Some(self.dc),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }

@@ -171,7 +171,6 @@ pub fn settings_window(
                     scale_bars: settings.scale_bars,
                     minimap: settings.minimap,
                     minimap_height: settings.minimap_height,
-                    remove_dc: settings.remove_dc,
                     ..Settings::default()
                 };
             }

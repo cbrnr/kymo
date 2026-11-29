@@ -276,8 +276,7 @@ fn only_command_shortcuts_are_attached() {
                     checkable,
                     matches!(
                         action,
-                        Action::ToggleDc
-                            | Action::ToggleSidebar
+                        Action::ToggleSidebar
                             | Action::ToggleScaleBars
                             | Action::ToggleMinimap
                             | Action::ToggleAntialias
@@ -307,7 +306,6 @@ fn grays_out_what_needs_a_recording() {
             Action::Settings,
             Action::Shortcuts,
             Action::CheckForUpdates,
-            Action::ToggleDc,
             Action::ToggleScaleBars,
             Action::ToggleMinimap,
             Action::ToggleAntialias,

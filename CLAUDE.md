@@ -36,7 +36,7 @@ CHANGELOG.md         release notes in MNELAB's format; user-visible changes add 
 - Bucket boundaries are fixed in sample-index space (global tile grid), not relative to the view start.
 - The UI thread never blocks on disk or computation; missing tiles fall back to coarser ones.
 - Physical value = digital × gain + offset; EDF/BDF offsets can be huge.
-- Every trace is centered in its row: View → Center on Window (remembered, on by default) centers the types it applies to on their window mean, all others (not stim) on their mean over the whole recording.
+- Every trace is centered in its row; its type decides how (Follow Drift, remembered per type): on its window mean (EEG, MEG, EOG, ECG, EMG, intracranial by default) or on its mean over the whole recording (all others; stim stays at 0).
 - Default initial view: ~20 s from the start of the recording.
 
 ## Conventions
