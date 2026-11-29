@@ -1,14 +1,15 @@
-//! The values beside each row: what the row spans, in the unit of its scale bar, so traces
-//! read as they are wherever their baseline puts them.
+//! The values beside a row whose values are absolute (its type doesn't remove drift): what
+//! the row spans, in the unit of its scale bar, so the trace reads as it is wherever its
+//! baseline puts it. Rows that remove drift read from their window mean, which their
+//! middle shows, so their scale bar says all there is.
 //!
 //! A row spans its baseline ± its amplitude (see [`crate::render::Row`]). Rows tall
 //! enough for a few labels get round values one round step apart (1, 2 or 5 times a power
 //! of ten, at most the amplitude) while those read in a few digits ("37.1 °C", "−20 µV");
 //! a row whose baseline lies so many steps from 0 that they wouldn't (a DC-coupled channel
 //! at −248 mV, ±20 µV) gets its baseline once at its middle instead, as the scale bar
-//! already gives the scale. Rows centered on the whole recording (not following drift)
-//! also get a line where 0 falls inside them, as zero means something there (no flow, no
-//! pressure difference).
+//! already gives the scale. Rows also get a line where 0 falls inside them, as zero means
+//! something there (no flow, no pressure difference).
 
 use crate::scale_bar::{fitted, round_below};
 
@@ -44,21 +45,14 @@ pub struct RowValues {
 /// `amplitude` (both in the channel's own unit), shown in `unit`, `factor` times the
 /// channel's unit (see [`crate::scale_bar::reading_unit`]). `room` is a label's height as a
 /// share of the row's: labels need it at most a third, stay inside the row and clear of
-/// each other (one at the middle where no round value fits). Rows that
-/// follow drift get no zero line. Nothing for amplitudes or baselines that aren't finite.
-pub fn row_values(
-    baseline: f64,
-    amplitude: f64,
-    factor: f64,
-    unit: &str,
-    room: f64,
-    follows_drift: bool,
-) -> RowValues {
+/// each other (one at the middle where no round value fits). Nothing for amplitudes or
+/// baselines that aren't finite.
+pub fn row_values(baseline: f64, amplitude: f64, factor: f64, unit: &str, room: f64) -> RowValues {
     let (center, half) = (baseline * factor, amplitude * factor);
     if !(center.is_finite() && half.is_finite() && half > 0.0) {
         return RowValues::default();
     }
-    let zero = (!follows_drift && center.abs() < half).then(|| -center / half);
+    let zero = (center.abs() < half).then(|| -center / half);
     let labels = if room > 0.0 && room <= 1.0 / 3.0 {
         labels(center, half, unit, 1.0 - room)
     } else {

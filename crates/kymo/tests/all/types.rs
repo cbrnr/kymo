@@ -22,20 +22,20 @@ fn reset_returns_a_type_to_its_start_and_forget_drops_it() {
     assert_eq!(types, TypeSettings::default());
 
     // A type kymo doesn't know keeps its entry when reset, until forgotten.
-    types.set_follow_drift(&aux, true);
-    assert!(types.changed(&aux) && types.follow_drift(&aux));
+    types.set_remove_drift(&aux, true);
+    assert!(types.changed(&aux) && types.remove_drift(&aux));
     types.reset(&aux);
     assert!(!types.changed(&aux) && types.stored(&aux));
-    assert!(!types.follow_drift(&aux));
+    assert!(!types.remove_drift(&aux));
     // By any case.
     types.forget(&ChannelKind::named("aux"));
     assert!(!types.stored(&aux));
     assert_eq!(types, TypeSettings::default());
 
     // Forgetting a known type resets it.
-    types.set_follow_drift(&eeg, false);
+    types.set_remove_drift(&eeg, false);
     types.forget(&eeg);
-    assert!(types.follow_drift(&eeg));
+    assert!(types.remove_drift(&eeg));
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn the_window_lists_known_set_and_recorded_types_alphabetically() {
     // A type set, and the recording's own, once each, whatever their case; known types the
     // recording has aren't listed twice.
     let mut types = TypeSettings::default();
-    types.set_follow_drift(&ChannelKind::named("Joystick"), true);
+    types.set_remove_drift(&ChannelKind::named("Joystick"), true);
     let recording = [
         ChannelKind::named("eeg"),
         ChannelKind::named("JOYSTICK"),

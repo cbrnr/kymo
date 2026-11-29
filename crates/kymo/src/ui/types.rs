@@ -1,5 +1,5 @@
 //! What sets channel types' settings: in the sidebar a type's swatch, which sets its color,
-//! and its menu ("⋯"), which sets its Follow Drift and scaling, and the Channel Types window,
+//! and its menu ("⋯"), which sets its Remove Drift and scaling, and the Channel Types window,
 //! which lists every type kymo knows, those set and the open recording's.
 
 use eframe::egui::containers::menu::{MenuConfig, SubMenuButton};
@@ -23,9 +23,9 @@ pub const CHANNEL_TYPES: &str = "Channel Types";
 /// What opens the window from a type's popup.
 pub const ALL_TYPES: &str = "All Types\u{2026}";
 
-/// What a type's Follow Drift checkbox is named, for screen readers.
-pub fn follow_drift_label(kind: &ChannelKind) -> String {
-    format!("Follow Drift of {}", kind.name())
+/// What a type's Remove Drift checkbox is named, for screen readers.
+pub fn remove_drift_label(kind: &ChannelKind) -> String {
+    format!("Remove Drift of {}", kind.name())
 }
 
 /// What a type's scaling checkbox is named, for screen readers.
@@ -317,9 +317,9 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
 }
 
 /// A "⋯" button `height` high at the end of a type's row, named "Options for {label}" for
-/// screen readers: gray, or in the text color while `kind`'s Follow Drift or scaling
+/// screen readers: gray, or in the text color while `kind`'s Remove Drift or scaling
 /// differs from its start. A click opens a menu (no title, as it opens at the type's row):
-/// Follow Drift and Scale Each Channel as checkable items (neither for stim channels), Select (its
+/// Remove Drift and Scale Each Channel as checkable items (neither for stim channels), Select (its
 /// `channels` channels, in the channel list), Change Type To (see [`change_type_menu`]; its
 /// channels are `targets`), Reset, enabled while anything differs from the type's start (its
 /// color too; a custom type keeps its entry), and All Types…, which asks for the Channel
@@ -350,11 +350,11 @@ pub fn type_menu(
     Popup::menu(&response).show(|ui| {
         contained(ui, |ui| {
             if !kind.is_stim() {
-                let (follow_drift, own_scale) = (types.follow_drift(kind), types.own_scale(kind));
-                let item = check_item(ui, true, follow_drift, false, FOLLOW_DRIFT, None);
-                label_for(ui, &item, follow_drift_label(kind));
+                let (remove_drift, own_scale) = (types.remove_drift(kind), types.own_scale(kind));
+                let item = check_item(ui, true, remove_drift, false, REMOVE_DRIFT, None);
+                label_for(ui, &item, remove_drift_label(kind));
                 if item.clicked() {
-                    types.set_follow_drift(kind, !follow_drift);
+                    types.set_remove_drift(kind, !remove_drift);
                 }
                 let item = check_item(ui, true, own_scale, false, OWN_SCALE, None);
                 label_for(ui, &item, own_scale_label(kind));
@@ -426,7 +426,7 @@ pub fn channel_menu(
 }
 
 /// The checkboxes' text, also the window's column headers.
-const FOLLOW_DRIFT: &str = "Follow Drift";
+const REMOVE_DRIFT: &str = "Remove Drift";
 const OWN_SCALE: &str = "Scale Each Channel";
 
 /// What the window marks types kymo knows and the others with.
@@ -482,7 +482,7 @@ pub fn matches(kind: &ChannelKind, filter: &str) -> bool {
 
 /// The Channel Types window, while `open`: a filter field (`filter`), then a row per type
 /// of [`listed_types`] that matches it ([`matches`]): its swatch (a click picks its color),
-/// its name, Follow Drift and Scale Each Channel (neither for stim channels), "Built in" or
+/// its name, Remove Drift and Scale Each Channel (neither for stim channels), "Built in" or
 /// "Custom" grayed, and Reset for a type kymo knows while something differs from its start,
 /// Forget for another type something was set for (which removes it from the list unless
 /// the recording has it). The rows scroll beyond most of the screen. Returns whether
@@ -535,9 +535,10 @@ pub fn channel_types_window(
                 });
             ui.add_space(6.0);
             ui.add(super::hint(
-                "Follow Drift centers a type's traces on their mean over the window, so they \
-                 follow slow drifts; otherwise they are centered on their mean over the whole \
-                 recording and stay still. Scale Each Channel scales each of its channels on its own, rather than all alike. A type's color \
+                "Remove Drift centers a type's traces on their mean over the window and reads \
+                 their values from it, so offsets and slow drifts are gone; otherwise traces \
+                 are centered on their mean over the whole recording, stay still and read as \
+                 they are. Scale Each Channel scales each of its channels on its own, rather than all alike. A type's color \
                  in the sidebar sets them too.",
             ));
         });
@@ -556,7 +557,7 @@ struct Columns {
     /// A row's height, also the swatch's side.
     row: f32,
     name: f32,
-    follow_drift: f32,
+    remove_drift: f32,
     own_scale: f32,
     origin: f32,
     button: f32,
@@ -579,7 +580,7 @@ impl Columns {
         Columns {
             row,
             name: row + SWATCH_GAP + names,
-            follow_drift: width(FOLLOW_DRIFT),
+            remove_drift: width(REMOVE_DRIFT),
             own_scale: width(OWN_SCALE),
             origin: width(BUILT_IN).max(width(CUSTOM)),
             button: width("Reset").max(width("Forget")) + padding,
@@ -587,7 +588,7 @@ impl Columns {
     }
 
     fn total(&self) -> f32 {
-        self.name + self.follow_drift + self.own_scale + self.origin + self.button + 4.0 * GAP
+        self.name + self.remove_drift + self.own_scale + self.origin + self.button + 4.0 * GAP
     }
 }
 
@@ -611,8 +612,8 @@ fn type_grid(ui: &mut Ui, shown: &[&ChannelKind], types: &mut TypeSettings, colu
             fixed(ui, columns.name, Align::Min, &mut |ui| {
                 ui.label(header("Type"));
             });
-            fixed(ui, columns.follow_drift, Align::Center, &mut |ui| {
-                ui.label(header(FOLLOW_DRIFT));
+            fixed(ui, columns.remove_drift, Align::Center, &mut |ui| {
+                ui.label(header(REMOVE_DRIFT));
             });
             fixed(ui, columns.own_scale, Align::Center, &mut |ui| {
                 ui.label(header(OWN_SCALE));
@@ -658,13 +659,13 @@ fn type_row(
         ui.label("");
     } else {
         // Each checkbox centered under its header.
-        let mut follow_drift = types.follow_drift(kind);
+        let mut remove_drift = types.remove_drift(kind);
         let mut own_scale = types.own_scale(kind);
         for (flag, width, label) in [
             (
-                &mut follow_drift,
-                columns.follow_drift,
-                follow_drift_label(kind),
+                &mut remove_drift,
+                columns.remove_drift,
+                remove_drift_label(kind),
             ),
             (&mut own_scale, columns.own_scale, own_scale_label(kind)),
         ] {
@@ -673,8 +674,8 @@ fn type_row(
                 label_for(ui, &response, label.clone());
             });
         }
-        if follow_drift != types.follow_drift(kind) {
-            types.set_follow_drift(kind, follow_drift);
+        if remove_drift != types.remove_drift(kind) {
+            types.set_remove_drift(kind, remove_drift);
         }
         if own_scale != types.own_scale(kind) {
             types.set_own_scale(kind, own_scale);

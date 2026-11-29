@@ -51,13 +51,13 @@ const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
 
 /// The types kymo had before types were names, by MNE's names, whose settings were kept
-/// under a key each: `kymo.color.eeg`, `kymo.follow_drift.eeg`, `kymo.own_scale.ref_meg`.
+/// under a key each: `kymo.color.eeg`, `kymo.remove_drift.eeg`, `kymo.own_scale.ref_meg`.
 const OLD_TYPES: [&str; 14] = [
     "eeg", "eog", "ecg", "emg", "stim", "misc", "mag", "grad", "ref_meg", "seeg", "ecog", "dbs",
     "resp", "bio",
 ];
 
-/// The keys an old type's color, Follow Drift and scaling each channel on its own were kept
+/// The keys an old type's color, Remove Drift and scaling each channel on its own were kept
 /// under.
 fn old_type_keys(name: &str) -> [String; 3] {
     ["color", "remove_dc", "own_scale"].map(|setting| format!("kymo.{setting}.{name}"))
@@ -140,7 +140,7 @@ pub struct Settings {
     pub minimap_height: f32,
     /// Whether the minimap shows a row per shown channel under the annotations.
     pub minimap_signals: bool,
-    /// Per channel type: its color, Follow Drift, and scaling each channel on its own.
+    /// Per channel type: its color, Remove Drift, and scaling each channel on its own.
     pub types: TypeSettings,
     /// Whether a recording opens with Auto Scale instead of the default amplitudes.
     pub auto_scale_on_open: bool,
@@ -342,7 +342,7 @@ pub fn nearest(mb: u32, offered: &[u32]) -> u32 {
 }
 
 /// The settings per channel type as kept: a line per type, its color (`#rrggbb`), whether it
-/// follows drift and whether each of its channels is scaled on its own (`true` or
+/// removes drift and whether each of its channels is scaled on its own (`true` or
 /// `false`), each empty where nothing was set, then its name with backslashes and line
 /// breaks escaped, separated by tabs.
 fn format_types(types: &TypeSettings) -> String {
@@ -355,7 +355,7 @@ fn format_types(types: &TypeSettings) -> String {
                 .map_or_else(String::new, |c| format_rgb([c.r(), c.g(), c.b()]));
             format!(
                 "{color}\t{}\t{}\t{}\n",
-                flag(t.follow_drift),
+                flag(t.remove_drift),
                 flag(t.own_scale),
                 escape(&t.name)
             )
@@ -379,7 +379,7 @@ fn parse_types(text: &str) -> TypeSettings {
         types.insert(TypeSet {
             name,
             color: parse_rgb(color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
-            follow_drift: dc.trim().parse().ok(),
+            remove_drift: dc.trim().parse().ok(),
             own_scale: own.trim().parse().ok(),
         });
     }
@@ -392,12 +392,12 @@ fn old_types(get: &dyn Fn(&str) -> Option<String>) -> TypeSettings {
     let mut types = TypeSettings::default();
     for name in OLD_TYPES {
         let kind = ChannelKind::named(name);
-        let [color, follow_drift, own_scale] = old_type_keys(name).map(|key| get(&key));
+        let [color, remove_drift, own_scale] = old_type_keys(name).map(|key| get(&key));
         if let Some([r, g, b]) = color.as_deref().and_then(parse_rgb) {
             types.set_color(&kind, Some(Color32::from_rgb(r, g, b)));
         }
-        if let Some(on) = follow_drift.and_then(|v| v.trim().parse().ok()) {
-            types.set_follow_drift(&kind, on);
+        if let Some(on) = remove_drift.and_then(|v| v.trim().parse().ok()) {
+            types.set_remove_drift(&kind, on);
         }
         if let Some(on) = own_scale.and_then(|v| v.trim().parse().ok()) {
             types.set_own_scale(&kind, on);

@@ -290,7 +290,8 @@ pub struct Viewer {
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
-    /// The values beside each row of the last frame but stim rows, top to bottom.
+    /// The values beside each row of the last frame with absolute values (neither stim
+    /// nor removing drift), top to bottom.
     row_values: Vec<(ChannelId, RowValues)>,
     /// Where each scale group's bar was when the rows last set off.
     bars_from: Vec<(ScaleGroup, Rect)>,
@@ -718,14 +719,14 @@ impl Viewer {
         &self.scale_bars
     }
 
-    /// The values beside each row of the last frame (see [`crate::row_values`]), stim rows
-    /// left out, top to bottom.
+    /// The values beside each row of the last frame with absolute values (see
+    /// [`crate::row_values`]): neither stim rows nor rows that remove drift, top to bottom.
     pub fn row_values(&self) -> &[(ChannelId, RowValues)] {
         &self.row_values
     }
 
     /// Draws channel types in the colors picked for them, the others in their defaults.
-    /// Which types follow drift and which are scaled each channel on its own, from now
+    /// Which types remove drift and which are scaled each channel on its own, from now
     /// on.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.view.set_type_settings(types.clone());
@@ -747,7 +748,7 @@ impl Viewer {
     }
 
     /// The physical value drawn at the middle of `channel`'s row: its mean over the window
-    /// where it follows drift (see [`ViewState::follows_drift`]), otherwise
+    /// where it removes drift (see [`ViewState::removes_drift`]), otherwise
     /// over the whole recording (over the window until the build has ended); the last one
     /// computed, 0 until there is one. Always 0 for stim channels.
     pub fn baseline(&self, channel: ChannelId) -> f64 {
@@ -757,11 +758,11 @@ impl Viewer {
         self.service().mean(channel).map_or(0.0, |m| m.value)
     }
 
-    /// What readings of `channel` are measured from: its window mean where it follows
-    /// drift, as MNE reads DC-removed traces; otherwise 0, so values centered on the
-    /// whole recording read as they are (a temperature, a pressure).
+    /// What readings of `channel` are measured from: its window mean where its type removes
+    /// drift, as MNE reads DC-removed traces; otherwise 0, so values read as they are (a
+    /// temperature, a pressure).
     pub fn reading_baseline(&self, channel: ChannelId) -> f64 {
-        if self.view.follows_drift(channel) {
+        if self.view.removes_drift(channel) {
             self.baseline(channel)
         } else {
             0.0
@@ -1555,12 +1556,12 @@ impl Viewer {
             row.color = faded(rgba(self.channel_color(row.channel, visuals)), slot.opacity);
             row.baseline = self.baseline(row.channel);
         }
-        // What each row spans, and a line where 0 falls in rows centered on the whole
-        // recording, under the traces as the grid is.
+        // What each row with absolute values spans, and a line where 0 falls in it, under
+        // the traces as the grid is.
         let label_height = f64::from(painter.ctx().fonts_mut(|f| f.row_height(&small)));
         let values: Vec<_> = slots
             .iter()
-            .filter(|(c, _)| !self.view.kind_of(*c).is_stim())
+            .filter(|(c, _)| !self.view.kind_of(*c).is_stim() && !self.view.removes_drift(*c))
             .map(|&(c, slot)| {
                 let (unit, factor) = reading_unit(rec, &self.view, c);
                 let row_height = slot.height * area.height;
@@ -1571,7 +1572,6 @@ impl Viewer {
                     factor,
                     &unit,
                     room,
-                    self.view.follows_drift(c),
                 );
                 (c, slot, values)
             })

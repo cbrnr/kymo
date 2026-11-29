@@ -1,5 +1,5 @@
 //! The values beside each row: round values in the scale bar's unit, the baseline alone
-//! far from 0, a zero line in rows centered on the whole recording, and room for labels.
+//! far from 0, a zero line, and room for labels.
 
 use kymo::row_values::{RowLabel, RowValues, format_number, row_values};
 use proptest::prelude::*;
@@ -23,7 +23,7 @@ fn assert_labels(got: &RowValues, want: &[RowLabel]) {
 /// line as 0 is outside the row.
 #[test]
 fn round_values_with_the_unit_on_top() {
-    let values = row_values(5.0, 2.5, 1.0, "cmH2O", 0.1, false);
+    let values = row_values(5.0, 2.5, 1.0, "cmH2O", 0.1);
     assert_labels(&values, &[label(0.4, "6 cmH2O"), label(-0.4, "4")]);
     assert_eq!(values.zero, None);
 }
@@ -31,7 +31,7 @@ fn round_values_with_the_unit_on_top() {
 /// A temperature around 35 °C, ±0.6: as many decimals as the step needs.
 #[test]
 fn decimals_follow_the_step() {
-    let values = row_values(35.0, 0.6, 1.0, "\u{b0}C", 0.1, false);
+    let values = row_values(35.0, 0.6, 1.0, "\u{b0}C", 0.1);
     let third = 0.5 / 0.6;
     assert_labels(
         &values,
@@ -47,7 +47,7 @@ fn decimals_follow_the_step() {
 /// values with a minus sign.
 #[test]
 fn values_are_in_the_shown_unit() {
-    let values = row_values(-10e-6, 20e-6, 1e6, "\u{b5}V", 0.1, true);
+    let values = row_values(-10e-6, 20e-6, 1e6, "\u{b5}V", 0.1);
     assert_labels(
         &values,
         &[label(0.5, "0 \u{b5}V"), label(-0.5, "\u{2212}20")],
@@ -58,26 +58,22 @@ fn values_are_in_the_shown_unit() {
 /// it and decimals down to the step.
 #[test]
 fn far_from_zero_the_baseline_alone() {
-    let values = row_values(-0.021, 20e-6, 1e6, "\u{b5}V", 0.1, true);
+    let values = row_values(-0.021, 20e-6, 1e6, "\u{b5}V", 0.1);
     assert_labels(&values, &[label(0.0, "\u{2212}21.00 mV")]);
     assert_eq!(values.zero, None);
 }
 
-/// A line where 0 falls, only in rows centered on the whole recording.
+/// A line where 0 falls inside the row.
 #[test]
-fn a_zero_line_where_zero_falls_unless_following_drift() {
-    assert_eq!(
-        row_values(0.5, 2.0, 1.0, "L/s", 0.1, false).zero,
-        Some(-0.25)
-    );
-    assert_eq!(row_values(0.5, 2.0, 1.0, "L/s", 0.1, true).zero, None);
-    assert_eq!(row_values(3.0, 2.0, 1.0, "L/s", 0.1, false).zero, None);
+fn a_zero_line_where_zero_falls() {
+    assert_eq!(row_values(0.5, 2.0, 1.0, "L/s", 0.1).zero, Some(-0.25));
+    assert_eq!(row_values(3.0, 2.0, 1.0, "L/s", 0.1).zero, None);
 }
 
 /// Rows lower than three labels get none, their zero line still.
 #[test]
 fn low_rows_get_no_labels() {
-    let values = row_values(0.5, 2.0, 1.0, "L/s", 0.4, false);
+    let values = row_values(0.5, 2.0, 1.0, "L/s", 0.4);
     assert!(values.labels.is_empty());
     assert_eq!(values.zero, Some(-0.25));
 }
@@ -85,7 +81,7 @@ fn low_rows_get_no_labels() {
 /// Round values too close for their labels give way to the next round step.
 #[test]
 fn labels_keep_apart() {
-    let values = row_values(0.0, 1.9, 1.0, "V", 1.0 / 3.0, true);
+    let values = row_values(0.0, 1.9, 1.0, "V", 1.0 / 3.0);
     assert_labels(&values, &[label(0.0, "0 V")]);
 }
 
@@ -93,7 +89,7 @@ fn labels_keep_apart() {
 fn nothing_without_a_finite_scale() {
     for (baseline, amplitude) in [(f64::NAN, 1.0), (0.0, 0.0), (0.0, f64::INFINITY)] {
         assert_eq!(
-            row_values(baseline, amplitude, 1.0, "V", 0.1, false),
+            row_values(baseline, amplitude, 1.0, "V", 0.1),
             RowValues::default()
         );
     }
@@ -126,7 +122,7 @@ proptest! {
         room in 0.01..(1.0 / 3.0),
     ) {
         let center = steps * half;
-        let values = row_values(center, half, 1.0, "u", room, false);
+        let values = row_values(center, half, 1.0, "u", room);
         prop_assert!(!values.labels.is_empty());
         for pair in values.labels.windows(2) {
             prop_assert!(pair[0].offset - pair[1].offset >= 2.2 * room - 1e-9, "{values:?}");

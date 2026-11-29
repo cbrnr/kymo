@@ -943,7 +943,7 @@ proptest! {
 fn mean_windows_follow_the_view_where_centered_on_it() {
     let (rec, mut view) = state();
     // Each visible channel but stim ones, top to bottom: over the samples in view of its own
-    // grid where it follows drift, else over all of them once `whole` (until
+    // grid where it removes drift, else over all of them once `whole` (until
     // then, over the samples in view too).
     let expected = |view: &ViewState, whole: bool| -> Vec<(ChannelId, Range<u64>)> {
         view.visible_channels()
@@ -951,7 +951,7 @@ fn mean_windows_follow_the_view_where_centered_on_it() {
             .filter(|&&c| rec.channel(c).kind != ChannelKind::STIM)
             .map(|&c| {
                 let grid = rec.grid(rec.channel(c).grid);
-                if whole && !view.follows_drift(c) {
+                if whole && !view.removes_drift(c) {
                     return (c, 0..grid.len());
                 }
                 let t = view.time();
@@ -983,11 +983,11 @@ fn mean_windows_follow_the_view_where_centered_on_it() {
     assert_eq!(rec.channel(status).kind, ChannelKind::STIM);
     assert!(windows.iter().all(|&(c, _)| c != status));
     assert_eq!(windows.len(), view.visible_channels().len() - 1);
-    assert!(!view.follows_drift(status));
+    assert!(!view.removes_drift(status));
     // EOG unticked: its channel is centered on the whole recording, and stays so as the
     // view moves.
     let mut types = view.type_settings().clone();
-    types.set_follow_drift(&ChannelKind::EOG, false);
+    types.set_remove_drift(&ChannelKind::EOG, false);
     view.set_type_settings(types);
     let windows = view.mean_request(&rec, true).unwrap();
     assert_eq!(windows, expected(&view, true));
@@ -1004,12 +1004,12 @@ fn mean_windows_follow_the_view_where_centered_on_it() {
         view.mean_request(&rec, false).unwrap(),
         expected(&view, false)
     );
-    // No type following drift: every channel on the whole recording, the same however
+    // No type removing drift: every channel on the whole recording, the same however
     // the view moves.
     let defaults = view.type_settings().clone();
     let mut none = defaults.clone();
     for c in rec.channels() {
-        none.set_follow_drift(&c.kind, false);
+        none.set_remove_drift(&c.kind, false);
     }
     view.set_type_settings(none);
     let windows = view.mean_request(&rec, true).unwrap();
