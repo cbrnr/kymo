@@ -2,7 +2,7 @@
 //! and scrollbars, and the status line.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -26,7 +26,7 @@ use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
 use crate::render::{Frame, Scene, faded};
-use crate::row_values::{Edge, RowValues, edge, row_values};
+use crate::row_values::{Edge, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::stim_annotations::{StimAnnotations, Update};
@@ -1636,20 +1636,15 @@ impl Viewer {
             .collect();
         // Rows whose trace is wholly beyond an edge, for a marker there: only those with
         // absolute values can be, as a window mean lies within what the window draws.
-        let absolute =
-            |c: ChannelId| !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c);
-        let shown: HashSet<ChannelId> = slots.iter().map(|&(c, _)| c).collect();
-        let extremes = scale::window_extremes(rec, &self.view, &query, |c| {
-            absolute(c) && shown.contains(&c)
-        });
+        let rows: HashMap<ChannelId, (f64, f64)> = slots
+            .iter()
+            .filter(|&&(c, _)| !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c))
+            .map(|&(c, _)| (c, (self.baseline(c), self.view.channel_amplitude(c))))
+            .collect();
+        let sides = scale::window_edges(rec, &self.view, &query, &rows);
         let edges: Vec<_> = slots
             .iter()
-            .filter(|&&(c, _)| absolute(c))
-            .filter_map(|&(c, slot)| {
-                let range = *extremes.get(&c)?;
-                let side = edge(self.baseline(c), self.view.channel_amplitude(c), range)?;
-                Some((c, slot, side))
-            })
+            .filter_map(|&(c, slot)| Some((c, slot, *sides.get(&c)?)))
             .collect();
         let grid = painter.with_clip_rect(traces);
         let zero_color = visuals.widgets.noninteractive.bg_stroke.color;

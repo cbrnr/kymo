@@ -8849,6 +8849,7 @@ fn shift_dragging_measures_time_and_values() {
     // Centered on the window, as drawn: the ends from the window's mean; the difference and the
     // amplitude stay.
     remove_eeg_drift(&mut harness, true);
+    step_until(&mut harness, "the window means", baselines_are_means);
     let baseline = viewer(&harness).baseline(id) * factor;
     assert!(baseline.abs() > 0.01, "{baseline}");
     let at = at_time(&harness, 3.0, dy);

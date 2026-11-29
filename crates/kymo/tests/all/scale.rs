@@ -7,7 +7,8 @@ use std::sync::OnceLock;
 
 use crate::common::{Fixture, Rng, channel, f32_rows, grid, i16_rows, walk};
 use kymo::action::Action;
-use kymo::scale::{PERCENTILE, fit};
+use kymo::row_values::edge;
+use kymo::scale::{PERCENTILE, fit, window_edges};
 use kymo::types::{TypeSettings, start};
 use kymo::view::{SCALE_STEP, ScaleGroup, UnitKey, ViewState};
 use kymo_core::tile::{Level, query, samples_in, tiles_for_view};
@@ -202,6 +203,79 @@ proptest! {
         let alone: Vec<ChannelId> = alone.into_iter().map(ChannelId).collect();
         view.scale_channels(&alone, 2.0);
         prop_assert_eq!(fitted(fx, &view, width), brute(fx, &view, width));
+    }
+}
+
+/// The lowest and highest physical value `view` draws of `id` in a trace area `width`
+/// pixels wide, from the samples: those in the window at the raw level, else all samples
+/// of the buckets the window touches; NaN and gaps left out.
+fn brute_extremes(fx: &Fixture, view: &ViewState, width: u32, id: ChannelId) -> Option<(f64, f64)> {
+    let tiles = view.tile_view(width);
+    let grid = fx.grid_of(id);
+    let level = kymo_core::tile::level_for(grid, &tiles);
+    let samples = samples_in(grid, &tiles.time);
+    if samples.is_empty() {
+        return None;
+    }
+    let range = if level == Level::RAW {
+        samples
+    } else {
+        let b = level.bucket_len();
+        (samples.start / b) * b..((samples.end - 1) / b + 1) * b
+    };
+    let values: Vec<f64> = (range.start..range.end.min(grid.len()))
+        .filter_map(|i| fx.physical(id, i))
+        .collect();
+    let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    (lo <= hi).then_some((lo, hi))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// Rows above, below or across what each channel draws: the edges match brute force
+    /// over the samples (int16 with a gap, float with NaNs, a negative gain).
+    #[test]
+    fn window_edges_match_brute_force_over_the_samples(
+        span_exp in -2.0f64..0.0,
+        start_frac in 0.0f64..1.0,
+        width in 50u32..2000,
+        places in proptest::collection::vec(0u8..3, 36),
+        reach in 0.05f64..2.0,
+    ) {
+        let fx = fixture();
+        let duration = fx.recording.duration();
+        let span = duration * 10f64.powf(span_exp);
+        let mut view = ViewState::with_default_span(&fx.recording, span);
+        view.pan(start_frac * (duration - span));
+        view.set_rows(36);
+        let tiles = view.tile_view(width);
+        let cache = fx.cache(tiles_for_view(&fx.recording, &tiles));
+        let query = query(&fx.recording, &tiles, &cache);
+        let mut rows = HashMap::new();
+        let mut want = HashMap::new();
+        for &id in view.visible_channels() {
+            if view.kind_of(id).is_stim() {
+                continue;
+            }
+            let Some((lo, hi)) = brute_extremes(fx, &view, width, id) else {
+                continue;
+            };
+            let amplitude = (hi - lo).max(1.0) * reach;
+            // Below what it draws (the trace above the row), above it, or across it.
+            let baseline = match places[id.0 as usize] {
+                0 => lo - 2.0 * amplitude,
+                1 => hi + 2.0 * amplitude,
+                _ => (lo + hi) / 2.0,
+            };
+            rows.insert(id, (baseline, amplitude));
+            if let Some(side) = edge(baseline, amplitude, (lo, hi)) {
+                want.insert(id, side);
+            }
+        }
+        let got = window_edges(&fx.recording, &view, &query, &rows);
+        prop_assert_eq!(got, want);
     }
 }
 
