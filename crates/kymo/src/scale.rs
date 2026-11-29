@@ -5,7 +5,7 @@
 //! What a channel draws in a pixel column spans the lowest to the highest of its samples
 //! there (or of its buckets, when zoomed out), each counted in the column it starts in.
 //! The channel's center is the median of its columns' midpoints, so a DC offset doesn't
-//! matter, DC removal on or off. Every column deviates from it by its farther end, above
+//! matter, whatever the row is centered on. Every column deviates from it by its farther end, above
 //! or below alike. A group's amplitude is the [`PERCENTILE`] of the deviations over its
 //! good channels on screen: as ±amplitude spans a row, that much of what they draw stays
 //! in their rows, and a single artifact doesn't shrink the rest. Working per column keeps

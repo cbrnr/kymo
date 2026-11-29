@@ -1,5 +1,5 @@
 //! What sets channel types' settings: in the sidebar a type's swatch, which sets its color,
-//! and its menu ("⋯"), which sets its DC removal and scaling, and the Channel Types window,
+//! and its menu ("⋯"), which sets its Center on Window and scaling, and the Channel Types window,
 //! which lists every type kymo knows, those set and the open recording's.
 
 use eframe::egui::containers::menu::{MenuConfig, SubMenuButton};
@@ -23,9 +23,9 @@ pub const CHANNEL_TYPES: &str = "Channel Types";
 /// What opens the window from a type's popup.
 pub const ALL_TYPES: &str = "All Types\u{2026}";
 
-/// What a type's DC removal checkbox is named, for screen readers.
+/// What a type's Center on Window checkbox is named, for screen readers.
 pub fn remove_dc_label(kind: &ChannelKind) -> String {
-    format!("Remove DC of {}", kind.name())
+    format!("Center {} on Window", kind.name())
 }
 
 /// What a type's scaling checkbox is named, for screen readers.
@@ -317,9 +317,9 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
 }
 
 /// A "⋯" button `height` high at the end of a type's row, named "Options for {label}" for
-/// screen readers: gray, or in the text color while `kind`'s DC removal or scaling differs
-/// from its start. A click opens a menu (no title, as it opens at the type's row): Remove DC
-/// and Scale Each Channel as checkable items (neither for stim channels), Select (its
+/// screen readers: gray, or in the text color while `kind`'s Center on Window or scaling
+/// differs from its start. A click opens a menu (no title, as it opens at the type's row):
+/// Center on Window and Scale Each Channel as checkable items (neither for stim channels), Select (its
 /// `channels` channels, in the channel list), Change Type To (see [`change_type_menu`]; its
 /// channels are `targets`), Reset, enabled while anything differs from the type's start (its
 /// color too; a custom type keeps its entry), and All Types…, which asks for the Channel
@@ -426,7 +426,7 @@ pub fn channel_menu(
 }
 
 /// The checkboxes' text, also the window's column headers.
-const REMOVE_DC: &str = "Remove DC";
+const REMOVE_DC: &str = "Center on Window";
 const OWN_SCALE: &str = "Scale Each Channel";
 
 /// What the window marks types kymo knows and the others with.
@@ -482,7 +482,7 @@ pub fn matches(kind: &ChannelKind, filter: &str) -> bool {
 
 /// The Channel Types window, while `open`: a filter field (`filter`), then a row per type
 /// of [`listed_types`] that matches it ([`matches`]): its swatch (a click picks its color),
-/// its name, Remove DC and Scale Each Channel (neither for stim channels), "Built in" or
+/// its name, Center on Window and Scale Each Channel (neither for stim channels), "Built in" or
 /// "Custom" grayed, and Reset for a type kymo knows while something differs from its start,
 /// Forget for another type something was set for (which removes it from the list unless
 /// the recording has it). The rows scroll beyond most of the screen. Returns whether
@@ -535,8 +535,9 @@ pub fn channel_types_window(
                 });
             ui.add_space(6.0);
             ui.add(super::hint(
-                "Remove DC centers a type's traces while Remove DC is on. Scale Each Channel \
-                 scales each of its channels on its own, rather than all alike. A type's color \
+                "Center on Window centers a type's traces on their mean over the window while \
+                 Center on Window is on, otherwise on their mean over the whole recording. \
+                 Scale Each Channel scales each of its channels on its own, rather than all alike. A type's color \
                  in the sidebar sets them too.",
             ));
         });

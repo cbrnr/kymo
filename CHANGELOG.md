@@ -1,11 +1,13 @@
 # Changelog
 
-## [UNRELEASED] · 2026-11-28
+## [UNRELEASED] · 2026-11-29
 ### ✨ Added
 - Show the time, channel and value of the sample under the pointer next to it while ⇧ (Shift) is held over the traces ([#27](https://github.com/cbrnr/kymo/pull/27) by [Clemens Brunner](https://github.com/cbrnr)).
 - Limit the disk cache in Settings (5 GB by default, or unlimited), removing the overviews of the recordings used longest ago beyond it, keep them only until Kymo quits with Session, or keep overviews in memory and write nothing with Off ([#22](https://github.com/cbrnr/kymo/pull/22) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
+- Rename Remove DC to Center on Window, and center the traces it leaves alone on their mean over the whole recording instead of 0, so they stay in their rows and still while zooming ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
+- Center respiration channels on the whole recording by default instead of on the window ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Scroll the traces smoothly to a channel, type or stream clicked in the sidebar ([#32](https://github.com/cbrnr/kymo/pull/32) by [Clemens Brunner](https://github.com/cbrnr)).
 - Animate rows when channels are shown or hidden: a hidden channel's row folds shut while the others slide into its place, with annotations and scale bars following (Settings → Animations) ([#32](https://github.com/cbrnr/kymo/pull/32) by [Clemens Brunner](https://github.com/cbrnr)).
 - Scroll the traces to a channel when its name in the sidebar is clicked without selecting it, which a click elsewhere on its row (or with ⌘ or ⇧) still does ([#33](https://github.com/cbrnr/kymo/pull/33) by [Clemens Brunner](https://github.com/cbrnr)).

@@ -57,7 +57,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(Settings::load(Some(&Memory::default())), defaults);
 }
 
-/// The default per-type settings with DC removal off for `no_dc`, scaling each channel on
+/// The default per-type settings with Center on Window off for `no_dc`, scaling each channel on
 /// its own flipped for `flipped` and the colors `picked`.
 fn types(
     no_dc: &[ChannelKind],
@@ -551,10 +551,9 @@ fn recent_recordings_are_kept_in_storage() {
     assert_eq!(Recent::load(Some(&storage)).paths().len(), 1);
 }
 
-/// DC removal centers brain signals, EOG, ECG, EMG and respiration, not misc, other
+/// Center on Window centers brain signals, EOG, ECG and EMG, not respiration, misc, other
 /// biological signals, MNE's other types and types kymo doesn't know (and never stim);
-/// misc, other biological signals, respiration and those others are scaled each channel on
-/// its own.
+/// those are centered on the whole recording and scaled each channel on its own.
 #[test]
 fn per_type_defaults() {
     use crate::kinds::*;
@@ -577,8 +576,8 @@ fn per_type_defaults() {
         assert!(types.remove_dc(kind), "{kind:?}");
         assert!(!types.own_scale(kind), "{kind:?}");
     }
-    assert!(types.remove_dc(&Resp) && types.own_scale(&Resp));
     for kind in [
+        Resp,
         Misc,
         Bio,
         named("SaO2"),

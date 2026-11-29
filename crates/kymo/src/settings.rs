@@ -55,7 +55,7 @@ const OLD_TYPES: [&str; 14] = [
     "resp", "bio",
 ];
 
-/// The keys an old type's color, DC removal and scaling each channel on its own were kept
+/// The keys an old type's color, Center on Window and scaling each channel on its own were kept
 /// under.
 fn old_type_keys(name: &str) -> [String; 3] {
     ["color", "remove_dc", "own_scale"].map(|setting| format!("kymo.{setting}.{name}"))
@@ -138,10 +138,10 @@ pub struct Settings {
     pub minimap_height: f32,
     /// Whether the minimap shows a row per shown channel under the annotations.
     pub minimap_signals: bool,
-    /// Whether each trace is centered on its mean over the window (DC removal), of the types
+    /// Whether each trace is centered on its mean over the window (Center on Window), of the types
     /// `types` has it for.
     pub remove_dc: bool,
-    /// Per channel type: its color, DC removal, and scaling each channel on its own.
+    /// Per channel type: its color, Center on Window, and scaling each channel on its own.
     pub types: TypeSettings,
     /// Whether a recording opens with Auto Scale instead of the default amplitudes.
     pub auto_scale_on_open: bool,

@@ -6,7 +6,7 @@
 //! pyramid tile the build hasn't reached stays queued in its place until the build's
 //! watermark passes it.
 //!
-//! Workers also compute window means for DC removal: one at a time, newest request first,
+//! Workers also compute window means for the viewer's baselines: one at a time, newest request first,
 //! each once the block sums cover enough of its window (see
 //! [`ServiceOptions::mean_decode_limit`]).
 

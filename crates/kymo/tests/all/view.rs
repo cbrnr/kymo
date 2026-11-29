@@ -404,7 +404,7 @@ fn changes_the_number_of_rows_between_one_and_all() {
 }
 
 #[test]
-fn toggles_dc_removal_and_bad_channels() {
+fn toggles_center_on_window_and_bad_channels() {
     let (_, mut view) = state();
     // The app's setting decides; the action changes the setting, not the view.
     assert!(!view.apply(Action::ToggleDc));
@@ -949,16 +949,20 @@ proptest! {
 }
 
 #[test]
-fn dc_windows_follow_the_view_while_dc_removal_is_on() {
+fn mean_windows_follow_the_view_where_centered_on_it() {
     let (rec, mut view) = state();
-    // On from the start. Each visible channel but stim ones, top to bottom, over the samples in view of its
-    // own grid.
-    let expected = |view: &ViewState| -> Vec<(ChannelId, Range<u64>)> {
+    // Each visible channel but stim ones, top to bottom: over the samples in view of its own
+    // grid where Center on Window centers it, else over all of them once `whole` (until
+    // then, over the samples in view too).
+    let expected = |view: &ViewState, whole: bool| -> Vec<(ChannelId, Range<u64>)> {
         view.visible_channels()
             .iter()
             .filter(|&&c| rec.channel(c).kind != ChannelKind::STIM)
             .map(|&c| {
                 let grid = rec.grid(rec.channel(c).grid);
+                if whole && !view.centers_on_window(c) {
+                    return (c, 0..grid.len());
+                }
                 let t = view.time();
                 let first = (t.start * grid.rate()).floor() as u64;
                 let end = ((t.end * grid.rate()).ceil() as u64).min(grid.len());
@@ -966,40 +970,65 @@ fn dc_windows_follow_the_view_while_dc_removal_is_on() {
             })
             .collect()
     };
-    let windows = view.dc_request(&rec).unwrap();
-    assert_eq!(windows, expected(&view));
-    assert_eq!(windows.len(), view.visible_channels().len());
+    // On from the start.
+    let windows = view.mean_request(&rec, true).unwrap();
+    assert_eq!(windows, expected(&view, true));
+    assert_eq!(view.mean_windows(), windows);
     // Unchanged: nothing new.
-    assert_eq!(view.dc_request(&rec), None);
+    assert_eq!(view.mean_request(&rec, true), None);
     // Panned: the new windows.
     view.pan(1.25);
-    assert_eq!(view.dc_request(&rec).unwrap(), expected(&view));
+    assert_eq!(
+        view.mean_request(&rec, true).unwrap(),
+        expected(&view, true)
+    );
     // Scrolled to the last rows, where the 250 Hz grid's channels are.
     act(&mut view, Action::LastChannels);
-    let windows = view.dc_request(&rec).unwrap();
-    assert_eq!(windows, expected(&view));
+    let windows = view.mean_request(&rec, true).unwrap();
+    assert_eq!(windows, expected(&view, true));
     assert_eq!(rec.channel(windows.last().unwrap().0).grid, GridId(1));
-    // Status is on screen, but DC removal leaves it alone.
+    // Status is on screen, but keeps a baseline of 0.
     let status = *view.visible_channels().last().unwrap();
     assert_eq!(rec.channel(status).kind, ChannelKind::STIM);
     assert!(windows.iter().all(|&(c, _)| c != status));
     assert_eq!(windows.len(), view.visible_channels().len() - 1);
-    // Off and on again: asked for afresh.
-    view.set_dc_removed(false);
-    assert_eq!(view.dc_request(&rec), None);
-    view.set_dc_removed(true);
-    assert_eq!(view.dc_request(&rec).unwrap(), expected(&view));
-    // EOG unticked: its channel is left out too.
+    assert!(!view.centers_on_window(status));
+    // EOG unticked: its channel is centered on the whole recording, and stays so as the
+    // view moves.
     let mut types = view.type_settings().clone();
     types.set_remove_dc(&ChannelKind::EOG, false);
     view.set_type_settings(types);
-    let windows = view.dc_request(&rec).unwrap();
-    let eog = windows
+    let windows = view.mean_request(&rec, true).unwrap();
+    assert_eq!(windows, expected(&view, true));
+    let eog: Vec<_> = windows
         .iter()
-        .filter(|&&(c, _)| rec.channel(c).kind == ChannelKind::EOG);
-    assert_eq!(eog.count(), 0);
-    assert_eq!(windows.len(), view.visible_channels().len() - 2);
-    assert!(!view.dc_applies(status));
+        .filter(|&&(c, _)| rec.channel(c).kind == ChannelKind::EOG)
+        .collect();
+    assert!(!eog.is_empty());
+    for &&(c, ref range) in &eog {
+        assert_eq!(*range, 0..rec.grid(rec.channel(c).grid).len());
+    }
+    // Before the build has ended, over the window instead.
+    assert_eq!(
+        view.mean_request(&rec, false).unwrap(),
+        expected(&view, false)
+    );
+    // Off: every channel on the whole recording, the same however the view moves.
+    view.set_dc_removed(false);
+    let windows = view.mean_request(&rec, true).unwrap();
+    assert!(
+        windows
+            .iter()
+            .all(|(c, range)| *range == (0..rec.grid(rec.channel(*c).grid).len()))
+    );
+    view.pan(2.0);
+    assert_eq!(view.mean_request(&rec, true), None);
+    // On again: asked for afresh.
+    view.set_dc_removed(true);
+    assert_eq!(
+        view.mean_request(&rec, true).unwrap(),
+        expected(&view, true)
+    );
 }
 
 #[test]

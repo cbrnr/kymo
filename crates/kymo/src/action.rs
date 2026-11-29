@@ -212,7 +212,7 @@ impl Action {
             Action::ScaleSelectedDown => "Scale Selected Channels Down",
             Action::AutoScale => "Auto Scale",
             Action::DefaultScale => "Default Scale",
-            Action::ToggleDc => "Remove DC",
+            Action::ToggleDc => "Center on Window",
             Action::ToggleSidebar => "Show Sidebar",
             Action::ToggleScaleBars => "Show Scale Bars",
             Action::ToggleMinimap => "Show Minimap",

@@ -1,4 +1,4 @@
-//! Window means for DC removal, from the block sums.
+//! Window means (the viewer's baselines), from the block sums.
 
 use std::ops::Range;
 

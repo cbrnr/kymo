@@ -2,7 +2,7 @@
 //!
 //! A type is a name ([`ChannelKind`]); kymo knows some names ([`kymo_core::KNOWN_KINDS`])
 //! and gives them starting values, and any other name starts as misc does. What is set for a
-//! type (its color, whether DC removal centers it, whether each of its channels is scaled on
+//! type (its color, whether Center on Window centers it, whether each of its channels is scaled on
 //! its own) is kept under its name and applies wherever the name appears.
 
 use std::collections::{BTreeMap, HashMap};
@@ -19,17 +19,19 @@ pub struct Start {
     /// The quantity the amplitude is in (volts for EEG); `None` for types of any quantity
     /// (misc, respiration), whose channels start at the amplitude in whatever unit.
     pub quantity: Option<Quantity>,
-    /// Whether DC removal centers its channels.
+    /// Whether Center on Window centers its channels on their mean over the window (else
+    /// over the whole recording).
     pub remove_dc: bool,
     /// Whether each of its channels is scaled on its own.
     pub own_scale: bool,
 }
 
-/// What `kind` starts with. Brain signals, EOG, ECG and EMG are centered and share an
-/// amplitude per quantity, which is compared across channels (a flat or bad channel must
-/// not be blown up, an artifact must not shrink its channel); respiration is centered and
-/// scaled per channel. Other biological signals, MNE's other types, misc and types kymo
-/// doesn't know keep their level (temperature, oxygen saturation, eye position) and are
+/// What `kind` starts with. Brain signals, EOG, ECG and EMG are centered on the window and
+/// share an amplitude per quantity, which is compared across channels (a flat or bad channel
+/// must not be blown up, an artifact must not shrink its channel). Respiration, other
+/// biological signals, MNE's other types, misc and types kymo doesn't know are centered on
+/// the whole recording, so they stay put while the window moves and keep their shape across
+/// the recording (flow, pressure, temperature, oxygen saturation, eye position), and are
 /// scaled per channel, as their channels measure different things. Stim channels are never
 /// centered nor scaled per channel.
 pub fn start(kind: &ChannelKind) -> Start {
@@ -54,10 +56,7 @@ pub fn start(kind: &ChannelKind) -> Start {
         "mag" | "ref_meg" => shared(1e-12, MagneticField),
         "grad" => shared(4e-11, FieldGradient),
         "seeg" | "ecog" | "dbs" => shared(1e-4, Voltage),
-        "resp" => Start {
-            remove_dc: true,
-            ..level(1.0, None)
-        },
+        "resp" => level(1.0, None),
         "bio" | "sao2" | "ppg" => level(1e-6, Some(Voltage)),
         "stim" => Start {
             amplitude: 1.0,
@@ -111,7 +110,7 @@ pub struct TypeSettings {
 }
 
 impl TypeSettings {
-    /// Whether DC removal centers `kind`'s channels (when it is on): as set, or as it
+    /// Whether Center on Window centers `kind`'s channels (when it is on): as set, or as it
     /// starts; never stim channels.
     pub fn remove_dc(&self, kind: &ChannelKind) -> bool {
         !kind.is_stim()
@@ -151,14 +150,14 @@ impl TypeSettings {
         self.update(kind, |s| s.color = color);
     }
 
-    /// Whether anything set for `kind` differs from its start (its color, DC removal or
+    /// Whether anything set for `kind` differs from its start (its color, Center on Window or
     /// scaling).
     pub fn changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind)
             .is_some_and(|s| s.color.is_some() || s.remove_dc.is_some() || s.own_scale.is_some())
     }
 
-    /// Whether `kind`'s DC removal or scaling differs from its start (not its color, which
+    /// Whether `kind`'s Center on Window or scaling differs from its start (not its color, which
     /// its swatch shows).
     pub fn options_changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind)

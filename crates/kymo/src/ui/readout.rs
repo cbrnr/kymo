@@ -21,7 +21,6 @@ pub enum Reading {
 }
 
 impl Reading {
-    /// The reading measured from `baseline`, as the trace is drawn with DC removal.
     /// The reading times `factor`, e.g. to another unit.
     pub fn scaled(self, factor: f64) -> Reading {
         match self {
@@ -33,6 +32,7 @@ impl Reading {
         }
     }
 
+    /// The reading measured from `baseline`.
     pub fn relative_to(self, baseline: f64) -> Reading {
         match self {
             Reading::Value(v) => Reading::Value(v - baseline),

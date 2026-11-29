@@ -74,8 +74,8 @@ const ANNOTATION_LABEL_GAP: f32 = 8.0;
 /// [`ANNOTATION_LABEL_PAD`], so the onset's line shows), and its opacity.
 const LABEL_PLATE_MARGIN: f32 = 2.0;
 const LABEL_PLATE_ALPHA: f32 = 0.85;
-/// The label of the status line's DC removal chip.
-pub const DC_CHIP: &str = "DC";
+/// The label of the status line's Center on Window chip.
+pub const CENTER_CHIP: &str = "Center";
 /// A scale bar: its distance from the traces' right edge, its end caps' width, and the gap
 /// to its label, in points.
 const SCALE_BAR_INSET: f32 = 10.0;
@@ -609,7 +609,7 @@ impl Viewer {
     }
 
     /// Whether the last frame was final: every tile it wanted, and each row centered on
-    /// its window's mean where DC removal applies.
+    /// its baseline (see [`Viewer::baseline`]).
     pub fn settled(&self) -> bool {
         self.complete() && !self.means_pending
     }
@@ -647,7 +647,7 @@ impl Viewer {
         self.antialias = on;
     }
 
-    /// Whether traces are centered on their window means (DC removal), from now on.
+    /// Whether traces are centered on their window means (Center on Window), from now on.
     pub fn set_remove_dc(&mut self, on: bool) {
         self.view.set_dc_removed(on);
     }
@@ -682,7 +682,7 @@ impl Viewer {
     }
 
     /// Draws channel types in the colors picked for them, the others in their defaults.
-    /// Which types DC removal centers and which are scaled each channel on its own, from now
+    /// Which types Center on Window centers and which are scaled each channel on its own, from now
     /// on.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.view.set_type_settings(types.clone());
@@ -704,13 +704,25 @@ impl Viewer {
     }
 
     /// The physical value drawn at the middle of `channel`'s row: its mean over the window
-    /// where DC removal centers it (the last one computed, 0 until there is one; see
-    /// [`ViewState::dc_applies`]), otherwise 0. Always 0 for stim channels.
+    /// where Center on Window centers it (see [`ViewState::centers_on_window`]), otherwise
+    /// over the whole recording (over the window until the build has ended); the last one
+    /// computed, 0 until there is one. Always 0 for stim channels.
     pub fn baseline(&self, channel: ChannelId) -> f64 {
-        if !self.view.dc_applies(channel) {
+        if self.view.kind_of(channel).is_stim() {
             return 0.0;
         }
         self.service().mean(channel).map_or(0.0, |m| m.value)
+    }
+
+    /// What readings of `channel` are measured from: its window mean where Center on Window
+    /// centers it, as MNE reads DC-removed traces; otherwise 0, so values centered on the
+    /// whole recording read as they are (a temperature, a pressure).
+    pub fn reading_baseline(&self, channel: ChannelId) -> f64 {
+        if self.view.centers_on_window(channel) {
+            self.baseline(channel)
+        } else {
+            0.0
+        }
     }
 
     /// Applies a view action.
@@ -978,8 +990,9 @@ impl Viewer {
                         .map(|c| format!(" ({})", c.display(keymap.platform())))
                         .unwrap_or_default();
                     let dc =
-                        status::chip(ui, self.view.dc_removed(), DC_CHIP).on_hover_text(format!(
-                            "Remove DC{shortcut}: center each trace on its mean over the window"
+                        status::chip(ui, self.view.dc_removed(), CENTER_CHIP).on_hover_text(format!(
+                            "Center on Window{shortcut}: center each trace on its mean over the window, \
+                             not over the whole recording"
                         ));
                     toggle_dc = dc.clicked();
                     go_to = self.range_button(ui, keymap).clicked();
@@ -1138,7 +1151,7 @@ impl Viewer {
                     let view = self.view.tile_view(self.width_px.max(1));
                     let (unit, factor) = reading_unit(rec, &self.view, id);
                     let reading = readout::read(rec, service.cache(), &view, id, time).map(|r| {
-                        let r = r.relative_to(self.baseline(id)).scaled(factor);
+                        let r = r.relative_to(self.reading_baseline(id)).scaled(factor);
                         status::reading_text(r, &unit)
                     });
                     (info.name.as_str(), reading)
@@ -1371,13 +1384,11 @@ impl Viewer {
         if let Some((generation, keys)) = self.view.request(rec, size_px[0], budget) {
             service.submit(generation, keys);
         }
-        if let Some(windows) = self.view.dc_request(rec) {
+        let whole = service.progress().complete;
+        if let Some(windows) = self.view.mean_request(rec, whole) {
             service.request_means(windows);
         }
-        self.means_pending = self
-            .view
-            .dc_windows()
-            .is_some_and(|windows| !service.means_done(windows));
+        self.means_pending = !service.means_done(self.view.mean_windows());
         let visuals = ui.visuals();
         let painter = ui.painter_at(traces.union(names).union(axis_rect));
         painter.rect_filled(traces, 0.0, visuals.extreme_bg_color);
@@ -1763,7 +1774,7 @@ impl Viewer {
         let view = self.view.tile_view(width_px);
         let (unit, factor) = reading_unit(rec, &self.view, channel);
         let Some(reading) = readout::read(rec, self.service().cache(), &view, channel, time)
-            .map(|r| r.relative_to(self.baseline(channel)).scaled(factor))
+            .map(|r| r.relative_to(self.reading_baseline(channel)).scaled(factor))
         else {
             return;
         };
@@ -1831,13 +1842,12 @@ impl Viewer {
 
     /// The measurement in full for the status line and screen readers: its channel, the
     /// ends' times, the interval with its samples, and the readings at both ends as the
-    /// status line reads them (measured from the window's mean with DC removal, in the
-    /// scale bar's unit) with their difference.
+    /// status line reads them (see [`Viewer::reading_baseline`], in the scale bar's unit) with their difference.
     fn measurement_details(&self, m: Measurement, span: &Span) -> String {
         let rec = &self.document.recording;
         let view = self.view.tile_view(self.width_px.max(1));
         let (unit, factor) = reading_unit(rec, &self.view, m.channel);
-        let baseline = self.baseline(m.channel);
+        let baseline = self.reading_baseline(m.channel);
         let read = |t: f64| {
             readout::read(rec, self.service().cache(), &view, m.channel, t)
                 .map(|r| r.relative_to(baseline).scaled(factor))
