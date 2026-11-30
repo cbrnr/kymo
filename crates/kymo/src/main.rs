@@ -1,4 +1,4 @@
-//! Kymo viewer: `kymo file.bdf` opens a window, `kymo` alone a file dialog.
+//! Kymo viewer: `kymo file.bdf` opens a window with the file, `kymo` alone an empty one.
 
 // A GUI program on Windows, so that it opens no console window (see `cli::attach_console`).
 #![cfg_attr(windows, windows_subsystem = "windows")]
