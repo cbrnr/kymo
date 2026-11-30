@@ -46,6 +46,9 @@ use crate::view::{Area, ScaleGroup, ViewState};
 
 /// Narrowest the sidebar can be dragged.
 const SIDEBAR_MIN_WIDTH: f32 = 200.0;
+/// How close to the window's left edge dragging the sidebar's edge hides it: past its
+/// narrowest it stops, and hides only this close (as Finder's does).
+const SIDEBAR_HIDE_AT: f32 = SIDEBAR_MIN_WIDTH / 2.0;
 /// Widest the sidebar can be dragged, as a fraction of the window.
 const SIDEBAR_MAX_FRACTION: f32 = 0.5;
 /// Widest the channel names column gets by itself, as a fraction of the trace region and
@@ -407,6 +410,9 @@ pub struct Viewer {
     menu_channel: Option<ChannelId>,
     /// Whether that menu's Change Type To asked for the Channel Types window.
     menu_all_types: bool,
+    /// Whether the sidebar's edge is being dragged so close to the window's edge that the
+    /// sidebar is hidden: released there, it stays hidden.
+    sidebar_hiding: bool,
 }
 
 impl Viewer {
@@ -479,6 +485,7 @@ impl Viewer {
             measure_start: None,
             menu_channel: None,
             menu_all_types: false,
+            sidebar_hiding: false,
             history: History::default(),
             can_merge: Cell::new(None),
         }
@@ -1110,7 +1117,24 @@ impl Viewer {
                 });
             });
         });
-        if sidebar {
+        // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
+        // it; back out again while dragging, it shows again; released, it stays hidden.
+        // The drag goes on while the panel (its edge) is hidden, as egui keeps a drag whose
+        // widget is gone.
+        let resize = ui.scope_id().with("header").with("__resize");
+        let dragging = sidebar && ui.ctx().dragged_id() == Some(resize);
+        let window_left = ui.max_rect().left();
+        let was_hiding = self.sidebar_hiding;
+        self.sidebar_hiding = dragging
+            && ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| p.x < window_left + SIDEBAR_HIDE_AT);
+        // Released while hidden (not aborted with Escape, the button still down).
+        let hide = was_hiding && !dragging && !ui.input(|i| i.pointer.primary_down());
+        if self.sidebar_hiding {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeEast);
+        }
+        if sidebar && !self.sidebar_hiding && !hide {
             egui::Panel::left("header")
                 .resizable(true)
                 .default_size(300.0)
@@ -1171,7 +1195,9 @@ impl Viewer {
             self.status = status;
             ui.ctx().request_repaint();
         }
-        let action = if go_to {
+        let action = if hide {
+            Some(Action::ToggleSidebar)
+        } else if go_to {
             Some(Action::GoToTime)
         } else if info {
             Some(Action::RecordingInfo)

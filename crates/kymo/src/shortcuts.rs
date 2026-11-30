@@ -127,6 +127,10 @@ fn gestures(platform: Platform) -> Vec<Row> {
         row("Resize the Minimap", "Drag its top edge".into()),
         row("Minimap Options", "Right-click the minimap".into()),
         row(
+            "Hide the Sidebar",
+            "Drag its edge to the window's edge".into(),
+        ),
+        row(
             "Collapse or Expand All Groups",
             format!("{alt} + click a group's arrow in the sidebar"),
         ),
