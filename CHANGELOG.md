@@ -1,6 +1,9 @@
 # Changelog
 
 ## [UNRELEASED] · 2026-11-30
+### ✨ Added
+- Choose how wide traces are drawn in Settings (Thin, Medium or Thick); traces are thicker by default ([#51](https://github.com/cbrnr/kymo/pull/51) by [Clemens Brunner](https://github.com/cbrnr)).
+
 ### 🔧 Fixed
 - Fix a crash on macOS when resizing or clicking in a file dialog ([#50](https://github.com/cbrnr/kymo/pull/50) by [Clemens Brunner](https://github.com/cbrnr)).
 

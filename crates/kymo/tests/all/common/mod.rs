@@ -223,6 +223,7 @@ impl Fixture {
             }],
             hatch: HATCH,
             antialias: false,
+            trace_width: 1.0,
         }
     }
 }

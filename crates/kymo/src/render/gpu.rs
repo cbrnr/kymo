@@ -52,6 +52,9 @@ struct Globals {
     antialias: f32,
     /// The word where the item positions start in the frame buffer, after the slots.
     positions: u32,
+    /// How wide traces are drawn, in pixels.
+    width: f32,
+    _pad: [u32; 3],
 }
 
 #[repr(C)]
@@ -471,6 +474,8 @@ impl TraceRenderer {
             size: frame.size.map(|s| s as f32),
             antialias: if frame.antialias { 1.0 } else { 0.0 },
             positions: positions_at,
+            width: frame.trace_width,
+            _pad: [0; 3],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.slots.write(queue, &frame_bytes);

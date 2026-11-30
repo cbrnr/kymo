@@ -31,6 +31,7 @@ use crate::render::{Frame, Scene, faded};
 use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
+use crate::settings::TraceWidth;
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock};
@@ -347,6 +348,8 @@ pub struct Viewer {
     stim: Option<StimAnnotations>,
     /// Whether traces are anti-aliased.
     antialias: bool,
+    /// How wide traces are drawn, in points.
+    trace_width: f32,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
@@ -462,6 +465,7 @@ impl Viewer {
             marks: Marks::default(),
             pointed: String::new(),
             antialias: false,
+            trace_width: TraceWidth::default().points(),
             show_scale_bars: true,
             scale_bars: Vec::new(),
             row_values: Vec::new(),
@@ -775,6 +779,11 @@ impl Viewer {
     /// Whether traces are anti-aliased from the next frame on.
     pub fn set_antialias(&mut self, on: bool) {
         self.antialias = on;
+    }
+
+    /// How wide traces are drawn from the next frame on.
+    pub fn set_trace_width(&mut self, width: TraceWidth) {
+        self.trace_width = width.points();
     }
 
     /// Whether scale bars are drawn from the next frame on.
@@ -1714,6 +1723,7 @@ impl Viewer {
         let text = rgba(visuals.text_color());
         let mut scene = Scene::from_slots(&self.view, &slots, size_px, text);
         scene.antialias = self.antialias;
+        scene.trace_width = self.trace_width * painter.ctx().pixels_per_point();
         for (row, (_, slot)) in scene.rows.iter_mut().zip(&slots) {
             row.color = faded(rgba(self.channel_color(row.channel, visuals)), slot.opacity);
             row.baseline = self.baseline(row.channel);

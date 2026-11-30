@@ -5,7 +5,7 @@ use eframe::egui::{self, Ui};
 use crate::disk_cache::{DiskCache, format_bytes};
 use crate::settings::{
     DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings, TILE_CACHE_MB, Theme,
-    UNLIMITED,
+    TraceWidth, UNLIMITED,
 };
 use crate::ui::fonts::SYSTEM_FONT_NAME;
 use crate::ui::minimap;
@@ -77,6 +77,14 @@ pub fn settings_window(
                                 ui.end_row();
                                 hint(ui, &format!("Use the system font ({name}) for all text."));
                             }
+                            ui.label("Traces");
+                            ui.horizontal(|ui| {
+                                for width in TraceWidth::ALL {
+                                    ui.radio_value(&mut settings.trace_width, width, width.label());
+                                }
+                            });
+                            ui.end_row();
+                            hint(ui, "How wide traces are drawn.");
                             ui.label("Animations");
                             ui.checkbox(&mut settings.animations, "Animate Changes");
                             ui.end_row();
@@ -183,9 +191,10 @@ pub fn settings_window(
 const GAP: f32 = 12.0;
 
 /// The settings' row labels, in the first column.
-const LABELS: [&str; 10] = [
+const LABELS: [&str; 11] = [
     "Theme",
     "Font",
+    "Traces",
     "Channel Types",
     "Default Window",
     "Scale",

@@ -10072,7 +10072,7 @@ fn dialogs_open_in_the_middle_of_the_window() {
     // windows in.
     let drag = |h: &mut Harness<'_, KymoApp>, overlay: Overlay| {
         let from = rect(h, overlay).left_top() + egui::vec2(30.0, 12.0);
-        let to = from + egui::vec2(-150.0, 40.0);
+        let to = from + egui::vec2(-150.0, 20.0);
         h.hover_at(from);
         h.step();
         h.event(egui::Event::PointerButton {

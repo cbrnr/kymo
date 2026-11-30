@@ -3,7 +3,7 @@
 //! the keys and the trackpad do:
 //!
 //! ```text
-//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--antialias] [--minimap] [--edit] [--measure]
+//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--antialias] [--thin|--thick] [--minimap] [--edit] [--measure]
 //! ```
 //!
 //! The window (1280×800, vsync off, drawing continuously) opens FILE at the default view
@@ -44,7 +44,8 @@
 //! Without `--fresh` the sidecar in the user's cache directory is used, built first (and
 //! then the benchmark started again, so the build doesn't count towards peak memory); with
 //! `--fresh` the pyramid builds into an empty directory during the run, as on a first open.
-//! Traces are drawn in whole pixels, as by default, or anti-aliased with `--antialias`.
+//! Traces are drawn in whole pixels, as by default, or anti-aliased with `--antialias`;
+//! Medium wide, as by default, or Thin with `--thin`, Thick with `--thick`.
 //! With `--minimap`, the minimap is shown below the traces throughout, with signals.
 
 // A measuring tool: panicking on a broken input is the point.
@@ -59,7 +60,7 @@ use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, Pos2, TouchPha
 use kymo::action::Action;
 use kymo::app::{KymoApp, Menus, Options};
 use kymo::keymap::Platform;
-use kymo::settings::Settings;
+use kymo::settings::{Settings, TraceWidth};
 use kymo::ui::gpu::Gpu;
 use kymo::view::ViewState;
 use kymo_core::pyramid::Sidecar;
@@ -92,6 +93,13 @@ fn main() {
     let measure = args.iter().any(|a| a == "--measure");
     let settings = Settings {
         antialias: args.iter().any(|a| a == "--antialias"),
+        trace_width: if args.iter().any(|a| a == "--thin") {
+            TraceWidth::Thin
+        } else if args.iter().any(|a| a == "--thick") {
+            TraceWidth::Thick
+        } else {
+            TraceWidth::Medium
+        },
         minimap: args.iter().any(|a| a == "--minimap"),
         ..Settings::default()
     };
@@ -100,7 +108,13 @@ fn main() {
         .filter(|a| {
             !matches!(
                 a.as_str(),
-                "--fresh" | "--antialias" | "--minimap" | "--edit" | "--measure"
+                "--fresh"
+                    | "--antialias"
+                    | "--thin"
+                    | "--thick"
+                    | "--minimap"
+                    | "--edit"
+                    | "--measure"
             )
         })
         .map(PathBuf::from)
@@ -108,12 +122,12 @@ fn main() {
     let [path] = &files[..] else {
         if args.is_empty() {
             eprintln!(
-                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--antialias] [--minimap] [--edit] [--measure]`"
+                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--antialias] [--thin|--thick] [--minimap] [--edit] [--measure]`"
             );
             return;
         }
         eprintln!(
-            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--antialias] [--minimap] [--edit] [--measure]"
+            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--antialias] [--thin|--thick] [--minimap] [--edit] [--measure]"
         );
         std::process::exit(2);
     };
@@ -156,6 +170,7 @@ fn main() {
         "anti-aliasing: {}",
         if settings.antialias { "on" } else { "off" }
     );
+    println!("traces: {}", settings.trace_width.label());
     println!(
         "minimap: {}",
         if settings.minimap {
