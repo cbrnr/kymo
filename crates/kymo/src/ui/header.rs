@@ -11,7 +11,7 @@ use kymo_core::{ChannelId, ChannelKind, GridId, Stream, StreamContent, Unit};
 
 use crate::action::Action;
 use crate::annotations::{AnnotationColors, Entry, Legend};
-use crate::document::{Document, Summary, format_rate, grid_rate, plural};
+use crate::document::{Document, Summary, format_rate, grid_rate, home_shortened, plural};
 use crate::keymap::{Keymap, Platform};
 use crate::types::TypeSettings;
 use crate::ui::axis::{Clock, format_time};
@@ -108,14 +108,7 @@ pub fn header_panel(
     let mut info = false;
     ui.add_space(6.0);
     ui.add(Label::new(RichText::new(document.name()).heading()).truncate());
-    ui.add(
-        Label::new(
-            RichText::new(document.path.display().to_string())
-                .small()
-                .weak(),
-        )
-        .truncate(),
-    );
+    ui.add(Label::new(RichText::new(home_shortened(&document.path)).small().weak()).truncate());
     ui.add_space(6.0);
 
     egui::Grid::new("summary")

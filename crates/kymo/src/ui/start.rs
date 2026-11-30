@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 
 use super::{elide_middle, text_button};
+use crate::document::home_shortened;
 use crate::recent::Recent;
 
 /// The title without a recording.
@@ -283,18 +284,5 @@ fn file_name(path: &Path) -> String {
 
 /// The folder `path` is in, the home folder shortened to ~ (except on Windows, which doesn't).
 fn folder(path: &Path) -> String {
-    let Some(parent) = path.parent() else {
-        return String::new();
-    };
-    if !cfg!(windows)
-        && let Some(home) = std::env::home_dir()
-        && let Ok(rest) = parent.strip_prefix(&home)
-    {
-        return if rest.as_os_str().is_empty() {
-            "~".into()
-        } else {
-            format!("~/{}", rest.display())
-        };
-    }
-    parent.display().to_string()
+    path.parent().map(home_shortened).unwrap_or_default()
 }

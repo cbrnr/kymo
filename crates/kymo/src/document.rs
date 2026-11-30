@@ -109,6 +109,21 @@ fn grid_stream(rec: &Recording, channels: &[kymo_core::ChannelId]) -> Option<Str
         .filter(|name| !name.is_empty())
 }
 
+/// `path` with the home folder shortened to ~ (except on Windows, which doesn't).
+pub fn home_shortened(path: &Path) -> String {
+    if !cfg!(windows)
+        && let Some(home) = std::env::home_dir()
+        && let Ok(rest) = path.strip_prefix(&home)
+    {
+        return if rest.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~/{}", rest.display())
+        };
+    }
+    path.display().to_string()
+}
+
 /// The file name of `path`, or the whole path if it has none.
 pub fn file_name(path: &Path) -> String {
     path.file_name()

@@ -10379,3 +10379,21 @@ fn hidden_rows_fold_shut_unless_animations_are_off() {
     assert_eq!((a2.top, a2.height), (0.2, 0.2));
     assert_eq!(eeg_bar(&harness), before);
 }
+
+/// Paths in the home folder show it as ~, as the start screen and the sidebar do.
+#[test]
+fn home_shortened_paths_start_with_a_tilde() {
+    use kymo::document::home_shortened;
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    let outside = std::path::Path::new("/elsewhere/a.edf");
+    assert_eq!(home_shortened(outside), outside.display().to_string());
+    if cfg!(windows) {
+        assert_eq!(home_shortened(&home), home.display().to_string());
+    } else {
+        assert_eq!(home_shortened(&home), "~");
+        let file = home.join("eeg").join("a.edf");
+        assert_eq!(home_shortened(&file), "~/eeg/a.edf");
+    }
+}
