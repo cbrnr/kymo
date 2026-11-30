@@ -332,9 +332,12 @@ fn dragging_the_traces_pans() {
     assert!((time.start - 3.0).abs() < 1e-3, "{time:?}");
 }
 
+/// A right-click on a channel's name or trace opens its menu, named by the channel and for
+/// it alone, selected or not: marking it bad or good, changing its type. A click on a name
+/// marks nothing.
 #[test]
-fn clicking_a_name_toggles_bad() {
-    let file = TempFile::preset("bdf+c-small");
+fn right_clicking_a_name_or_trace_opens_its_menu() {
+    let file = typed_preset();
     let mut harness = window(file.path());
     ready(&mut harness);
     let layout = viewer(&harness).layout().unwrap();
@@ -342,17 +345,38 @@ fn clicking_a_name_toggles_bad() {
     // Just above the lower edge of the second row, so a row lookup off by the panel's
     // margin lands in the third.
     let row_y = |i: f32| layout.names.top() + (i + 1.0) * layout.names.height() / rows - 2.0;
-    let a2 = kymo_core::ChannelId(1);
-
+    let bad = |h: &Harness<'_, KymoApp>| -> Vec<u32> {
+        viewer(h).view().bad_channels().map(|c| c.0).collect()
+    };
     let name = egui::pos2(layout.names.center().x, row_y(1.0));
+    let trace = egui::pos2(layout.traces.center().x, row_y(1.0));
+
     click(&mut harness, name);
-    assert!(viewer(&harness).view().is_bad(a2));
-    click(&mut harness, name);
-    assert!(!viewer(&harness).view().is_bad(a2));
+    assert!(bad(&harness).is_empty());
+    assert!(harness.query_by_label("Mark as Bad").is_none());
+
+    select_in_list(&mut harness, "A1");
+    secondary_click(&mut harness, name);
+    // Its name at the top, beside the list's and the traces' (which a screen reader
+    // doesn't get).
+    assert_eq!(harness.query_all_by_label("A2").count(), 2);
+    menu_path(&mut harness, &["Mark as Bad"]);
+    assert_eq!(bad(&harness), [1]);
+    assert!(harness.query_by_label("Mark as Good").is_none());
+
+    secondary_click(&mut harness, trace);
+    menu_path(&mut harness, &["Mark as Good"]);
+    assert!(bad(&harness).is_empty());
+
+    secondary_click(&mut harness, trace);
+    menu_path(&mut harness, &[CHANGE_TYPE, "EOG"]);
+    let view = viewer(&harness).view();
+    assert_eq!(*view.kind_of(kymo_core::ChannelId(1)), ChannelKind::EOG);
+    assert_ne!(*view.kind_of(kymo_core::ChannelId(0)), ChannelKind::EOG);
 }
 
-/// Bad marks can be undone and redone, however they were made: a click on a trace's name,
-/// the selection bar. They don't mark the annotations edited.
+/// Bad marks can be undone and redone, however they were made: a trace's menu, the
+/// selection bar. They don't mark the annotations edited.
 #[test]
 fn bad_marks_undo_and_redo() {
     use egui::accesskit::Role;
@@ -368,10 +392,11 @@ fn bad_marks_undo_and_redo() {
     let undo = |h: &mut Harness<'_, KymoApp>| press(h, command(), Key::Z);
     let redo = |h: &mut Harness<'_, KymoApp>| press(h, command() | Modifiers::SHIFT, Key::Z);
 
-    click(
+    secondary_click(
         &mut harness,
         egui::pos2(layout.names.center().x, row_y(1.0)),
     );
+    menu_path(&mut harness, &["Mark as Bad"]);
     assert_eq!(bad(&harness), [1]);
     assert!(!viewer(&harness).edited());
     undo(&mut harness);
@@ -1529,6 +1554,15 @@ fn sidebar_to(harness: &mut Harness<'_, KymoApp>, x: f32) {
     harness.run_steps(3);
 }
 
+/// Whether `count` widgets are labeled `label` within a while (as a tooltip shows or goes).
+fn tooltip_count(harness: &mut Harness<'_, KymoApp>, label: &str, count: usize) -> bool {
+    let end = Instant::now() + Duration::from_secs(2);
+    while harness.query_all_by_label(label).count() != count && Instant::now() < end {
+        harness.step();
+    }
+    harness.query_all_by_label(label).count() == count
+}
+
 /// Steps until a tooltip containing `text` shows (tooltips wait for the pointer to rest).
 fn tooltip(harness: &mut Harness<'_, KymoApp>, text: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(2);
@@ -1747,17 +1781,23 @@ fn long_names_shorten_and_the_names_column_resizes() {
         &mut harness,
         egui::pos2(layout.names.center().x, row_y(layout.names, 2.0)),
     );
-    assert!(tooltip(
+    // The sidebar names the channels too: a tooltip is one more.
+    let por = "POR X - (Point of regard), left eye";
+    let listed = |h: &Harness<'_, KymoApp>, name: &str| h.query_all_by_label(name).count();
+    let (por_listed, fz_listed) = (listed(&harness, por), listed(&harness, "Fz"));
+    assert!(tooltip_count(&mut harness, por, por_listed + 1));
+    // Not once the pointer is off the name, on a row without one.
+    hover(
         &mut harness,
-        "POR X - (Point of regard), left eye\n\nMark as Bad"
-    ));
+        egui::pos2(layout.names.center().x, row_y(layout.names, 1.0)),
+    );
+    assert!(tooltip_count(&mut harness, por, por_listed));
     // Fz's isn't shortened.
     hover(
         &mut harness,
         egui::pos2(layout.names.center().x, row_y(layout.names, 0.0)),
     );
-    assert!(tooltip(&mut harness, "Mark as Bad"));
-    assert!(harness.query_by_label_contains("Fz\n").is_none());
+    assert!(!tooltip_count(&mut harness, "Fz", fz_listed + 1));
 
     let time = viewer(&harness).view().time();
     let edge = |h: &Harness<'_, KymoApp>| {
@@ -1798,9 +1838,9 @@ fn long_names_shorten_and_the_names_column_resizes() {
         &mut harness,
         egui::pos2(names.center().x, row_y(names, 3.0)),
     );
-    assert!(tooltip(&mut harness, "Mark as Bad"));
-    let ipd = "IPD - Interpupillary distance, both eyes\n\nMark as Bad";
-    assert!(harness.query_by_label_contains(ipd).is_none());
+    let ipd = "IPD - Interpupillary distance, both eyes";
+    let ipd_listed = listed(&harness, ipd);
+    assert!(!tooltip_count(&mut harness, ipd, ipd_listed + 1));
     let from = edge(&harness);
     drag(&mut harness, from, from + egui::vec2(40.0, 0.0));
     harness.run_steps(2);

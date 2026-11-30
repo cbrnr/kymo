@@ -404,23 +404,35 @@ pub fn channel_menu(
     );
     let mut choice = MenuChoice::default();
     Popup::menu(&response).show(|ui| {
-        contained(ui, |ui| {
-            let total = targets.kinds.len();
-            for (count, bad) in [(total - targets.bad, true), (targets.bad, false)] {
-                if count > 0 && ui.button(mark_label(count, total, bad)).clicked() {
-                    choice.bad = Some(bad);
-                }
+        choice = channel_menu_items(ui, types, (targets, recording));
+    });
+    choice
+}
+
+/// The items of a [`channel_menu`], in a menu that is open: also the menu a right-click on
+/// a channel's name or trace opens.
+pub fn channel_menu_items(
+    ui: &mut Ui,
+    types: &mut TypeSettings,
+    (targets, recording): (&Targets<'_>, &[ChannelKind]),
+) -> MenuChoice {
+    let mut choice = MenuChoice::default();
+    contained(ui, |ui| {
+        let total = targets.kinds.len();
+        for (count, bad) in [(total - targets.bad, true), (targets.bad, false)] {
+            if count > 0 && ui.button(mark_label(count, total, bad)).clicked() {
+                choice.bad = Some(bad);
             }
-            ui.separator();
-            choice.retype = change_type_menu(ui, targets, recording, types);
-            ui.separator();
-            if ui
-                .add_enabled(targets.scaled_alone, Button::new(SCALE_WITH_TYPE))
-                .clicked()
-            {
-                choice.rejoin = true;
-            }
-        })
+        }
+        ui.separator();
+        choice.retype = change_type_menu(ui, targets, recording, types);
+        ui.separator();
+        if ui
+            .add_enabled(targets.scaled_alone, Button::new(SCALE_WITH_TYPE))
+            .clicked()
+        {
+            choice.rejoin = true;
+        }
     });
     choice
 }

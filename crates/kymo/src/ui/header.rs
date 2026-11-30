@@ -1419,11 +1419,11 @@ fn channel_list(
                     let (room, _) = ui.allocate_exact_size(vec2(width, row_height), Sense::hover());
                     if bad {
                         let response = ui
-                        .put(room, Label::new(text).selectable(false))
-                        .on_hover_text(
-                            "A bad channel: its menu, or a click on its name beside the traces, \
+                            .put(room, Label::new(text).selectable(false))
+                            .on_hover_text(
+                                "A bad channel: its menu, or a right-click on its name or trace, \
                              marks it good.",
-                        );
+                            );
                         accessible_text(ui, &response, format!("{name} bad"));
                     }
                     // Everything but the indent and the name, without the gap before the next
@@ -2039,7 +2039,11 @@ fn kind_row(
 /// What a [`change_type_menu`](crate::ui::types::change_type_menu) for `ids` needs: their
 /// types (`kinds`, all of them or the one they share), the file's type where they share
 /// one, whether any type differs from the file's, and whether any is scaled on its own.
-fn targets_of<'a>(view: &ViewState, ids: &[ChannelId], kinds: &'a [ChannelKind]) -> Targets<'a> {
+pub fn targets_of<'a>(
+    view: &ViewState,
+    ids: &[ChannelId],
+    kinds: &'a [ChannelKind],
+) -> Targets<'a> {
     let file_kind = ids.first().map(|&c| view.file_kind(c).clone());
     let file_kind = file_kind.filter(|k| ids.iter().all(|&c| view.file_kind(c) == k));
     Targets {
@@ -2053,7 +2057,7 @@ fn targets_of<'a>(view: &ViewState, ids: &[ChannelId], kinds: &'a [ChannelKind])
 
 /// Changes the types of `ids` as a menu picked, redrawing at once, as the list's rows were
 /// laid out before.
-fn retype(ui: &Ui, view: &mut ViewState, ids: &[ChannelId], picked: Option<Retype>) {
+pub fn retype(ui: &Ui, view: &mut ViewState, ids: &[ChannelId], picked: Option<Retype>) {
     let changed = match picked {
         Some(Retype::To(kind)) => view.set_kind(ids, &kind),
         Some(Retype::FromFile) => view.kinds_from_file(ids),
