@@ -181,9 +181,9 @@ impl StartScreen {
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.add_space(4.0);
-                ui.label(RichText::new("Recent").small().strong().color(weak));
+                ui.label(RichText::new("Recent").strong().color(weak));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let clear = text_button(RichText::new("Clear").small(), None);
+                    let clear = Button::new("Clear");
                     if ui.add(clear).clicked() {
                         *picked = Some(Picked::Clear);
                     }
