@@ -2,9 +2,12 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
+use std::future::Future;
 use std::io::{BufReader, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
 
 use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
@@ -157,6 +160,8 @@ pub struct KymoApp {
     /// Answers to the next file dialogs, in order, instead of the system's (`None` cancels),
     /// for tests.
     dialog_answers: Option<VecDeque<Option<PathBuf>>>,
+    /// The file dialog asked for or on screen.
+    file_dialog: Option<FileDialog>,
     /// What waits for the answer to "Save the changes?".
     leaving: Option<Leave>,
     /// A message in a window: its title and text.
@@ -199,11 +204,12 @@ pub enum Leave {
     Quit,
 }
 
-/// A file dialog.
+/// A file dialog, and what its answer is for.
 enum Dialog {
     Open,
-    /// Where to save the annotations, suggesting a path.
-    Save(PathBuf),
+    /// Where to save the annotations, suggesting a path; then what the unsaved changes
+    /// question held up, if the save succeeded.
+    Save(PathBuf, Option<Leave>),
     /// Where to export the shown annotations, suggesting a path.
     Export(PathBuf),
     Load,
@@ -259,6 +265,7 @@ impl KymoApp {
             // As the window opens.
             title: APP_NAME.to_owned(),
             dialog_answers: None,
+            file_dialog: None,
             leaving: None,
             notice: None,
             update_check: None,
@@ -510,9 +517,13 @@ impl KymoApp {
         }
     }
 
-    /// Whether a question, notice or update offer holds the window until it is answered.
+    /// Whether a question, notice, update offer or file dialog holds the window until it is
+    /// answered.
     fn asking(&self) -> bool {
-        self.leaving.is_some() || self.notice.is_some() || self.update_offer.is_some()
+        self.leaving.is_some()
+            || self.notice.is_some()
+            || self.update_offer.is_some()
+            || self.file_dialog.is_some()
     }
 
     /// Applies the theme setting to egui, the title bar and the native menus, when it, the
@@ -579,6 +590,7 @@ impl KymoApp {
         let viewer = self.viewer();
         AppMenuState {
             ready: matches!(self.state, State::Ready(_)),
+            dialog: self.file_dialog.is_some(),
             overlay: !self.open_overlays().is_empty(),
             typing: ctx.egui_wants_keyboard_input(),
             editing: viewer.is_some_and(Viewer::editing),
@@ -768,6 +780,7 @@ impl KymoApp {
         self.apply_theme(&ctx);
         self.poll_loading();
         self.poll_update();
+        self.poll_file_dialog(&ctx);
         // The window's close button, or Quit's own request: unsaved changes are asked about.
         if ctx.input(|i| i.viewport().close_requested())
             && !self.closing
@@ -978,33 +991,21 @@ impl KymoApp {
             }
             Action::ClearRecent => self.options.recent.clear(),
             Action::Close => self.leave(ctx, Leave::Close),
-            Action::SaveAnnotations => {
-                self.save_annotations();
-            }
+            Action::SaveAnnotations => self.save_annotations(ctx, None),
             Action::ExportShownAnnotations => {
-                if let Some(path) = self.viewer().map(|v| export_path(&v.save_path()))
-                    && let Some(path) = self.ask(Dialog::Export(path))
-                {
-                    self.export_shown_to(&path);
+                if let Some(path) = self.viewer().map(|v| export_path(&v.save_path())) {
+                    self.ask(ctx, Dialog::Export(path));
                 }
             }
-            Action::LoadAnnotations => {
-                if let Some(path) = self.ask(Dialog::Load) {
-                    self.load_annotations_from(&path);
-                }
-            }
+            Action::LoadAnnotations => self.ask(ctx, Dialog::Load),
             Action::SaveChannels => {
-                if let Some(path) = self.viewer().map(Viewer::channels_path)
-                    && let Some(path) = self.ask(Dialog::SaveChannels(path))
-                {
-                    self.save_channels_to(&path);
+                if let Some(path) = self.viewer().map(Viewer::channels_path) {
+                    self.ask(ctx, Dialog::SaveChannels(path));
                 }
             }
             Action::LoadChannels => {
-                if let Some(path) = self.viewer().map(Viewer::channels_path)
-                    && let Some(path) = self.ask(Dialog::LoadChannels(path))
-                {
-                    self.load_channels_from(&path);
+                if let Some(path) = self.viewer().map(Viewer::channels_path) {
+                    self.ask(ctx, Dialog::LoadChannels(path));
                 }
             }
             Action::Quit => self.leave(ctx, Leave::Quit),
@@ -1088,14 +1089,12 @@ impl KymoApp {
     }
 
     fn pick_and_open(&mut self, ctx: &egui::Context) {
-        if let Some(path) = self.ask(Dialog::Open) {
-            self.open(ctx, path);
-        }
+        self.ask(ctx, Dialog::Open);
     }
 
     /// The dialog that opens a recording, not yet shown.
-    fn open_dialog(&self) -> rfd::FileDialog {
-        let mut files = rfd::FileDialog::new();
+    fn open_dialog(&self) -> rfd::AsyncFileDialog {
+        let mut files = rfd::AsyncFileDialog::new();
         if let Some(dir) = self.current_path().and_then(Path::parent) {
             files = files.set_directory(dir);
         }
@@ -1126,16 +1125,93 @@ impl KymoApp {
         self.dialog_answers = Some(answers.into_iter().collect());
     }
 
-    /// The path a file dialog picks, or `None` if it was canceled.
-    fn ask(&mut self, dialog: Dialog) -> Option<PathBuf> {
-        if let Some(answers) = &mut self.dialog_answers {
-            return answers.pop_front().flatten();
+    /// Asks for a path with `dialog`, and acts on the answer once it comes (see
+    /// [`answered`](Self::answered)). The dialog opens at the end of the frame, as a sheet
+    /// on the window on macOS, and doesn't block: a blocking one would run AppKit's modal
+    /// loop inside winit's event handler, which then panics on the events it queued.
+    fn ask(&mut self, ctx: &egui::Context, dialog: Dialog) {
+        if self.file_dialog.is_some() {
+            return;
         }
-        let mut files = rfd::FileDialog::new();
+        if let Some(answers) = &mut self.dialog_answers {
+            let path = answers.pop_front().flatten();
+            self.answered(ctx, dialog, path);
+            return;
+        }
+        self.file_dialog = Some(FileDialog::Asked(dialog));
+    }
+
+    /// Opens the file dialog asked for during the frame, with `parent` as its window.
+    pub fn show_file_dialog(&mut self, ctx: &egui::Context, parent: &eframe::Frame) {
+        // Only one asked for: one on screen stays.
+        let asked = self
+            .file_dialog
+            .take_if(|d| matches!(d, FileDialog::Asked(_)));
+        let Some(FileDialog::Asked(dialog)) = asked else {
+            return;
+        };
+        let files = self.dialog(&dialog).set_parent(parent);
+        let answer: DialogFuture = match dialog {
+            Dialog::Open | Dialog::Load | Dialog::LoadChannels(_) => Box::pin(files.pick_file()),
+            Dialog::Save(..) | Dialog::Export(_) | Dialog::SaveChannels(_) => {
+                Box::pin(files.save_file())
+            }
+        };
+        self.file_dialog = Some(FileDialog::Shown(dialog, answer));
+        // Polled once, so that the answer wakes the next frame.
+        self.poll_file_dialog(ctx);
+    }
+
+    /// Acts on the open file dialog's answer, once it came.
+    fn poll_file_dialog(&mut self, ctx: &egui::Context) {
+        let Some(FileDialog::Shown(dialog, mut answer)) = self.file_dialog.take() else {
+            return;
+        };
+        let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
+        match answer.as_mut().poll(&mut Context::from_waker(&waker)) {
+            Poll::Ready(file) => {
+                self.answered(ctx, dialog, file.map(|f| f.path().to_owned()));
+            }
+            Poll::Pending => self.file_dialog = Some(FileDialog::Shown(dialog, answer)),
+        }
+    }
+
+    /// Acts on the path `dialog` picked; `None` if it was canceled.
+    fn answered(&mut self, ctx: &egui::Context, dialog: Dialog, path: Option<PathBuf>) {
+        let Some(path) = path else {
+            return;
+        };
+        match dialog {
+            Dialog::Open => self.open(ctx, path),
+            Dialog::Save(_, then) => {
+                if self.save_annotations_to(&path)
+                    && let Some(leave) = then
+                {
+                    self.go(ctx, leave);
+                }
+            }
+            Dialog::Export(_) => {
+                self.export_shown_to(&path);
+            }
+            Dialog::Load => {
+                self.load_annotations_from(&path);
+            }
+            Dialog::SaveChannels(_) => {
+                self.save_channels_to(&path);
+            }
+            Dialog::LoadChannels(_) => {
+                self.load_channels_from(&path);
+            }
+        }
+    }
+
+    /// The system's dialog for `dialog`, not yet shown.
+    fn dialog(&self, dialog: &Dialog) -> rfd::AsyncFileDialog {
+        let mut files = rfd::AsyncFileDialog::new();
         if let Some(dir) = self.current_path().and_then(Path::parent) {
             files = files.set_directory(dir);
         }
-        let save = |files: rfd::FileDialog, title: &str, suggested: &Path| {
+        let save = |files: rfd::AsyncFileDialog, title: &str, suggested: &Path| {
             let mut files = files.set_title(title).add_filter("Events Table", &["tsv"]);
             if let Some(dir) = suggested.parent() {
                 files = files.set_directory(dir);
@@ -1143,16 +1219,15 @@ impl KymoApp {
             if let Some(name) = suggested.file_name() {
                 files = files.set_file_name(name.to_string_lossy());
             }
-            files.save_file()
+            files
         };
         match dialog {
-            Dialog::Open => self.open_dialog().pick_file(),
-            Dialog::Save(suggested) => save(files, "Save Annotations", &suggested),
-            Dialog::Export(suggested) => save(files, "Export Shown Annotations", &suggested),
+            Dialog::Open => self.open_dialog(),
+            Dialog::Save(suggested, _) => save(files, "Save Annotations", suggested),
+            Dialog::Export(suggested) => save(files, "Export Shown Annotations", suggested),
             Dialog::Load => files
                 .set_title("Load Annotations")
-                .add_filter("Events Table or MNE CSV", &["tsv", "csv", "TSV", "CSV"])
-                .pick_file(),
+                .add_filter("Events Table or MNE CSV", &["tsv", "csv", "TSV", "CSV"]),
             Dialog::SaveChannels(suggested) => {
                 let mut files = files
                     .set_title("Save Channels")
@@ -1163,7 +1238,7 @@ impl KymoApp {
                 if let Some(name) = suggested.file_name() {
                     files = files.set_file_name(name.to_string_lossy());
                 }
-                files.save_file()
+                files
             }
             Dialog::LoadChannels(suggested) => {
                 let mut files = files
@@ -1172,7 +1247,7 @@ impl KymoApp {
                 if let Some(dir) = suggested.parent() {
                     files = files.set_directory(dir);
                 }
-                files.pick_file()
+                files
             }
         }
     }
@@ -1370,13 +1445,10 @@ impl KymoApp {
             return;
         };
         self.leaving = None;
-        let go_on = match answer {
-            Answer::Save => self.save_annotations(),
-            Answer::DontSave => true,
-            Answer::Cancel => false,
-        };
-        if go_on {
-            self.go(ctx, leave);
+        match answer {
+            Answer::Save => self.save_annotations(ctx, Some(leave)),
+            Answer::DontSave => self.go(ctx, leave),
+            Answer::Cancel => {}
         }
     }
 
@@ -1396,15 +1468,12 @@ impl KymoApp {
         }
     }
 
-    /// Asks where to save the annotations and saves them there; whether it did.
-    fn save_annotations(&mut self) -> bool {
-        let Some(suggested) = self.viewer().map(Viewer::save_path) else {
-            return false;
-        };
-        let Some(path) = self.ask(Dialog::Save(suggested)) else {
-            return false;
-        };
-        self.save_annotations_to(&path)
+    /// Asks where to save the annotations and saves them there; then goes on to `then`, if
+    /// the save succeeded.
+    fn save_annotations(&mut self, ctx: &egui::Context, then: Option<Leave>) {
+        if let Some(suggested) = self.viewer().map(Viewer::save_path) {
+            self.ask(ctx, Dialog::Save(suggested, then));
+        }
     }
 
     /// Saves the file's and the viewer's annotations to `path`, as an events table with
@@ -1643,8 +1712,9 @@ impl KymoApp {
 }
 
 impl eframe::App for KymoApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.frame(ui);
+        self.show_file_dialog(&ui.ctx().clone(), frame);
     }
 
     /// Keeps the settings, the annotation colors, the recent recordings and the update
@@ -1661,9 +1731,31 @@ impl eframe::App for KymoApp {
     }
 }
 
+/// A file dialog's answer, once it comes.
+type DialogFuture = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+
+/// A file dialog, from when it is asked for until it answers.
+enum FileDialog {
+    /// Asked for during the frame, opened at its end.
+    Asked(Dialog),
+    /// On screen.
+    Shown(Dialog, DialogFuture),
+}
+
+/// Wakes the UI for a file dialog's answer.
+struct Repaint(egui::Context);
+
+impl Wake for Repaint {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
+
 /// What the menus show: whether a recording is open, what it has, and the toggles' states.
 struct AppMenuState {
     ready: bool,
+    /// Whether a file dialog is open, which leaves every action off until it answers.
+    dialog: bool,
     /// Whether Settings, Keyboard Shortcuts or About is open, for Close to close it.
     overlay: bool,
     /// Whether a text field has the keyboard, for Undo and Redo to act on.
@@ -1699,6 +1791,9 @@ struct AppMenuState {
 
 impl MenuState for AppMenuState {
     fn enabled(&self, action: Action) -> bool {
+        if self.dialog {
+            return false;
+        }
         let now = match action {
             // Closes the window in front, without a recording too.
             Action::Close if self.overlay => return true,

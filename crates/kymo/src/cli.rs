@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Usage: kymo [FILE]          open FILE in a window (a file dialog without FILE)
+Usage: kymo [FILE]          open FILE in a window (an empty one without FILE)
        kymo --info FILE     print a summary of FILE and exit
        kymo -h | --help     show this help
        kymo -V | --version  show the version";
@@ -15,7 +15,7 @@ Usage: kymo [FILE]          open FILE in a window (a file dialog without FILE)
 pub enum Command {
     Help,
     Version,
-    /// Open a window, with a file or with a file dialog.
+    /// Open a window, with a file or empty.
     View(Option<PathBuf>),
     /// Print a summary of a file without opening a window.
     Info(PathBuf),
@@ -123,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_open_a_file_dialog() {
+    fn no_arguments_open_an_empty_window() {
         assert_eq!(run(&[]), Ok(Command::View(None)));
     }
 
