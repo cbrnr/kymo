@@ -13,6 +13,7 @@ mod app_mode;
 mod axis;
 mod dotted;
 mod elastic;
+mod fonts;
 mod frame;
 mod history;
 mod icon;
