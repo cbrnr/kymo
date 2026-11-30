@@ -2,7 +2,7 @@
 
 ## [UNRELEASED] · 2026-11-30
 ### 🔧 Fixed
-- Fix a crash on macOS when resizing or clicking in a file dialog, which now opens as a sheet on the window ([#50](https://github.com/cbrnr/kymo/pull/50) by [Clemens Brunner](https://github.com/cbrnr)).
+- Fix a crash on macOS when resizing or clicking in a file dialog ([#50](https://github.com/cbrnr/kymo/pull/50) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ## [0.3.0] · 2026-11-30
 ### ✨ Added
