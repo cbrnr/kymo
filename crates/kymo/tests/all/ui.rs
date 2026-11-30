@@ -284,6 +284,155 @@ fn scrolling_pans_time_and_rows() {
     assert!((viewer(&harness).view().top() - 1.0).abs() < 1e-3);
 }
 
+/// A scroll of `delta` (in `unit`s) from `source` in `phase`, unmodified, then a frame.
+fn wheel(
+    harness: &mut Harness<'_, KymoApp>,
+    unit: egui::MouseWheelUnit,
+    delta: egui::Vec2,
+    phase: egui::TouchPhase,
+    source: egui::MouseWheelSource,
+) {
+    harness.event(egui::Event::MouseWheel {
+        unit,
+        delta,
+        phase,
+        source,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+}
+
+/// Steps frames of 1/60 s until the traces are drawn within the recording again, at most a
+/// second's worth; returns the overscroll at each frame.
+fn spring_back(harness: &mut Harness<'_, KymoApp>) -> Vec<[f64; 2]> {
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        let overscroll = viewer(harness).view().overscroll();
+        if overscroll == [0.0; 2] {
+            return seen;
+        }
+        seen.push(overscroll);
+        harness.step();
+    }
+    panic!("still beyond the edges after a second: {seen:?}");
+}
+
+/// Scrolling with the fingers on a trackpad past the recording's start and its first row
+/// draws the traces beyond them, less far than the fingers went, while the view stays
+/// within; once the fingers lift they spring back. A mouse wheel stops at the edges.
+#[test]
+fn trackpads_pull_past_the_edges_and_spring_back() {
+    use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    let traces = viewer(&harness).layout().unwrap().traces;
+    hover(&mut harness, traces.center());
+    let view = |h: &Harness<'_, KymoApp>| {
+        let view = viewer(h).view();
+        (view.time(), view.top(), view.overscroll())
+    };
+    let (time, top, _) = view(&harness);
+    assert_eq!((time.start, top), (0.0, 0.0));
+
+    let pull = egui::vec2(traces.width() / 4.0, traces.height() / 4.0);
+    let fingers = |h: &mut Harness<'_, KymoApp>, delta, phase| {
+        wheel(
+            h,
+            MouseWheelUnit::Point,
+            delta,
+            phase,
+            MouseWheelSource::Trackpad,
+        );
+    };
+    fingers(&mut harness, egui::Vec2::ZERO, TouchPhase::Start);
+    fingers(&mut harness, pull, TouchPhase::Move);
+    let (after, top, [x, y]) = view(&harness);
+    assert_eq!((after.clone(), top), (time.clone(), 0.0));
+    assert!(x > 0.0 && x < 0.25 && y > 0.0 && y < 0.25, "{x} {y}");
+    // Held while the fingers stay on; nothing is read beyond the start.
+    harness.step();
+    assert_eq!(view(&harness).2, [x, y]);
+    hover(&mut harness, traces.left_center() + egui::vec2(2.0, 0.0));
+    assert_eq!(viewer(&harness).hover().time, None);
+
+    // Lifting the fingers, with the pointer anywhere, lets go.
+    hover(&mut harness, egui::pos2(5.0, 5.0));
+    fingers(&mut harness, egui::Vec2::ZERO, TouchPhase::End);
+    let frames = spring_back(&mut harness);
+    assert!(
+        frames
+            .windows(2)
+            .all(|w| w[1][0] <= w[0][0] && w[1][1] <= w[0][1]),
+        "{frames:?}"
+    );
+    assert!(frames.iter().all(|&[x, y]| x >= 0.0 && y >= 0.0));
+    let (after, top, _) = view(&harness);
+    assert_eq!((after, top), (time.clone(), 0.0));
+
+    // A wheel stops at the edges.
+    hover(&mut harness, traces.center());
+    for source in [MouseWheelSource::Wheel, MouseWheelSource::Unknown] {
+        wheel(
+            &mut harness,
+            MouseWheelUnit::Line,
+            egui::vec2(3.0, 3.0),
+            TouchPhase::Move,
+            source,
+        );
+        assert_eq!(view(&harness), (time.clone(), 0.0, [0.0; 2]));
+    }
+}
+
+/// Scrolling that coasts on after the fingers lifted bounces off the recording's edge, and
+/// what coasts on after the bounce is dropped.
+#[test]
+fn momentum_bounces_off_the_edges() {
+    use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    let traces = viewer(&harness).layout().unwrap().traces;
+    hover(&mut harness, traces.center());
+    let coast = |h: &mut Harness<'_, KymoApp>, dx: f32| {
+        let delta = egui::vec2(dx, 0.0);
+        wheel(
+            h,
+            MouseWheelUnit::Point,
+            delta,
+            TouchPhase::Move,
+            MouseWheelSource::Momentum,
+        );
+    };
+    // A fifth of a second's way from the start, coasting back to it.
+    let width = traces.width();
+    let fingers = |h: &mut Harness<'_, KymoApp>, dx: f32, phase| {
+        let delta = egui::vec2(dx, 0.0);
+        wheel(
+            h,
+            MouseWheelUnit::Point,
+            delta,
+            phase,
+            MouseWheelSource::Trackpad,
+        );
+    };
+    fingers(&mut harness, -width / 100.0, TouchPhase::Move);
+    fingers(&mut harness, 0.0, TouchPhase::End);
+    assert!(viewer(&harness).view().time().start > 0.0);
+    coast(&mut harness, width / 20.0);
+    assert_eq!(viewer(&harness).view().time().start, 0.0);
+    let frames = spring_back(&mut harness);
+    assert!(!frames.is_empty());
+    assert!(
+        frames.iter().all(|&[x, y]| x > 0.0 && y == 0.0),
+        "{frames:?}"
+    );
+    // Coasting on after the bounce, even away from the edge, moves nothing.
+    coast(&mut harness, -width / 20.0);
+    assert_eq!(viewer(&harness).view().time().start, 0.0);
+    assert_eq!(viewer(&harness).view().overscroll(), [0.0; 2]);
+}
+
 #[test]
 fn pinching_and_command_scrolling_zoom_around_the_pointer() {
     let file = TempFile::preset("bdf+c-small");

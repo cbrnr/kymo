@@ -19,6 +19,10 @@
 //! And continuously, one input per frame without waiting, as on a trackpad:
 //!
 //! - **glide:** [`GLIDE_FRAMES`] scrolls of 1/100 of the window to later times;
+//! - **overscroll:** from the start of the recording (Start of Recording, not timed),
+//!   [`OVERSCROLL_CYCLES`] times [`PULL_FRAMES`] scrolls of 1/100 of the window and of the
+//!   rows to earlier times and channels, pulling the traces beyond the edges, then the
+//!   fingers lifting and [`SPRING_FRAMES`] frames as the traces spring back;
 //! - **pinch out, pinch in:** pinches of 2^(1/16) around the middle of the traces until the
 //!   whole recording shows, and as many back.
 //!
@@ -65,6 +69,11 @@ const STEP_LIMIT: Duration = Duration::from_secs(2);
 const OPEN_LIMIT: Duration = Duration::from_secs(30);
 const PAN_STEPS: usize = 40;
 const GLIDE_FRAMES: usize = 300;
+const OVERSCROLL_CYCLES: usize = 4;
+const PULL_FRAMES: usize = 30;
+/// Frames after the fingers lift, long enough for the traces to be back (see
+/// `kymo::elastic::RATE`).
+const SPRING_FRAMES: usize = 40;
 /// Pinches per doubling of the window.
 const PINCHES_PER_DOUBLING: f32 = 16.0;
 /// Frames of each editing drag, moving the pointer a point per frame.
@@ -235,6 +244,9 @@ enum Phase {
     PageDown,
     PageUp,
     Glide,
+    /// Start of Recording, before overscrolling (not timed).
+    OverscrollStart,
+    Overscroll,
     PinchOut,
     PinchIn,
     EditMode,
@@ -246,7 +258,7 @@ enum Phase {
 }
 
 impl Phase {
-    const MEASURED: [Phase; 14] = [
+    const MEASURED: [Phase; 15] = [
         Phase::Measure,
         Phase::Pan,
         Phase::ZoomOut,
@@ -254,6 +266,7 @@ impl Phase {
         Phase::PageDown,
         Phase::PageUp,
         Phase::Glide,
+        Phase::Overscroll,
         Phase::PinchOut,
         Phase::PinchIn,
         Phase::EditMode,
@@ -275,6 +288,8 @@ impl Phase {
             Phase::PageDown => "page down",
             Phase::PageUp => "page up",
             Phase::Glide => "glide",
+            Phase::OverscrollStart => "start",
+            Phase::Overscroll => "overscroll",
             Phase::PinchOut => "pinch out",
             Phase::PinchIn => "pinch in",
             Phase::EditMode => "edit mode",
@@ -298,6 +313,7 @@ impl Phase {
                 | Phase::ZoomIn
                 | Phase::PageDown
                 | Phase::PageUp
+                | Phase::OverscrollStart
         )
     }
 
@@ -312,7 +328,9 @@ impl Phase {
             Phase::ZoomIn => Phase::PageDown,
             Phase::PageDown => Phase::PageUp,
             Phase::PageUp => Phase::Glide,
-            Phase::Glide => Phase::PinchOut,
+            Phase::Glide => Phase::OverscrollStart,
+            Phase::OverscrollStart => Phase::Overscroll,
+            Phase::Overscroll => Phase::PinchOut,
             Phase::PinchOut => Phase::PinchIn,
             Phase::PinchIn => Phase::EditMode,
             Phase::EditMode => Phase::Create,
@@ -328,8 +346,9 @@ impl Phase {
 #[derive(Clone, Copy, Debug)]
 enum Input {
     Key(Action),
-    /// A trackpad scroll moving the content by this many points.
-    Scroll(Vec2),
+    /// A trackpad scroll moving the content by this many points, with the fingers on it
+    /// or lifting.
+    Scroll(Vec2, TouchPhase),
     /// A pinch by this factor (above 1 spreads).
     Pinch(f32),
     /// The pointer at a position, pressing or releasing the primary button there.
@@ -403,8 +422,23 @@ impl Script {
                 Phase::PageUp => {
                     (self.count < self.undo).then_some(Input::Key(Action::ChannelPageUp))
                 }
-                Phase::Glide => (self.count < GLIDE_FRAMES)
-                    .then_some(Input::Scroll(Vec2::new(-width / 100.0, 0.0))),
+                Phase::Glide => (self.count < GLIDE_FRAMES).then_some(Input::Scroll(
+                    Vec2::new(-width / 100.0, 0.0),
+                    TouchPhase::Move,
+                )),
+                Phase::OverscrollStart => (self.count == 0).then_some(Input::Key(Action::ToStart)),
+                Phase::Overscroll => {
+                    let cycle = PULL_FRAMES + 1 + SPRING_FRAMES;
+                    let pull = Vec2::new(width / 100.0, traces.height() / 100.0);
+                    (self.count < OVERSCROLL_CYCLES * cycle).then(|| {
+                        match self.count % cycle {
+                            c if c < PULL_FRAMES => Input::Scroll(pull, TouchPhase::Move),
+                            c if c == PULL_FRAMES => Input::Scroll(Vec2::ZERO, TouchPhase::End),
+                            // Frames without input while the traces spring back.
+                            _ => Input::Scroll(Vec2::ZERO, TouchPhase::Move),
+                        }
+                    })
+                }
                 Phase::PinchOut => (!whole).then_some(Input::Pinch(1.0 / pinch)),
                 Phase::PinchIn => (self.count < self.undo).then_some(Input::Pinch(pinch)),
                 Phase::EditMode if !self.edit => return None,
@@ -452,6 +486,9 @@ struct Report {
     annotations: Option<(usize, usize)>,
     /// With `--measure`: whether the measurement was still there after the view phases.
     measurement_kept: Option<bool>,
+    /// The farthest the traces were drawn beyond the edges in the overscroll phase, in
+    /// fractions of the trace area's width and height.
+    overscroll: [f64; 2],
 }
 
 impl Report {
@@ -511,6 +548,11 @@ impl Report {
                 ms(steps.max),
             );
         }
+        println!(
+            "overscroll: up to {:.1}% of the width, {:.1}% of the height",
+            100.0 * self.overscroll[0],
+            100.0 * self.overscroll[1]
+        );
         if let Some(kept) = self.measurement_kept {
             println!(
                 "measurement: {}",
@@ -529,7 +571,7 @@ impl Report {
              interface and the frame's tiles), without tessellating, the GPU and presenting. \
              steps: from the change to a complete \
              view, up to {} s; incomplete: steps that weren't complete by then, and frames of \
-             the continuous phases (glide, pinch) drawn partly from coarser tiles.",
+             the continuous phases (glide, overscroll, pinch) drawn partly from coarser tiles.",
             STEP_LIMIT.as_secs()
         );
     }
@@ -616,6 +658,11 @@ impl Bench {
         };
         self.pointer = Some(layout.traces.center());
         let before = self.script.phase;
+        if before == Phase::Overscroll {
+            let mut report = self.report.borrow_mut();
+            let now = viewer.view().overscroll();
+            report.overscroll = [0, 1].map(|i| report.overscroll[i].max(now[i]));
+        }
         let next = self.script.next(viewer.view(), layout.traces);
         // The view phases end at Pinch In; editing's first click would remove it.
         if self.script.measure
@@ -634,12 +681,12 @@ impl Bench {
                 };
                 match input {
                     Input::Key(action) => self.app.perform(ctx, action),
-                    Input::Scroll(delta) => {
+                    Input::Scroll(delta, phase) => {
                         self.event = Some(Event::MouseWheel {
                             unit: MouseWheelUnit::Point,
                             delta,
-                            phase: TouchPhase::Move,
-                            source: MouseWheelSource::Unknown,
+                            phase,
+                            source: MouseWheelSource::Trackpad,
                             modifiers: egui::Modifiers::NONE,
                         });
                     }

@@ -2,6 +2,7 @@
 
 ## [UNRELEASED] · 2026-11-30
 ### ✨ Added
+- Scroll a little past the recording's start and end and its first and last channel with a trackpad on macOS, springing back on release ([#47](https://github.com/cbrnr/kymo/pull/47) by [Clemens Brunner](https://github.com/cbrnr)).
 - Hide the sidebar by dragging its edge to the window's edge ([#46](https://github.com/cbrnr/kymo/pull/46) by [Clemens Brunner](https://github.com/cbrnr)).
 - Mark the edge of a row whose trace has wholly left it above or below ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show the values that rows of types without Remove Drift span at their left edge where rows are tall enough, or their middle value where it lies far from zero, and a dotted line at zero ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).

@@ -63,7 +63,7 @@ impl Layout {
             rows: view.row_channels().to_vec(),
             order,
             place,
-            top: view.top(),
+            top: view.shown_top(),
             on_screen: view.rows() as f64,
             jumps: view.jumps(),
         }
@@ -124,14 +124,16 @@ impl RowMotion {
                     && layout.order == view.order()
                     && layout.jumps == view.jumps() =>
             {
-                layout.top = view.top();
+                layout.top = view.shown_top();
                 layout.on_screen = view.rows() as f64;
             }
             Some(layout) => {
                 let jump = layout.rows == view.row_channels() && layout.order == view.order();
                 if jump && self.from.is_empty() {
                     let screen = view.rows() as f64;
-                    layout.top = layout.top.clamp(view.top() - screen, view.top() + screen);
+                    layout.top = layout
+                        .top
+                        .clamp(view.shown_top() - screen, view.shown_top() + screen);
                 }
                 // From where the last frame drew them.
                 self.now = then;

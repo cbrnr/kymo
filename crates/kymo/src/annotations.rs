@@ -338,7 +338,7 @@ pub fn marks(
         return Marks::default();
     }
     let rows = view.visible_rows();
-    let time = view.time();
+    let time = view.shown();
     let mut merger = Merger::default();
     let mut next_label = f64::NEG_INFINITY;
     let mut spans = Vec::new();
@@ -366,7 +366,7 @@ pub fn marks(
             continue;
         }
 
-        let (columns, line) = columns(view.start(), view.span(), &a.data, width_px);
+        let (columns, line) = columns(view.shown().start, view.span(), &a.data, width_px);
         for &span in &spans {
             merger.add(entry.color, span, &columns, line);
         }
@@ -500,7 +500,7 @@ pub fn under<'s>(
     near(
         store,
         legend,
-        (view.start(), view.span()),
+        (view.shown().start, view.span()),
         width_px,
         x,
         slack,
@@ -589,9 +589,9 @@ pub fn pick(
 /// The pixel columns `a`'s mark covers on a trace area `width_px` pixels wide, if it is in
 /// `view`'s window.
 pub fn extent(view: &ViewState, a: &AnnotationData, width_px: u32) -> Option<Range<u32>> {
-    let time = view.time();
+    let time = view.shown();
     (width_px > 0 && a.onset < time.end && a.end() >= time.start)
-        .then(|| columns(view.start(), view.span(), a, width_px).0)
+        .then(|| columns(view.shown().start, view.span(), a, width_px).0)
 }
 
 /// Whether `a`'s mark spans the trace area's height: if it applies to all channels, or is a

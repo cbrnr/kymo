@@ -12,6 +12,7 @@ mod annotations;
 mod app_mode;
 mod axis;
 mod dotted;
+mod elastic;
 mod frame;
 mod history;
 mod icon;
