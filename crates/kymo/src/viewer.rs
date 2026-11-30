@@ -1503,13 +1503,25 @@ impl Viewer {
         let visuals = ui.visuals();
         let painter = ui.painter_at(traces.union(names).union(axis_rect));
         painter.rect_filled(traces, 0.0, visuals.extreme_bg_color);
-        // The row whose menu is open, across its name and trace.
+        // The row whose menu is open, across its name and trace: rounded at its ends, on the
+        // right only where the recording ends, as it goes on beyond the window otherwise.
         if let Some(channel) = self.menu_channel {
             let slot = self.motion.slot(channel);
             let top = traces.top() + (slot.top * area.height) as f32;
             let y = Rangef::new(top, top + (slot.height * area.height) as f32);
             let row = Rect::from_x_y_ranges(names.left()..=traces.right(), y);
-            painter.rect_filled(row, 4.0, visuals.text_color().gamma_multiply(0.08));
+            let end = if self.view.time().end >= self.view.duration() {
+                4
+            } else {
+                0
+            };
+            let corners = egui::CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: end,
+                se: end,
+            };
+            painter.rect_filled(row, corners, visuals.text_color().gamma_multiply(0.08));
         }
         let labels = ui.painter_at(Rect::from_x_y_ranges(full.x_range(), axis_rect.y_range()));
         let grid_color = visuals.widgets.noninteractive.bg_stroke.color;
