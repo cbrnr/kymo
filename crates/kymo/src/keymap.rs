@@ -379,4 +379,14 @@ impl Keymap {
             Platform::Windows | Platform::Linux => "Ctrl+Alt+Shift",
         }
     }
+
+    /// How to scale a single channel with the pointer over it: "⌥⇧⌘-pinch or -scroll" on
+    /// macOS, where a trackpad's scrolling leaves modifiers alone, or
+    /// "Ctrl+Alt+Shift-scroll".
+    pub fn channel_scale_gesture(&self) -> String {
+        match self.platform {
+            Platform::Mac => format!("{}-pinch or -scroll", self.channel_scale_keys()),
+            Platform::Windows | Platform::Linux => format!("{}-scroll", self.channel_scale_keys()),
+        }
+    }
 }

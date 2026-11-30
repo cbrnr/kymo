@@ -1595,8 +1595,8 @@ fn selection_bar(
                 rejoin = true;
             }
             ui.separator();
-            let keys = Keymap::new(platform).channel_scale_keys();
-            ui.label(RichText::new(format!("Or {keys}-scroll over one of them.")).weak());
+            let gesture = Keymap::new(platform).channel_scale_gesture();
+            ui.label(RichText::new(format!("Or {gesture} over one of them.")).weak());
         });
     });
     if let Some(bad) = mark {

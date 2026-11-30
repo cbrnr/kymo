@@ -9,39 +9,40 @@
 //! [`ViewState::overscroll`](crate::view::ViewState::overscroll)); the view itself stays
 //! within the recording.
 
-/// How hard a pull gets, as on macOS: pulling by `x` (a fraction of the area) draws
-/// `1 − 1 / (x · RESISTANCE + 1)` of it beyond the edge, never a whole area.
-pub const RESISTANCE: f64 = 0.55;
+/// How hard a pull gets: pulling by `x` (a fraction of the area) draws
+/// `LIMIT · (1 − 1 / (x · RESISTANCE / LIMIT + 1))` of it beyond the edge, as on macOS
+/// but never farther than [`LIMIT`].
+pub const RESISTANCE: f64 = 0.45;
+
+/// The farthest a pull draws the traces beyond the edge, as a fraction of the area, which
+/// it approaches but never reaches.
+pub const LIMIT: f64 = 0.12;
 
 /// How fast the traces spring back and bounce, per second: they are back to a hundredth
 /// after about 6.6 / `RATE` seconds, without overshooting the edge.
 pub const RATE: f64 = 20.0;
 
 /// The farthest a bounce goes beyond the edge, as a fraction of the area.
-pub const MAX_BOUNCE: f64 = 0.08;
+pub const MAX_BOUNCE: f64 = 0.04;
 
 /// The offset below which a spring has come to rest.
 const REST: f64 = 1e-4;
 
-/// The longest a spring moves, in seconds, whatever its offset.
-const LONGEST: f64 = 2.0;
-
 /// Where a pull, `x` beyond the edge, is drawn.
 pub fn resisted(x: f64) -> f64 {
     let a = x.abs();
-    x.signum() * (1.0 - 1.0 / (a * RESISTANCE + 1.0))
+    x.signum() * LIMIT * (1.0 - 1.0 / (a * RESISTANCE / LIMIT + 1.0))
 }
 
 /// The pull that is drawn at `offset` beyond the edge (the inverse of [`resisted`]).
 pub fn unresisted(offset: f64) -> f64 {
-    let a = offset.abs().min(1.0 - 1e-9);
-    offset.signum() * (1.0 / (1.0 - a) - 1.0) / RESISTANCE
+    let a = (offset.abs() / LIMIT).min(1.0 - 1e-9);
+    offset.signum() * (1.0 / (1.0 - a) - 1.0) * LIMIT / RESISTANCE
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     /// At the edge or within the recording.
-    #[default]
     Rest,
     /// Pulled beyond the edge by the fingers.
     Held,
@@ -105,7 +106,7 @@ impl Elastic {
                 self.state = State::Held;
             }
         }
-        if self.state != State::Held || !delta.is_finite() {
+        if self.state != State::Held {
             return delta;
         }
         let pull = self.pull + delta;
@@ -121,7 +122,7 @@ impl Elastic {
     /// What the recording's edge stopped of a move by the fingers, `excess` (a fraction of
     /// the area, positive beyond the start): pulled beyond the edge by it.
     pub fn stopped(&mut self, excess: f64) {
-        if excess == 0.0 || !excess.is_finite() {
+        if excess == 0.0 {
             return;
         }
         if self.state != State::Held {
@@ -156,7 +157,7 @@ impl Elastic {
     /// towards the start) reached the edge at `now`: it bounces off, going beyond the edge
     /// the farther the faster it was, up to [`MAX_BOUNCE`].
     pub fn bounce(&mut self, velocity: f64, now: f64) {
-        if self.state != State::Rest || velocity == 0.0 || !velocity.is_finite() {
+        if self.state != State::Rest || velocity == 0.0 {
             return;
         }
         // A spring from the edge at velocity v peaks at v / (RATE · e).
@@ -183,7 +184,7 @@ impl Elastic {
         let x = (from + (velocity + RATE * from) * t) * (-RATE * t).exp();
         // At rest once past its peak and close enough to the edge.
         let past_peak = from != 0.0 || t * RATE >= 1.0;
-        if (past_peak && x.abs() < REST) || t >= LONGEST || !x.is_finite() {
+        if past_peak && x.abs() < REST {
             self.stop();
             return false;
         }
@@ -192,7 +193,7 @@ impl Elastic {
     }
 
     /// Back at the edge at once.
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         self.pull = 0.0;
         self.offset = 0.0;
         self.state = State::Rest;

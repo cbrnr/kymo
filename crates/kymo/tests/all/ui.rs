@@ -242,13 +242,15 @@ fn window_with_short_frames(path: &Path) -> Harness<'static, KymoApp> {
     )
 }
 
-/// A trackpad scroll of `delta` points at the pointer.
+/// A scroll of `delta` points at the pointer with `modifiers` held, from a device the
+/// platform doesn't name, as on Windows and Linux: its modifiers count (a trackpad's don't
+/// on macOS), and nothing rubber bands.
 fn scroll(harness: &mut Harness<'_, KymoApp>, delta: egui::Vec2, modifiers: Modifiers) {
     harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta,
         phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Trackpad,
+        source: egui::MouseWheelSource::Unknown,
         modifiers,
     });
     harness.step();
@@ -320,12 +322,61 @@ fn spring_back(harness: &mut Harness<'_, KymoApp>) -> Vec<[f64; 2]> {
 /// Scrolling with the fingers on a trackpad past the recording's start and its first row
 /// draws the traces beyond them, less far than the fingers went, while the view stays
 /// within; once the fingers lift they spring back. A mouse wheel stops at the edges.
+/// With the whole recording shown nothing pans sideways, and with all rows shown nothing
+/// scrolls up or down, so a trackpad pulls nothing past those edges.
+#[test]
+fn trackpads_pull_only_where_there_is_something_to_scroll() {
+    use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    let traces = viewer(&harness).layout().unwrap().traces;
+    hover(&mut harness, traces.center());
+    // How far a pull of a quarter of the area past the start and past the first row
+    // draws the traces beyond them.
+    let pulls = |h: &mut Harness<'_, KymoApp>| {
+        [
+            egui::vec2(traces.width() / 4.0, 0.0),
+            egui::vec2(0.0, traces.height() / 4.0),
+        ]
+        .map(|delta| {
+            for phase in [TouchPhase::Start, TouchPhase::Move, TouchPhase::End] {
+                wheel(
+                    h,
+                    MouseWheelUnit::Point,
+                    delta,
+                    phase,
+                    MouseWheelSource::Trackpad,
+                );
+            }
+            let overscroll = viewer(h).view().overscroll();
+            h.run_steps(60);
+            overscroll[usize::from(delta.y != 0.0)]
+        })
+    };
+    // All five rows fit, so only time rubber bands.
+    let [x, y] = pulls(&mut harness);
+    assert!(x > 0.0 && y == 0.0, "{x} {y}");
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Fit);
+    harness.run_steps(2);
+    assert_eq!(pulls(&mut harness), [0.0; 2]);
+    // Fewer rows than channels: now the rows do.
+    harness.key_press_modifiers(command() | Modifiers::SHIFT, Key::Minus);
+    harness.step();
+    let [x, y] = pulls(&mut harness);
+    assert!(x == 0.0 && y > 0.0, "{x} {y}");
+}
+
 #[test]
 fn trackpads_pull_past_the_edges_and_spring_back() {
     use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_with_short_frames(file.path());
     ready(&mut harness);
+    // Fewer rows than channels, so the rows scroll.
+    harness.key_press_modifiers(command() | Modifiers::SHIFT, Key::Minus);
+    harness.step();
     let traces = viewer(&harness).layout().unwrap().traces;
     hover(&mut harness, traces.center());
     let view = |h: &Harness<'_, KymoApp>| {
@@ -335,7 +386,6 @@ fn trackpads_pull_past_the_edges_and_spring_back() {
     let (time, top, _) = view(&harness);
     assert_eq!((time.start, top), (0.0, 0.0));
 
-    let pull = egui::vec2(traces.width() / 4.0, traces.height() / 4.0);
     let fingers = |h: &mut Harness<'_, KymoApp>, delta, phase| {
         wheel(
             h,
@@ -345,30 +395,42 @@ fn trackpads_pull_past_the_edges_and_spring_back() {
             MouseWheelSource::Trackpad,
         );
     };
-    fingers(&mut harness, egui::Vec2::ZERO, TouchPhase::Start);
-    fingers(&mut harness, pull, TouchPhase::Move);
-    let (after, top, [x, y]) = view(&harness);
-    assert_eq!((after.clone(), top), (time.clone(), 0.0));
-    assert!(x > 0.0 && x < 0.25 && y > 0.0 && y < 0.25, "{x} {y}");
-    // Held while the fingers stay on; nothing is read beyond the start.
-    harness.step();
-    assert_eq!(view(&harness).2, [x, y]);
-    hover(&mut harness, traces.left_center() + egui::vec2(2.0, 0.0));
-    assert_eq!(viewer(&harness).hover().time, None);
+    // A quarter of the area past the start, then past the first row.
+    for (axis, pull) in [
+        egui::vec2(traces.width() / 4.0, 0.0),
+        egui::vec2(0.0, traces.height() / 4.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        hover(&mut harness, traces.center());
+        fingers(&mut harness, egui::Vec2::ZERO, TouchPhase::Start);
+        fingers(&mut harness, pull, TouchPhase::Move);
+        let (after, top, overscroll) = view(&harness);
+        assert_eq!((after.clone(), top), (time.clone(), 0.0));
+        let pulled = overscroll[axis];
+        assert!(pulled > 0.0 && pulled < 0.25, "{overscroll:?}");
+        assert_eq!(overscroll[1 - axis], 0.0);
+        // Held while the fingers stay on; nothing is read beyond the start.
+        harness.step();
+        assert_eq!(view(&harness).2, overscroll);
+        if axis == 0 {
+            hover(&mut harness, traces.left_center() + egui::vec2(2.0, 0.0));
+            assert_eq!(viewer(&harness).hover().time, None);
+        }
 
-    // Lifting the fingers, with the pointer anywhere, lets go.
-    hover(&mut harness, egui::pos2(5.0, 5.0));
-    fingers(&mut harness, egui::Vec2::ZERO, TouchPhase::End);
-    let frames = spring_back(&mut harness);
-    assert!(
-        frames
-            .windows(2)
-            .all(|w| w[1][0] <= w[0][0] && w[1][1] <= w[0][1]),
-        "{frames:?}"
-    );
-    assert!(frames.iter().all(|&[x, y]| x >= 0.0 && y >= 0.0));
-    let (after, top, _) = view(&harness);
-    assert_eq!((after, top), (time.clone(), 0.0));
+        // Lifting the fingers, with the pointer anywhere, lets go.
+        hover(&mut harness, egui::pos2(5.0, 5.0));
+        fingers(&mut harness, egui::Vec2::ZERO, TouchPhase::End);
+        let frames = spring_back(&mut harness);
+        assert!(
+            frames.windows(2).all(|w| w[1][axis] <= w[0][axis]),
+            "{frames:?}"
+        );
+        assert!(frames.iter().all(|&o| o[axis] >= 0.0 && o[1 - axis] == 0.0));
+        let (after, top, _) = view(&harness);
+        assert_eq!((after, top), (time.clone(), 0.0));
+    }
 
     // A wheel stops at the edges.
     hover(&mut harness, traces.center());
@@ -431,6 +493,64 @@ fn momentum_bounces_off_the_edges() {
     coast(&mut harness, -width / 20.0);
     assert_eq!(viewer(&harness).view().time().start, 0.0);
     assert_eq!(viewer(&harness).view().overscroll(), [0.0; 2]);
+}
+
+/// Two fingers on a trackpad only pan time or scroll the rows, whatever modifiers are held
+/// (pinching zooms and scales), and each scroll keeps to the direction it first moves in,
+/// through what coasts on after it.
+#[test]
+fn trackpad_scrolls_ignore_modifiers_and_keep_to_one_direction() {
+    use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    // Fewer rows than channels, so the rows scroll.
+    harness.key_press_modifiers(command() | Modifiers::SHIFT, Key::Minus);
+    harness.step();
+    let traces = viewer(&harness).layout().unwrap().traces;
+    hover(&mut harness, traces.center());
+    let command = Modifiers {
+        ctrl: true,
+        mac_cmd: true,
+        command: true,
+        ..Modifiers::NONE
+    };
+    let scroll = |h: &mut Harness<'_, KymoApp>, phase, source, (dx, dy)| {
+        h.event(egui::Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: egui::vec2(dx, dy),
+            phase,
+            source,
+            modifiers: command,
+        });
+        h.step();
+        let view = viewer(h).view();
+        (view.span(), view.time().start, view.top())
+    };
+    let (fingers, coasting) = (MouseWheelSource::Trackpad, MouseWheelSource::Momentum);
+    let (span, start, top) = scroll(&mut harness, TouchPhase::Start, fingers, (0.0, 0.0));
+    assert_eq!((start, top), (0.0, 0.0));
+
+    // Mostly sideways: later times, the same rows, ⌘ held or not, and on so.
+    let (zoom, later, same) = scroll(&mut harness, TouchPhase::Move, fingers, (-40.0, -10.0));
+    assert!(
+        zoom == span && later > 0.0 && same == 0.0,
+        "{zoom} {later} {same}"
+    );
+    let moved = scroll(&mut harness, TouchPhase::Move, fingers, (0.0, -40.0));
+    assert_eq!(moved, (span, later, 0.0));
+    scroll(&mut harness, TouchPhase::End, fingers, (0.0, 0.0));
+    let coasted = scroll(&mut harness, TouchPhase::Move, coasting, (-5.0, -40.0));
+    assert!(coasted.1 > later && coasted.2 == 0.0, "{coasted:?}");
+
+    // Mostly up and down: the rows, not time.
+    let later = coasted.1;
+    scroll(&mut harness, TouchPhase::Start, fingers, (0.0, 0.0));
+    let (zoom, same, lower) = scroll(&mut harness, TouchPhase::Move, fingers, (-10.0, -40.0));
+    assert!(
+        zoom == span && same == later && lower > 0.0,
+        "{zoom} {same} {lower}"
+    );
 }
 
 #[test]
@@ -9496,7 +9616,7 @@ fn a_channel_scales_alone() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
-    let keys = kymo::keymap::Keymap::new(Platform::current()).channel_scale_keys();
+    let gesture = kymo::keymap::Keymap::new(Platform::current()).channel_scale_gesture();
     let all = command() | Modifiers::ALT | Modifiers::SHIFT;
     let start = channel_amplitudes(&harness);
     let visible = viewer(&harness).view().visible_channels().to_vec();
@@ -9511,7 +9631,7 @@ fn a_channel_scales_alone() {
     harness.event(egui::Event::ModifiersChanged(all));
     harness.run_steps(2);
     let left = viewer(&harness).status().left.clone();
-    let hint = format!("{keys}-scroll to scale {} alone", name(&harness, second));
+    let hint = format!("{gesture} to scale {} alone", name(&harness, second));
     assert!(left.starts_with(&hint), "{left}");
     assert!(!left.contains("measure"), "{left}");
     assert!(harness.query_by_label(ALONE_LABEL).is_none());
@@ -9575,7 +9695,7 @@ fn a_channel_scales_alone() {
     harness.run_steps(2);
     let left = viewer(&harness).status().left.clone();
     assert!(
-        left.starts_with(&format!("{keys}-scroll to scale the 2 selected channels")),
+        left.starts_with(&format!("{gesture} to scale the 2 selected channels")),
         "{left}"
     );
     scroll(&mut harness, egui::vec2(0.0, -200.0), all);

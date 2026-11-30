@@ -20,9 +20,10 @@
 //!
 //! - **glide:** [`GLIDE_FRAMES`] scrolls of 1/100 of the window to later times;
 //! - **overscroll:** from the start of the recording (Start of Recording, not timed),
-//!   [`OVERSCROLL_CYCLES`] times [`PULL_FRAMES`] scrolls of 1/100 of the window and of the
-//!   rows to earlier times and channels, pulling the traces beyond the edges, then the
-//!   fingers lifting and [`SPRING_FRAMES`] frames as the traces spring back;
+//!   [`OVERSCROLL_CYCLES`] times the fingers touching, [`PULL_FRAMES`] scrolls of 1/100 of
+//!   the window to earlier times (or, every other time, of the rows to earlier channels),
+//!   pulling the traces beyond the edge, then the fingers lifting and [`SPRING_FRAMES`]
+//!   frames as the traces spring back;
 //! - **pinch out, pinch in:** pinches of 2^(1/16) around the middle of the traces until the
 //!   whole recording shows, and as many back.
 //!
@@ -428,12 +429,18 @@ impl Script {
                 )),
                 Phase::OverscrollStart => (self.count == 0).then_some(Input::Key(Action::ToStart)),
                 Phase::Overscroll => {
-                    let cycle = PULL_FRAMES + 1 + SPRING_FRAMES;
-                    let pull = Vec2::new(width / 100.0, traces.height() / 100.0);
+                    let cycle = 1 + PULL_FRAMES + 1 + SPRING_FRAMES;
+                    // A trackpad scroll keeps to one direction: time, then the rows.
+                    let pull = if (self.count / cycle).is_multiple_of(2) {
+                        Vec2::new(width / 100.0, 0.0)
+                    } else {
+                        Vec2::new(0.0, traces.height() / 100.0)
+                    };
                     (self.count < OVERSCROLL_CYCLES * cycle).then(|| {
                         match self.count % cycle {
-                            c if c < PULL_FRAMES => Input::Scroll(pull, TouchPhase::Move),
-                            c if c == PULL_FRAMES => Input::Scroll(Vec2::ZERO, TouchPhase::End),
+                            0 => Input::Scroll(Vec2::ZERO, TouchPhase::Start),
+                            c if c <= PULL_FRAMES => Input::Scroll(pull, TouchPhase::Move),
+                            c if c == PULL_FRAMES + 1 => Input::Scroll(Vec2::ZERO, TouchPhase::End),
                             // Frames without input while the traces spring back.
                             _ => Input::Scroll(Vec2::ZERO, TouchPhase::Move),
                         }
