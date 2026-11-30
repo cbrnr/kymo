@@ -8,6 +8,7 @@
 - Limit the disk cache in Settings (5 GB by default, or unlimited), removing the overviews of the recordings used longest ago beyond it, keep them only until Kymo quits with Session, or keep overviews in memory and write nothing with Off ([#22](https://github.com/cbrnr/kymo/pull/22) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
+- Show Clear above the recent recordings on the start screen as a button ([#44](https://github.com/cbrnr/kymo/pull/44) by [Clemens Brunner](https://github.com/cbrnr)).
 - Shorten the home folder to ~ in the path in the sidebar ([#43](https://github.com/cbrnr/kymo/pull/43) by [Clemens Brunner](https://github.com/cbrnr)).
 - Draw the time grid lines dotted, apart from annotation onsets and measurement edges ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
 - Replace Remove DC (View menu, status line chip and ⌘D) with Remove Drift for each channel type, set in the type's menu in the sidebar or in the Channel Types window; other types are centered on their mean over the whole recording instead of 0, so they stay in their rows and still while zooming ([#34](https://github.com/cbrnr/kymo/pull/34) by [Clemens Brunner](https://github.com/cbrnr)).
