@@ -1509,7 +1509,7 @@ impl Viewer {
             let top = traces.top() + (slot.top * area.height) as f32;
             let y = Rangef::new(top, top + (slot.height * area.height) as f32);
             let row = Rect::from_x_y_ranges(names.left()..=traces.right(), y);
-            painter.rect_filled(row, 0.0, visuals.text_color().gamma_multiply(0.08));
+            painter.rect_filled(row, 4.0, visuals.text_color().gamma_multiply(0.08));
         }
         let labels = ui.painter_at(Rect::from_x_y_ranges(full.x_range(), axis_rect.y_range()));
         let grid_color = visuals.widgets.noninteractive.bg_stroke.color;
