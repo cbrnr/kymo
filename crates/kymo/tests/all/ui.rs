@@ -1470,7 +1470,7 @@ fn types_rows_give_their_rates() {
     // A row too narrow (the narrowest sidebar, in a large font) leaves the count and rate
     // out, and still shows them on hover.
     hover(&mut harness, egui::pos2(900.0, 650.0));
-    sidebar_to(&mut harness, 100.0);
+    sidebar_to(&mut harness, 150.0);
     harness.ctx.all_styles_mut(|s| {
         s.text_styles.get_mut(&egui::TextStyle::Body).unwrap().size *= 1.6;
     });
@@ -1667,7 +1667,7 @@ fn the_channel_list_fits_its_width() {
     );
     harness.key_press(Key::Escape);
     harness.run_steps(2);
-    sidebar_to(&mut harness, 100.0);
+    sidebar_to(&mut harness, 150.0);
     let fz = row_of(&harness, "Fz");
     for label in ["\u{b5}V", "100 Hz"] {
         assert!(!in_row(&harness, fz, label), "{label}");
@@ -2535,7 +2535,7 @@ fn the_selection_bar_shows_with_a_selection() {
     assert!(harness.query_by_label_contains("selected").is_none());
     assert!(harness.query_by_label("Scale").is_none());
     // The narrowest sidebar.
-    sidebar_to(&mut harness, 0.0);
+    sidebar_to(&mut harness, 150.0);
     select_in_list(&mut harness, "A1");
     harness.get_by_label("1 channel selected");
     let edge = viewer(&harness).layout().unwrap().names.left() - 8.0;
@@ -3596,6 +3596,63 @@ fn the_sidebar_hides_and_shows() {
     choose(&mut harness, "View", "Show Sidebar");
     harness.get_by_label("Format");
     assert_eq!(width(&harness), with_sidebar);
+}
+
+/// Dragging the sidebar's edge narrows it down to its narrowest, then nothing more until
+/// the pointer is close to the window's edge, where it hides; back out while dragging, it
+/// shows again, and released while hidden, it stays hidden until View shows it, as wide as
+/// before. Escape while dragging keeps it.
+#[test]
+fn dragging_the_sidebar_to_the_edge_hides_it() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let traces = |h: &Harness<'_, KymoApp>| viewer(h).layout().unwrap().traces;
+    let before = traces(&harness).width();
+    // The sidebar's edge, as screen readers have it.
+    let edge = harness.get_by_label("Resize panel").rect().center();
+    let shown = |h: &Harness<'_, KymoApp>| h.query_by_label("Format").is_some();
+    let to = |h: &mut Harness<'_, KymoApp>, x: f32| {
+        hover(h, egui::pos2(x, edge.y));
+        h.run_steps(2);
+    };
+
+    hover(&mut harness, edge);
+    harness.drag_at(edge);
+    harness.step();
+    to(&mut harness, 150.0);
+    assert!(shown(&harness));
+    let narrowest = traces(&harness).width();
+    assert!(narrowest > before + 50.0, "{narrowest} {before}");
+    to(&mut harness, 110.0);
+    assert!(shown(&harness));
+    assert_eq!(traces(&harness).width(), narrowest);
+    to(&mut harness, 50.0);
+    assert!(!shown(&harness));
+    assert!(harness.state().sidebar_shown());
+    to(&mut harness, 300.0);
+    assert!(shown(&harness));
+    to(&mut harness, 20.0);
+    harness.drop_at(egui::pos2(20.0, edge.y));
+    harness.run_steps(2);
+    assert!(!harness.state().sidebar_shown());
+    assert!(!shown(&harness));
+
+    choose(&mut harness, "View", "Show Sidebar");
+    assert!(shown(&harness));
+    assert_eq!(traces(&harness).width(), before);
+
+    hover(&mut harness, edge);
+    harness.drag_at(edge);
+    harness.step();
+    to(&mut harness, 20.0);
+    assert!(!shown(&harness));
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    harness.drop_at(egui::pos2(20.0, edge.y));
+    harness.run_steps(2);
+    assert!(harness.state().sidebar_shown());
+    assert!(shown(&harness));
 }
 
 /// The window opening `path` with `settings`, without a GPU.
