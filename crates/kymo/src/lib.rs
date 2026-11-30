@@ -10,6 +10,7 @@ pub mod app_mode;
 pub mod cli;
 pub mod disk_cache;
 pub mod document;
+pub mod elastic;
 pub mod history;
 pub mod keymap;
 pub mod measure;

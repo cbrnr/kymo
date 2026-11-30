@@ -156,6 +156,10 @@ pub struct ViewState {
     requested: Option<View>,
     /// The baseline windows last asked for.
     mean_requested: Vec<(ChannelId, Range<u64>)>,
+    /// How far the traces and rows are drawn beyond the recording's edges while rubber
+    /// banding (see [`crate::elastic`]): fractions of the trace area's width and height,
+    /// positive to the right and down (beyond the start and the first row).
+    overscroll: [f64; 2],
 }
 
 impl ViewState {
@@ -213,6 +217,7 @@ impl ViewState {
             generation: 0,
             requested: None,
             mean_requested: Vec::new(),
+            overscroll: [0.0; 2],
         };
         state.set_default_span(seconds);
         state.span = state.default_span;
@@ -231,6 +236,32 @@ impl ViewState {
 
     pub fn start(&self) -> f64 {
         self.start
+    }
+
+    /// Seconds drawn across the trace area: [`time`](Self::time), moved by the
+    /// [`overscroll`](Self::overscroll), so beyond the recording's edges while rubber
+    /// banding.
+    pub fn shown(&self) -> Range<f64> {
+        let start = self.start - self.overscroll[0] * self.span;
+        start..start + self.span
+    }
+
+    /// The row drawn first: [`top`](Self::top), moved by the
+    /// [`overscroll`](Self::overscroll).
+    pub fn shown_top(&self) -> f64 {
+        self.top - self.overscroll[1] * self.rows() as f64
+    }
+
+    /// How far the traces (horizontally) and rows (vertically) are drawn beyond the
+    /// recording's edges, in fractions of the trace area, positive to the right and down.
+    pub fn overscroll(&self) -> [f64; 2] {
+        self.overscroll
+    }
+
+    /// Draws the traces and rows `overscroll` beyond the recording's edges (see
+    /// [`overscroll`](Self::overscroll)); what is shown otherwise stays.
+    pub fn set_overscroll(&mut self, overscroll: [f64; 2]) {
+        self.overscroll = overscroll.map(|v| if v.is_finite() { v } else { 0.0 });
     }
 
     pub fn span(&self) -> f64 {
@@ -706,12 +737,11 @@ impl ViewState {
     /// `pointer_x` points from its left edge (zooming centers on the area without one).
     pub fn gesture(&mut self, gesture: Gesture, area: Area, pointer_x: Option<f64>) {
         match gesture {
-            Gesture::Pan { points } => self.pan_points(points, area.width),
+            Gesture::Pan { points } => {
+                self.pan_points(points, area.width);
+            }
             Gesture::ScrollRows { points } => {
-                let row = self.row_height(area.height);
-                if row > 0.0 {
-                    self.set_top(self.top - points / row);
-                }
+                self.scroll_points(points, area.height);
             }
             Gesture::Zoom { factor } => {
                 let anchor = match pointer_x {
@@ -764,10 +794,28 @@ impl ViewState {
     }
 
     /// Moves the traces right by `points` in an area `width` points wide, as dragging does.
-    pub fn pan_points(&mut self, points: f64, width: f64) {
-        if width > 0.0 {
-            self.pan(-points / width * self.span);
+    /// Returns the points the recording's edges stopped, signed as `points`.
+    pub fn pan_points(&mut self, points: f64, width: f64) -> f64 {
+        if !(width > 0.0 && points.is_finite()) {
+            return 0.0;
         }
+        let before = self.start;
+        self.pan(-points / width * self.span);
+        let moved = (before - self.start) / self.span * width;
+        stopped(points, moved)
+    }
+
+    /// Moves the rows down by `points` in an area `height` points tall, showing earlier
+    /// channels. Returns the points the first and last rows stopped, signed as `points`.
+    pub fn scroll_points(&mut self, points: f64, height: f64) -> f64 {
+        let row = self.row_height(height);
+        if !(row > 0.0 && points.is_finite()) {
+            return 0.0;
+        }
+        let before = self.top;
+        self.set_top(self.top - points / row);
+        let moved = (before - self.top) * row;
+        stopped(points, moved)
     }
 
     /// Magnifies time by `factor` (above 1 zooms in), keeping the time at `anchor` (0 is
@@ -915,12 +963,12 @@ impl ViewState {
 
     /// The time at `x` points from the left edge of an area `width` points wide.
     pub fn time_at(&self, x: f64, width: f64) -> f64 {
-        self.start + x / width * self.span
+        self.shown().start + x / width * self.span
     }
 
     /// Points from the left edge at which time `t` lies.
     pub fn x_at(&self, t: f64, width: f64) -> f64 {
-        (t - self.start) / self.span * width
+        (t - self.shown().start) / self.span * width
     }
 
     /// Height of one row in an area `height` points tall.
@@ -930,12 +978,12 @@ impl ViewState {
 
     /// The (fractional) row index at `y` points from the top.
     pub fn row_at(&self, y: f64, height: f64) -> f64 {
-        self.top + y / self.row_height(height)
+        self.shown_top() + y / self.row_height(height)
     }
 
     /// Points from the top of row `row`'s upper edge.
     pub fn y_of_row(&self, row: f64, height: f64) -> f64 {
-        (row - self.top) * self.row_height(height)
+        (row - self.shown_top()) * self.row_height(height)
     }
 
     /// The channel whose row is at `y` points from the top.
@@ -1078,5 +1126,16 @@ impl ViewState {
         self.rows = self.rows.max(1);
         let lowest = self.rows_order.len().saturating_sub(self.rows()) as f64;
         self.top = self.top.clamp(0.0, lowest);
+    }
+}
+
+/// What of a move by `points` was stopped, when `moved` of it happened: none when (almost)
+/// all of it did, as rounding leaves a trace of it in the middle of a recording.
+fn stopped(points: f64, moved: f64) -> f64 {
+    let rest = points - moved;
+    if rest.abs() <= 1e-9 * points.abs().max(1.0) || rest.signum() != points.signum() {
+        0.0
+    } else {
+        rest
     }
 }

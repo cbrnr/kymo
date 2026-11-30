@@ -1371,3 +1371,52 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn pans_and_scrolls_say_what_the_edges_stopped() {
+    let (_, mut view) = state();
+    // 20 s on 1000 points: 50 points a second. Nothing stops a pan within the recording.
+    assert_eq!(view.pan_points(-250.0, 1000.0), 0.0);
+    assert_time(&view, 5.0..25.0);
+    // 5 s back to the start, the rest of 400 points stopped.
+    assert!(close(view.pan_points(400.0, 1000.0), 150.0));
+    assert_time(&view, 0.0..20.0);
+    // At the end likewise, in the other direction.
+    view.pan(1e9);
+    assert!(close(view.pan_points(-100.0, 1000.0), -100.0));
+    assert_time(&view, 580.0..600.0);
+
+    // 20 rows on 400 points: 20 points a row; 32 rows, so 12 to scroll.
+    assert_eq!(view.scroll_points(-40.0, 400.0), 0.0);
+    assert!(close(view.top(), 2.0));
+    assert!(close(view.scroll_points(100.0, 400.0), 60.0));
+    assert_eq!(view.top(), 0.0);
+    assert!(close(view.scroll_points(-300.0, 400.0), -60.0));
+    assert!(close(view.top(), 12.0));
+}
+
+#[test]
+fn overscroll_moves_what_is_drawn_not_what_is_shown() {
+    let (_, mut view) = state();
+    view.set_overscroll([0.1, 0.05]);
+    // The window stays in the recording; its traces are drawn a tenth of the width to the
+    // right, and its rows a twentieth of the height (one row of 20) down.
+    assert_time(&view, 0.0..20.0);
+    assert_eq!(view.top(), 0.0);
+    let shown = view.shown();
+    assert!(
+        close(shown.start, -2.0) && close(shown.end, 18.0),
+        "{shown:?}"
+    );
+    assert!(close(view.shown_top(), -1.0));
+    assert!(close(view.x_at(0.0, 1000.0), 100.0));
+    assert!(close(view.time_at(100.0, 1000.0), 0.0));
+    // The first channel's row starts a row down; above it there is none.
+    assert!(close(view.y_of_row(0.0, 400.0), 20.0));
+    assert_eq!(view.channel_at(10.0, 400.0), None);
+    assert_eq!(view.channel_at(30.0, 400.0), Some(view.row_channels()[0]));
+
+    view.set_overscroll([0.0, f64::NAN]);
+    assert_eq!(view.shown(), view.time());
+    assert_eq!(view.shown_top(), view.top());
+}

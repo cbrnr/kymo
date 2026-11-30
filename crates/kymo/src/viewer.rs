@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, Event, FontId, Pos2, Rangef, Rect, Sense, Stroke,
-    StrokeKind, TextFormat, TextStyle, Ui, pos2, text::LayoutJob, vec2,
+    self, Align, Align2, Color32, CursorIcon, Event, FontId, Modifiers, MouseWheelSource, Pos2,
+    Rangef, Rect, Sense, Stroke, StrokeKind, TextFormat, TextStyle, TouchPhase, Ui, pos2,
+    text::LayoutJob, vec2,
 };
 use kymo_core::service::TileService;
 use kymo_core::stim::EventOptions;
@@ -21,6 +22,7 @@ use crate::action::{Action, Gesture};
 use crate::annotations::{self, Legend, Marks};
 use crate::annotations::{AnnotationColor, AnnotationColors};
 use crate::document::{Document, Summary, format_duration};
+use crate::elastic::Elastic;
 use crate::history::{self, Change, History, Mark};
 use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
@@ -413,6 +415,11 @@ pub struct Viewer {
     /// Whether the sidebar's edge is being dragged so close to the window's edge that the
     /// sidebar is hidden: released there, it stays hidden.
     sidebar_hiding: bool,
+    /// Rubber banding at the recording's edges in time and at the first and last rows.
+    elastic: [Elastic; 2],
+    /// The direction the current trackpad scroll keeps to: 0 for time, 1 for the rows; none
+    /// until it moves (see [`Viewer::trackpad`]).
+    trackpad_axis: Option<usize>,
 }
 
 impl Viewer {
@@ -486,6 +493,8 @@ impl Viewer {
             menu_channel: None,
             menu_all_types: false,
             sidebar_hiding: false,
+            elastic: [Elastic::new(); 2],
+            trackpad_axis: None,
             history: History::default(),
             can_merge: Cell::new(None),
         }
@@ -1427,6 +1436,16 @@ impl Viewer {
         };
 
         self.handle_input(ui, id, keymap, traces, names, axis_rect, size_px[0]);
+        let now = ui.input(|i| i.time);
+        let mut springing = false;
+        for elastic in &mut self.elastic {
+            springing |= elastic.advance(now);
+        }
+        self.view
+            .set_overscroll(self.elastic.map(|elastic| elastic.offset()));
+        if springing {
+            ui.ctx().request_repaint();
+        }
         self.names_edge(ui, id, names_width, narrowest_drag..=widest_drag, traces);
         if let Some(hbar) = hbar
             && let Some(start) = scrollbar::show(
@@ -1563,7 +1582,12 @@ impl Viewer {
             .get_or_insert_with(|| dotted::texture(ui.ctx()))
             .id();
         let mut time_lines = Dots::new(traces, ppp, dots);
-        for tick in axis::ticks(self.view.time(), area.width, f64::from(widest + LABEL_GAP)) {
+        // None beyond the recording's edges, where rubber banding shows nothing.
+        let ticked = 0.0..=self.view.duration();
+        for tick in axis::ticks(self.view.shown(), area.width, f64::from(widest + LABEL_GAP))
+            .into_iter()
+            .filter(|t| ticked.contains(&t.time))
+        {
             let x = traces.left() + self.view.x_at(tick.time, area.width) as f32;
             time_lines.vline(x, traces.y_range(), grid_color);
             let x = (x * ppp).round() / ppp + 0.5 / ppp;
@@ -2303,8 +2327,8 @@ impl Viewer {
                 many => format!("the {} selected channels", many.len()),
             };
             Some(format!(
-                "{}-scroll to scale {what}",
-                keymap.channel_scale_keys()
+                "{} to scale {what}",
+                keymap.channel_scale_gesture()
             ))
         } else {
             (shift && over_traces && self.measuring.is_none()).then(|| {
@@ -2349,9 +2373,31 @@ impl Viewer {
             }
         }
 
+        let (events, modifiers, now, dt) = ui.input(|i| {
+            let dt = f64::from(i.stable_dt).clamp(1.0 / 240.0, 1.0 / 30.0);
+            (i.events.clone(), i.modifiers, i.time, dt)
+        });
+        let events: Vec<Event> = events.into_iter().map(|e| self.trackpad(e)).collect();
+        let lifted = |e: &Event| {
+            matches!(
+                e,
+                Event::MouseWheel {
+                    source: MouseWheelSource::Trackpad,
+                    phase: TouchPhase::End | TouchPhase::Cancel,
+                    ..
+                }
+            )
+        };
+
         let region = traces.union(names).union(axis_rect);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         if !pointer.is_some_and(|p| region.contains(p)) || !ui.rect_contains_pointer(region) {
+            // Lifting the fingers lets go of a pull, wherever the pointer went.
+            if events.iter().any(lifted) {
+                for elastic in &mut self.elastic {
+                    elastic.release(now);
+                }
+            }
             return;
         }
         let pointer_x = pointer
@@ -2360,20 +2406,33 @@ impl Viewer {
         // The channel a ⌥⇧⌘-scroll scales: the row under the pointer, beside the traces too.
         let pointer_channel =
             pointer.and_then(|p| self.channel_near(f64::from(p.y - traces.top()), area.height));
-        let (events, modifiers) = ui.input(|i| (i.events.clone(), i.modifiers));
         for event in events {
-            let gestures = match event {
+            let lifts = lifted(&event);
+            let (gestures, source) = match event {
                 Event::MouseWheel {
                     unit,
                     delta,
                     modifiers,
+                    source,
                     ..
-                } => keymap.wheel(unit, delta, modifiers, traces.size()),
-                Event::Zoom(factor) => vec![keymap.pinch(factor, modifiers)],
+                } => (keymap.wheel(unit, delta, modifiers, traces.size()), source),
+                Event::Zoom(factor) => (
+                    vec![keymap.pinch(factor, modifiers)],
+                    MouseWheelSource::Unknown,
+                ),
                 _ => continue,
             };
             for gesture in gestures {
                 match gesture {
+                    Gesture::Pan { .. } | Gesture::ScrollRows { .. }
+                        if matches!(
+                            source,
+                            MouseWheelSource::Trackpad | MouseWheelSource::Momentum
+                        ) =>
+                    {
+                        let momentum = source == MouseWheelSource::Momentum;
+                        self.scroll_elastic(gesture, momentum, area, now, dt);
+                    }
                     Gesture::ScaleChannel { factor } => {
                         if let Some(channel) = pointer_channel {
                             let targets = self.view.scale_targets(channel);
@@ -2387,6 +2446,80 @@ impl Viewer {
                     }
                     _ => self.view.gesture(gesture, area, pointer_x),
                 }
+            }
+            // After the lift's last move, if it carries one, so that can't hold on to a pull.
+            if lifts {
+                for elastic in &mut self.elastic {
+                    elastic.release(now);
+                }
+            }
+        }
+    }
+
+    /// What a trackpad's scroll `event` does, as on macOS: two fingers only pan time or
+    /// scroll the rows, whatever modifiers are held (pinching zooms and scales), and each
+    /// scroll keeps to the direction it first moves in, through what coasts on after it.
+    /// Other events stay as they are.
+    fn trackpad(&mut self, mut event: Event) -> Event {
+        if let Event::MouseWheel {
+            source: source @ (MouseWheelSource::Trackpad | MouseWheelSource::Momentum),
+            phase,
+            delta,
+            modifiers,
+            ..
+        } = &mut event
+        {
+            if *source == MouseWheelSource::Trackpad && *phase == TouchPhase::Start {
+                self.trackpad_axis = None;
+            }
+            if self.trackpad_axis.is_none() && *delta != egui::Vec2::ZERO {
+                self.trackpad_axis = Some(usize::from(delta.y.abs() > delta.x.abs()));
+            }
+            match self.trackpad_axis {
+                Some(0) => delta.y = 0.0,
+                Some(_) => delta.x = 0.0,
+                None => {}
+            }
+            *modifiers = Modifiers::NONE;
+        }
+        event
+    }
+
+    /// A pan or scroll of the rows by a trackpad, rubber banding at the recording's edges:
+    /// with the fingers on it (`momentum` false) what the edges stop pulls the traces beyond
+    /// them; coasting on after the fingers lifted, it bounces off them at its speed (over
+    /// `dt` seconds, a frame's).
+    fn scroll_elastic(&mut self, gesture: Gesture, momentum: bool, area: Area, now: f64, dt: f64) {
+        let (axis, points, size) = match gesture {
+            Gesture::Pan { points } => (0, points, area.width),
+            Gesture::ScrollRows { points } => (1, points, area.height),
+            _ => return,
+        };
+        // With the whole recording or all rows shown there is nothing to scroll, nor anything
+        // to pull past the edges: macOS doesn't rubber band in a direction that doesn't scroll.
+        let fits = match axis {
+            0 => self.view.span() >= self.view.duration(),
+            _ => self.view.row_count() <= self.view.rows(),
+        };
+        if fits || !(size > 0.0 && points.is_finite()) {
+            return;
+        }
+        let view = &mut self.view;
+        let elastic = &mut self.elastic[axis];
+        let scroll = |view: &mut ViewState, points: f64| match axis {
+            0 => view.pan_points(points, size),
+            _ => view.scroll_points(points, size),
+        };
+        if momentum {
+            if elastic.coasts() && scroll(view, points) != 0.0 {
+                // Over the frame the move took, so the bounce shows at once.
+                elastic.bounce(points / size / dt, now - dt);
+            }
+        } else {
+            let rest = elastic.drag(points / size, now);
+            if rest != 0.0 {
+                let stopped = scroll(view, rest * size);
+                elastic.stopped(stopped / size);
             }
         }
     }
@@ -2569,12 +2702,13 @@ impl Viewer {
         let height = f64::from(traces.height());
         let channel = || self.view.channel_at(f64::from(p.y - traces.top()), height);
         if traces.contains(p) {
+            // None beyond the recording's edges, where rubber banding shows nothing.
+            let time = self
+                .view
+                .time_at(f64::from(p.x - traces.left()), f64::from(traces.width()));
             Hover {
                 channel: channel(),
-                time: Some(
-                    self.view
-                        .time_at(f64::from(p.x - traces.left()), f64::from(traces.width())),
-                ),
+                time: (0.0..=self.view.duration()).contains(&time).then_some(time),
             }
         } else if names.contains(p) {
             Hover {

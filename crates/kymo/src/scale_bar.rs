@@ -52,7 +52,7 @@ impl ScaleBar {
 /// the top takes the bar along. A group without such a block, or without a usable
 /// amplitude, gets none.
 pub fn scale_bars(recording: &Recording, view: &ViewState) -> Vec<ScaleBar> {
-    let top = view.top();
+    let top = view.shown_top();
     let rows = view.rows() as f64;
     let first = view.visible_rows().start;
     let channels = view.visible_channels();

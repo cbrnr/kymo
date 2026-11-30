@@ -68,7 +68,7 @@ impl Scene {
             .zip(view.visible_channels())
             .map(|(i, &channel)| {
                 let slot = Slot {
-                    top: (i as f64 - view.top()) / rows,
+                    top: (i as f64 - view.shown_top()) / rows,
                     height: 1.0 / rows,
                     opacity: 1.0,
                 };
@@ -109,7 +109,7 @@ impl Scene {
             })
             .collect();
         Scene {
-            time: view.time(),
+            time: view.shown(),
             size,
             rows,
             hatch: color.map(|c| c * 0.25),
