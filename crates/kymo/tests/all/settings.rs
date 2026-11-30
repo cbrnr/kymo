@@ -7,7 +7,7 @@ use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
 use kymo::settings::{
     DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings, TILE_CACHE_MB, Theme,
-    UNLIMITED, nearest,
+    TraceWidth, UNLIMITED, nearest,
 };
 use kymo::settings::{load_annotation_colors, save_annotation_colors};
 use kymo::types::TypeSettings;
@@ -44,6 +44,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.disk_cache_mb, 5120);
     assert_eq!(defaults.default_window_s, 20.0);
     assert!(!defaults.antialias);
+    assert_eq!(defaults.trace_width, TraceWidth::Medium);
     assert!(defaults.auto_scale_on_open);
     assert!(defaults.minimap && defaults.minimap_signals);
     assert_eq!(defaults.theme, Theme::System);
@@ -86,6 +87,7 @@ fn saved_settings_read_back() {
         disk_cache_mb: 0,
         default_window_s: 7.5,
         antialias: true,
+        trace_width: TraceWidth::Thick,
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
@@ -166,6 +168,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         disk_cache_mb: 1024,
         default_window_s: 5.0,
         antialias: true,
+        trace_width: TraceWidth::Thick,
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
@@ -215,6 +218,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.antialias",
             Settings {
                 antialias: defaults.antialias,
+                ..saved.clone()
+            },
+        ),
+        (
+            "kymo.trace_width",
+            Settings {
+                trace_width: defaults.trace_width,
                 ..saved.clone()
             },
         ),
@@ -310,6 +320,7 @@ fn values_out_of_range_are_clamped() {
         disk_cache_mb: u32::MAX,
         default_window_s: 1e9,
         antialias: false,
+        trace_width: TraceWidth::Thin,
         scale_bars: true,
         minimap: false,
         minimap_height: 1.0,

@@ -1,24 +1,30 @@
 // Trace drawing. One instance per (channel, pixel column) of a tile draw: it finds the
 // samples or buckets that reach its column and draws a one-pixel-wide quad over the rows
 // they reach. Quad corners lie on pixel edges, so a peak can never fall between pixel
-// centers and vanish.
+// centers and vanish. A trace w pixels wide is the trace one pixel wide grown by
+// (w − 1) / 2 on every side.
 //
 // A draw reads its tile and the tiles placed right before and after it (`parts`), as one
 // run of items (`fetch`), so lines and envelopes run on across tile boundaries. Neighboring
 // draws never share a column.
 //
 // Without anti-aliasing, a column lights every row between the lowest and highest point
-// the trace reaches in it. With anti-aliasing, each pixel is covered by how close its
-// center lies to the trace drawn one pixel wide: 1 − distance, so a pixel the trace runs
-// through the middle of is covered fully and one a pixel away not at all. The trace is the
-// line through the samples at level 0; above, each bucket's envelope reaching to the next.
+// the trace reaches in it. A trace w (whole) pixels wide lights, for each pixel the trace
+// one pixel wide lights, the a = floor((w − 1) / 2) pixels before it and the w − 1 − a
+// after it, across and down: a column takes the trace over the columns that reach it, and
+// its rows grow by as much.
 //
-// The distance comes from slices: the vertex stage cuts the two pixels around a column's
-// center into SLICES slices and records the y range the trace reaches in each, once per
-// column; a pixel then takes its distance to those boxes. The trace runs through all of
-// each box's height, so this is the distance to the trace, or less by up to a slice's width
-// (2/SLICES pixels): a pixel is covered at most 2/SLICES more than exactly, never less,
-// whatever the number of samples per pixel.
+// With anti-aliasing, each pixel is covered by how close its center lies to the trace:
+// (w + 1) / 2 − distance, so for w = 1 a pixel the trace runs through the middle of is
+// covered fully and one a pixel away not at all. The trace is the line through the samples
+// at level 0; above, each bucket's envelope reaching to the next.
+//
+// The distance comes from slices: the vertex stage cuts the w + 1 pixels around a column's
+// center (the span) into SLICES slices and records the y range the trace reaches in each,
+// once per column; a pixel then takes its distance to those boxes. The trace runs through
+// all of each box's height, so this is the distance to the trace, or less by up to a
+// slice's width (span/SLICES pixels): a pixel is covered at most span/SLICES more than
+// exactly, never less, whatever the number of samples per pixel.
 //
 // Positions are physical pixels of the trace area, y down. The CPU side
 // (`render/frame.rs`) computes every parameter in f64 relative to an anchor near the
@@ -30,6 +36,11 @@ struct Globals {
     antialias: f32,
     // The word of `frame` where the item positions start, after the slots.
     positions: u32,
+    // How wide traces are drawn, in pixels: at least 1, whole without anti-aliasing.
+    width: f32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 // One channel of a tile draw, 12 words in `frame`.
@@ -142,8 +153,18 @@ struct Out {
     @location(10) @interpolate(flat) s7: vec4<f32>,
 };
 
-// Slices across the two pixels around a column's center.
+// Slices across the span around a column's center.
 const SLICES: i32 = 16;
+
+// How wide traces are drawn, in pixels.
+fn trace_width() -> f32 {
+    return max(globals.width, 1.0);
+}
+
+// The pixels around a column's center that anti-aliased pixels see the trace in.
+fn span() -> f32 {
+    return trace_width() + 1.0;
+}
 
 const KIND_I16: u32 = 0u;
 const KIND_F32: u32 = 2u;
@@ -409,20 +430,20 @@ fn reach(slot: Slot, xa: f32, xb: f32) -> vec2<f32> {
     return vec2<f32>(top, bottom);
 }
 
-// The slice holding x, for slices from `x0` on; may lie outside 0..SLICES.
-fn slice_of(x: f32, x0: f32) -> i32 {
-    return to_int(floor((x - x0) * f32(SLICES) * 0.5));
+// The slice holding x, for slices of `width` from `x0` on; may lie outside 0..SLICES.
+fn slice_of(x: f32, x0: f32, width: f32) -> i32 {
+    return to_int(floor((x - x0) / width));
 }
 
-// The y range (top, bottom) the trace reaches in each slice of x0..x0 + 2: as `reach`
+// The y range (top, bottom) the trace reaches in each slice of x0..x0 + span: as `reach`
 // computes it for a column, for each slice.
-fn slices(slot: Slot, x0: f32) -> array<vec2<f32>, 16> {
+fn slices(slot: Slot, x0: f32, span: f32) -> array<vec2<f32>, 16> {
     var s: array<vec2<f32>, 16>;
     for (var i = 0; i < SLICES; i++) {
         s[i] = vec2<f32>(3.0e38, -3.0e38);
     }
-    let width = 2.0 / f32(SLICES);
-    let ks = items_near(x0, x0 + 2.0);
+    let width = span / f32(SLICES);
+    let ks = items_near(x0, x0 + span);
     var item = fetch(slot, ks.x);
     for (var k = ks.x; k <= ks.y; k++) {
         let next = fetch(slot, k + 1);
@@ -431,10 +452,10 @@ fn slices(slot: Slot, x0: f32) -> array<vec2<f32>, 16> {
             var i1: i32;
             if item.pairs {
                 // The bucket, reaching to the next.
-                i0 = slice_of(item.x, x0);
-                i1 = slice_of(item.x + item.width, x0);
+                i0 = slice_of(item.x, x0, width);
+                i1 = slice_of(item.x + item.width, x0, width);
             } else {
-                i0 = slice_of(item.x, x0);
+                i0 = slice_of(item.x, x0, width);
                 i1 = i0;
             }
             for (var i = max(i0, 0); i <= min(i1, SLICES - 1); i++) {
@@ -444,8 +465,8 @@ fn slices(slot: Slot, x0: f32) -> array<vec2<f32>, 16> {
             if !item.pairs && !next.pairs && joined(item, next) {
                 let a = vec2<f32>(item.x, item.top);
                 let b = vec2<f32>(next.x, next.top);
-                let j0 = max(slice_of(a.x, x0), 0);
-                let j1 = min(slice_of(b.x, x0), SLICES - 1);
+                let j0 = max(slice_of(a.x, x0, width), 0);
+                let j1 = min(slice_of(b.x, x0, width), SLICES - 1);
                 for (var i = j0; i <= j1; i++) {
                     let xa = clamp(x0 + f32(i) * width, a.x, b.x);
                     let xb = clamp(x0 + f32(i + 1) * width, a.x, b.x);
@@ -469,12 +490,16 @@ fn vs_trace(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
     let slot = slot_at(draw.slot0 + instance / draw.columns);
     let column = f32(draw.column0 + instance % draw.columns);
     let aa = globals.antialias > 0.5;
+    let span = span();
+    // Without anti-aliasing, the pixels the trace grows by before and after.
+    let before = floor((trace_width() - 1.0) * 0.5);
+    let after = trace_width() - 1.0 - before;
     var lo: f32;
     var hi: f32;
     var s: array<vec2<f32>, 16>;
     if aa {
-        // Anti-aliased pixels see the trace up to a pixel from their centers.
-        s = slices(slot, column - 0.5);
+        // Anti-aliased pixels see the trace up to half the span from their centers.
+        s = slices(slot, column + 0.5 - span * 0.5, span);
         lo = 3.0e38;
         hi = -3.0e38;
         for (var i = 0; i < SLICES; i++) {
@@ -482,9 +507,10 @@ fn vs_trace(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
             hi = max(hi, s[i].y);
         }
     } else {
-        let span = reach(slot, column, column + 1.0);
-        lo = span.x;
-        hi = span.y;
+        // The columns whose trace reaches this one.
+        let range = reach(slot, column - after, column + 1.0 + before);
+        lo = range.x;
+        hi = range.y;
     }
     if lo > hi {
         return nothing();
@@ -493,13 +519,18 @@ fn vs_trace(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
     lo = clamp(lo, slot.clip_top, slot.clip_bottom);
     hi = clamp(hi, slot.clip_top, slot.clip_bottom);
     // Whole rows: from the row holding the highest point to the one holding the lowest,
-    // and with anti-aliasing a pixel more on either side, within the rows the clip allows.
-    var top = floor(clamp(lo, -2.0, globals.size.y + 2.0));
-    var bottom = floor(clamp(hi, -2.0, globals.size.y + 2.0)) + 1.0;
+    // grown as wide as the trace is drawn (with anti-aliasing, by half the span: rows
+    // whose centers lie closer), within the rows the clip allows.
+    lo = clamp(lo, -2.0, globals.size.y + 2.0);
+    hi = clamp(hi, -2.0, globals.size.y + 2.0);
+    var top = floor(lo) - before;
+    var bottom = floor(hi) + 1.0 + after;
     if aa {
-        top = max(top - 1.0, floor(max(slot.clip_top, -2.0)));
-        bottom = min(bottom + 1.0, floor(min(slot.clip_bottom, globals.size.y + 2.0)) + 1.0);
+        top = floor(lo - span * 0.5);
+        bottom = floor(hi + span * 0.5) + 1.0;
     }
+    top = max(top, floor(max(slot.clip_top, -2.0 - span)));
+    bottom = min(bottom, floor(min(slot.clip_bottom, globals.size.y + 2.0 + span)) + 1.0);
     let corner = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
     let y = mix(top, bottom, corner.y);
     var out: Out;
@@ -526,9 +557,10 @@ fn fs_trace(input: Out) -> @location(0) vec4<f32> {
     let slot = slot_at(draw.slot0 + input.instance / draw.columns);
     let column = f32(draw.column0 + input.instance % draw.columns);
     let p = vec2<f32>(column + 0.5, floor(input.y) + 0.5);
+    let span = span();
     // The trace clamped to its clip (and to near the screen).
-    let top = max(slot.clip_top, -4.0);
-    let bottom = min(slot.clip_bottom, globals.size.y + 4.0);
+    let top = max(slot.clip_top, -2.0 - span);
+    let bottom = min(slot.clip_bottom, globals.size.y + 2.0 + span);
     let s = array<vec4<f32>, 8>(input.s0, input.s1, input.s2, input.s3, input.s4, input.s5,
         input.s6, input.s7);
     // The two slices on either side of the pixel's center: inside either, the pixel is
@@ -540,7 +572,7 @@ fn fs_trace(input: Out) -> @location(0) vec4<f32> {
             return input.color;
         }
     }
-    let width = 2.0 / f32(SLICES);
+    let width = span / f32(SLICES);
     var d = 3.0e38;
     for (var i = 0; i < SLICES; i++) {
         let v = s[i / 2];
@@ -549,13 +581,13 @@ fn fs_trace(input: Out) -> @location(0) vec4<f32> {
             continue;
         }
         // Distance to the slice's box.
-        let x0 = p.x - 1.0 + f32(i) * width;
+        let x0 = p.x - span * 0.5 + f32(i) * width;
         let dx = max(max(x0 - p.x, p.x - x0 - width), 0.0);
         let dy = max(max(clamp(range.x, top, bottom) - p.y, p.y - clamp(range.y, top, bottom)), 0.0);
         d = min(d, length(vec2<f32>(dx, dy)));
     }
     // Premultiplied colors scale as a whole.
-    return input.color * clamp(1.0 - d, 0.0, 1.0);
+    return input.color * clamp(span * 0.5 - d, 0.0, 1.0);
 }
 
 @vertex

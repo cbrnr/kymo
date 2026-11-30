@@ -813,6 +813,136 @@ fn a_flat_trace_covers_rows_in_proportion() {
 }
 
 #[test]
+fn a_wide_flat_trace_covers_rows_in_proportion() {
+    let Some(gpu) = gpu() else { return };
+    let fx = flat();
+    let mut renderer = gpu.renderer();
+    // The trace's y and width, and the rows it covers by how much with anti-aliasing: each
+    // row by (width + 1) / 2 − the distance of its center, at most fully.
+    // Each row with its cover.
+    type Rows = &'static [(u32, f64)];
+    let cases: [(f64, f32, Rows); 4] = [
+        (10.3, 2.0, &[(9, 0.7), (10, 1.0), (11, 0.3)]),
+        (10.5, 2.0, &[(9, 0.5), (10, 1.0), (11, 0.5)]),
+        (10.5, 3.0, &[(9, 1.0), (10, 1.0), (11, 1.0)]),
+        (10.0, 2.5, &[(8, 0.25), (9, 1.0), (10, 1.0), (11, 0.25)]),
+    ];
+    for (y, width, want) in cases {
+        let mut scene = flat_scene(&fx, y, true);
+        scene.trace_width = width;
+        let query = query(&fx.recording, &view(&scene), &exact(&fx, &scene));
+        let image = gpu.render(&mut renderer, &Frame::new(&fx.recording, &scene, &query));
+        for x in 0..SIZE[0] {
+            for row in 0..SIZE[1] {
+                let expected = want.iter().find(|w| w.0 == row).map_or(0.0, |w| w.1);
+                let got = image.cover(x, row);
+                assert!(
+                    (got - expected).abs() <= 1.5 / 255.0,
+                    "y {y}, width {width}: column {x}, row {row} covered {got:.3}, not {expected}"
+                );
+            }
+        }
+    }
+    // Without anti-aliasing, the row holding y and (width − 1) / 2 rows on either side, one
+    // more below for an even width.
+    let cases: [(f64, f32, std::ops::RangeInclusive<u32>); 4] = [
+        (10.3, 2.0, 10..=11),
+        (10.3, 3.0, 9..=11),
+        (10.9, 4.0, 9..=12),
+        (10.3, 2.6, 9..=11),
+    ];
+    for (y, width, rows) in cases {
+        let mut scene = flat_scene(&fx, y, false);
+        scene.trace_width = width;
+        let query = query(&fx.recording, &view(&scene), &exact(&fx, &scene));
+        let image = gpu.render(&mut renderer, &Frame::new(&fx.recording, &scene, &query));
+        for x in 0..SIZE[0] {
+            assert_eq!(
+                image.run(x).unwrap(),
+                Some((i64::from(*rows.start()), i64::from(*rows.end()))),
+                "y {y}, width {width}: column {x}"
+            );
+        }
+    }
+}
+
+/// The pixels within `before` columns and rows before (x, y) and `after` after it.
+fn around(
+    image: &Image,
+    x: u32,
+    y: u32,
+    before: u32,
+    after: u32,
+) -> impl Iterator<Item = (u32, u32)> {
+    let xs = x.saturating_sub(before)..=(x + after).min(image.width - 1);
+    let ys = y.saturating_sub(before)..=(y + after).min(image.height - 1);
+    xs.flat_map(move |x| ys.clone().map(move |y| (x, y)))
+}
+
+#[test]
+fn wide_traces_grow_the_one_pixel_trace() {
+    let Some(gpu) = gpu() else { return };
+    // Without anti-aliasing, a trace w pixels wide lights exactly the pixels within
+    // floor((w − 1) / 2) after and the rest of w − 1 before a pixel the trace one pixel wide
+    // lights. With anti-aliasing, it covers every pixel at least as much as the trace one
+    // pixel wide, and none farther than half its span from one that lights.
+    let fx = mixed();
+    let mut renderer = gpu.renderer();
+    for id in [ChannelId(0), ChannelId(2)] {
+        let rate = fx.grid_of(id).rate();
+        for time in views(fx.recording.duration(), rate) {
+            let base = fx.scene(id, time.clone(), SIZE);
+            let query = query(&fx.recording, &view(&base), &exact(&fx, &base));
+            let mut render = |antialias: bool, trace_width: f32| {
+                let scene = Scene {
+                    antialias,
+                    trace_width,
+                    ..base.clone()
+                };
+                gpu.render(&mut renderer, &Frame::new(&fx.recording, &scene, &query))
+            };
+            let thin = render(false, 1.0);
+            let smooth_thin = render(true, 1.0);
+            for width in [2u32, 3] {
+                let before = (width - 1) / 2;
+                let after = width - 1 - before;
+                let wide = render(false, width as f32);
+                let smooth = render(true, width as f32);
+                let reach = width.div_ceil(2) + 1;
+                for x in 0..SIZE[0] {
+                    for y in 0..SIZE[1] {
+                        // Near the border, the trace may lie just off screen.
+                        let border =
+                            x < reach || y < reach || x + reach >= SIZE[0] || y + reach >= SIZE[1];
+                        // Lit from a thin pixel up to `after` before it, or `before` after.
+                        let grown =
+                            around(&thin, x, y, after, before).any(|(x, y)| thin.trace(x, y));
+                        assert!(
+                            wide.trace(x, y) == grown || border,
+                            "{id:?} {time:?}, width {width}: pixel ({x}, {y}) lit {}, \
+                             should be {grown}",
+                            wide.trace(x, y)
+                        );
+                        let cover = smooth.cover(x, y);
+                        assert!(
+                            cover >= smooth_thin.cover(x, y) - 1.5 / 255.0,
+                            "{id:?} {time:?}, width {width}: pixel ({x}, {y}) covered \
+                             {cover:.3}, less than one pixel wide"
+                        );
+                        let near = around(&thin, x, y, reach, reach).any(|(x, y)| thin.trace(x, y));
+                        assert!(
+                            cover <= 1.5 / 255.0 || near || border,
+                            "{id:?} {time:?}, width {width}: pixel ({x}, {y}) covered \
+                             {cover:.3}, far from the trace"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn antialiased_clipped_rows_stay_in_their_rows() {
     let Some(gpu) = gpu() else { return };
     // A walk far beyond its row, clipped to rows 40.3 to 60.6: the trace may light rows
@@ -827,13 +957,14 @@ fn antialiased_clipped_rows_stay_in_their_rows() {
         )])],
     );
     for time in views(fx.recording.duration(), 1000.0) {
-        for antialias in [false, true] {
+        for (antialias, trace_width) in [(false, 1.0), (true, 1.0), (false, 3.0), (true, 3.0)] {
             let mut scene = fx.scene(ChannelId(0), time.clone(), SIZE);
             scene.rows[0].center = 50.45;
             scene.rows[0].height = 20.3;
             scene.rows[0].px_per_unit = 0.05;
             scene.rows[0].clip = true;
             scene.antialias = antialias;
+            scene.trace_width = trace_width;
             let query = query(&fx.recording, &view(&scene), &exact(&fx, &scene));
             let frame = Frame::new(&fx.recording, &scene, &query);
             let image = gpu.render(&mut gpu.renderer(), &frame);
@@ -841,7 +972,8 @@ fn antialiased_clipped_rows_stay_in_their_rows() {
                 if let Some((a, b)) = image.run(x).unwrap() {
                     assert!(
                         40 <= a && b <= 60,
-                        "{time:?}, antialias {antialias}: column {x} lights rows {a}..={b}"
+                        "{time:?}, antialias {antialias}, width {trace_width}: column {x} \
+                         lights rows {a}..={b}"
                     );
                 }
             }

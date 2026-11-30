@@ -55,6 +55,9 @@ pub struct Scene {
     /// covers, the trace widened by half a pixel on either side. Otherwise traces fill
     /// whole pixels.
     pub antialias: bool,
+    /// How wide traces are drawn, in physical pixels: at least 1, and without
+    /// anti-aliasing rounded to whole pixels.
+    pub trace_width: f32,
 }
 
 impl Scene {
@@ -114,6 +117,7 @@ impl Scene {
             rows,
             hatch: color.map(|c| c * 0.25),
             antialias: false,
+            trace_width: 1.0,
         }
     }
 }
@@ -283,6 +287,9 @@ pub struct Frame {
     pub hatches: Vec<Hatch>,
     /// See [`Scene::antialias`].
     pub antialias: bool,
+    /// See [`Scene::trace_width`]: as the shader takes it, rounded to whole pixels without
+    /// anti-aliasing.
+    pub trace_width: f32,
 }
 
 /// Seconds to pixels, and the columns there are.
@@ -291,14 +298,42 @@ struct Pixels {
     per_second: f64,
     /// Columns of the trace area.
     width: u32,
-    /// Columns an anti-aliased trace reaches past its samples: 1, or 0 without
-    /// anti-aliasing.
+    /// Columns a trace reaches past its samples, as wide as it is drawn: 1 for an
+    /// anti-aliased trace one pixel wide, 0 for one without anti-aliasing.
     reach: f64,
 }
 
 impl Pixels {
     fn x(&self, grid: &Grid, sample: u64) -> f64 {
         (grid.time_of(sample) - self.start) * self.per_second
+    }
+}
+
+/// The width the shader draws `scene`'s traces at: at least a pixel, and without
+/// anti-aliasing a whole number of pixels.
+fn trace_width(scene: &Scene) -> f32 {
+    let width = if scene.trace_width.is_finite() {
+        scene.trace_width.max(1.0)
+    } else {
+        1.0
+    };
+    if scene.antialias {
+        width
+    } else {
+        width.round()
+    }
+}
+
+/// Columns a trace of `width` pixels reaches past its samples. Anti-aliased, a pixel is
+/// covered where its center lies within (width + 1) / 2 of the trace; otherwise a sample's
+/// column lights the (width − 1) / 2 columns on either side (one more to the right if
+/// width is even).
+fn reach(antialias: bool, width: f32) -> f64 {
+    let width = f64::from(width);
+    if antialias {
+        (width / 2.0).ceil()
+    } else {
+        ((width - 1.0) / 2.0).ceil()
     }
 }
 
@@ -309,6 +344,7 @@ impl Frame {
         let mut frame = Frame {
             size: scene.size,
             antialias: scene.antialias,
+            trace_width: trace_width(scene),
             ..Frame::default()
         };
         let [width, height] = scene.size;
@@ -320,7 +356,7 @@ impl Frame {
             start: scene.time.start,
             per_second: f64::from(width) / span,
             width,
-            reach: if scene.antialias { 1.0 } else { 0.0 },
+            reach: reach(frame.antialias, frame.trace_width),
         };
         let rows: HashMap<ChannelId, &Row> = scene.rows.iter().map(|r| (r.channel, r)).collect();
 
@@ -482,8 +518,8 @@ fn irregular_part(
     let seconds = |px: f64| pixels.start + px / pixels.per_second;
     // Items starting at or before the left edge, but the last of them; those starting
     // after the right edge, but the first of them.
-    let left = seconds(-2.0);
-    let right = seconds(f64::from(pixels.width) + 2.0);
+    let left = seconds(-2.0 - pixels.reach);
+    let right = seconds(f64::from(pixels.width) + 2.0 + pixels.reach);
     let from = times[lo..=last].partition_point(|&t| t <= left);
     let to = times[lo..=last].partition_point(|&t| t <= right);
     let a = (lo + from.saturating_sub(2)).min(last);
@@ -535,7 +571,7 @@ fn tile_draw(
     let end = domain[1];
     let tolerance = f64::from(EDGE_TOLERANCE);
     // The column holding the next tile's first item ends this draw. Without a neighbor,
-    // anti-aliased traces reach a column past the samples.
+    // traces reach past the samples as wide as they are drawn.
     let reach = pixels.reach;
     let seam = next.map(|_| end.floor());
     let last_column = seam.unwrap_or((domain[1] + tolerance).floor() + reach);

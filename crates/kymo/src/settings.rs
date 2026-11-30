@@ -35,6 +35,7 @@ const GPU_MEMORY_KEY: &str = "kymo.gpu_memory_mb";
 const DISK_CACHE_KEY: &str = "kymo.disk_cache_mb";
 const DEFAULT_WINDOW_KEY: &str = "kymo.default_window_s";
 const ANTIALIAS_KEY: &str = "kymo.antialias";
+const TRACE_WIDTH_KEY: &str = "kymo.trace_width";
 const SCALE_BARS_KEY: &str = "kymo.scale_bars";
 const MINIMAP_KEY: &str = "kymo.minimap";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
@@ -117,6 +118,50 @@ impl Theme {
     }
 }
 
+/// How wide traces are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TraceWidth {
+    Thin,
+    #[default]
+    Medium,
+    Thick,
+}
+
+impl TraceWidth {
+    pub const ALL: [TraceWidth; 3] = [TraceWidth::Thin, TraceWidth::Medium, TraceWidth::Thick];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TraceWidth::Thin => "Thin",
+            TraceWidth::Medium => "Medium",
+            TraceWidth::Thick => "Thick",
+        }
+    }
+
+    /// The width in points: Thin is one physical pixel on a display of two pixels per
+    /// point.
+    pub fn points(self) -> f32 {
+        match self {
+            TraceWidth::Thin => 0.5,
+            TraceWidth::Medium => 1.0,
+            TraceWidth::Thick => 1.5,
+        }
+    }
+
+    /// How it is kept in the storage.
+    fn key(self) -> &'static str {
+        match self {
+            TraceWidth::Thin => "thin",
+            TraceWidth::Medium => "medium",
+            TraceWidth::Thick => "thick",
+        }
+    }
+
+    fn parse(text: &str) -> Option<TraceWidth> {
+        TraceWidth::ALL.into_iter().find(|w| w.key() == text.trim())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Budget of the tile cache, in MB (2^20 bytes).
@@ -131,6 +176,8 @@ pub struct Settings {
     pub default_window_s: f64,
     /// Whether traces are anti-aliased.
     pub antialias: bool,
+    /// How wide traces are drawn.
+    pub trace_width: TraceWidth,
     /// Whether each channel type on screen shows a scale bar.
     pub scale_bars: bool,
     /// Whether the minimap is shown below the traces, in place of the time scrollbar.
@@ -166,6 +213,7 @@ impl Default for Settings {
             disk_cache_mb: 5120,
             default_window_s: DEFAULT_SPAN,
             antialias: false,
+            trace_width: TraceWidth::default(),
             scale_bars: true,
             minimap: true,
             minimap_height: minimap::DEFAULT_HEIGHT,
@@ -202,6 +250,9 @@ impl Settings {
             antialias: get(ANTIALIAS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.antialias),
+            trace_width: get(TRACE_WIDTH_KEY)
+                .and_then(|v| TraceWidth::parse(&v))
+                .unwrap_or(defaults.trace_width),
             scale_bars: get(SCALE_BARS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.scale_bars),
@@ -244,6 +295,7 @@ impl Settings {
         storage.set_string(DISK_CACHE_KEY, self.disk_cache_mb.to_string());
         storage.set_string(DEFAULT_WINDOW_KEY, self.default_window_s.to_string());
         storage.set_string(ANTIALIAS_KEY, self.antialias.to_string());
+        storage.set_string(TRACE_WIDTH_KEY, self.trace_width.key().to_owned());
         storage.set_string(SCALE_BARS_KEY, self.scale_bars.to_string());
         storage.set_string(MINIMAP_KEY, self.minimap.to_string());
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
@@ -281,6 +333,7 @@ impl Settings {
             },
             default_window_s: seconds.clamp(*DEFAULT_WINDOW_S.start(), *DEFAULT_WINDOW_S.end()),
             antialias: self.antialias,
+            trace_width: self.trace_width,
             scale_bars: self.scale_bars,
             minimap: self.minimap,
             minimap_height: if self.minimap_height.is_finite() {
