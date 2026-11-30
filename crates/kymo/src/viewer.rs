@@ -35,11 +35,12 @@ use crate::ui::axis::{self, Clock};
 use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
-    AnnotationPanel, DescriptionField, HeaderSource, description_field_id, header_panel,
-    within_width,
+    AnnotationPanel, DescriptionField, HeaderSource, description_field_id, header_panel, retype,
+    targets_of, within_width,
 };
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
+use crate::ui::types::channel_menu_items;
 use crate::ui::{elide_middle, readout, scrollbar, status};
 use crate::view::{Area, ScaleGroup, ViewState};
 
@@ -402,6 +403,10 @@ pub struct Viewer {
     shift_hint: Option<String>,
     /// While ⇧ is held over the traces, the channel and time a ⇧-drag would start at.
     measure_start: Option<(ChannelId, f64)>,
+    /// The channel whose menu a right-click on its name or trace opened, while it is open.
+    menu_channel: Option<ChannelId>,
+    /// Whether that menu's Change Type To asked for the Channel Types window.
+    menu_all_types: bool,
 }
 
 impl Viewer {
@@ -472,6 +477,8 @@ impl Viewer {
             measure_label_width: 0.0,
             shift_hint: None,
             measure_start: None,
+            menu_channel: None,
+            menu_all_types: false,
             history: History::default(),
             can_merge: Cell::new(None),
         }
@@ -1154,6 +1161,7 @@ impl Viewer {
         let minimap = egui::CentralPanel::default()
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
             .inner;
+        channel_types |= std::mem::take(&mut self.menu_all_types);
         self.sync_draft(ui.ctx());
 
         // The status line was laid out before the traces moved; show the new texts in the
@@ -1495,6 +1503,14 @@ impl Viewer {
         let visuals = ui.visuals();
         let painter = ui.painter_at(traces.union(names).union(axis_rect));
         painter.rect_filled(traces, 0.0, visuals.extreme_bg_color);
+        // The row whose menu is open, across its name and trace.
+        if let Some(channel) = self.menu_channel {
+            let slot = self.motion.slot(channel);
+            let top = traces.top() + (slot.top * area.height) as f32;
+            let y = Rangef::new(top, top + (slot.height * area.height) as f32);
+            let row = Rect::from_x_y_ranges(names.left()..=traces.right(), y);
+            painter.rect_filled(row, 0.0, visuals.text_color().gamma_multiply(0.08));
+        }
         let labels = ui.painter_at(Rect::from_x_y_ranges(full.x_range(), axis_rect.y_range()));
         let grid_color = visuals.widgets.noninteractive.bg_stroke.color;
         let label_color = visuals.weak_text_color();
@@ -1759,7 +1775,8 @@ impl Viewer {
         let height = area.height;
         for &(channel, slot) in &slots {
             let y = traces.top() + (slot.center() * height) as f32;
-            let color = if self.hover.channel == Some(channel) && !self.view.is_bad(channel) {
+            let pointed = self.hover.channel == Some(channel) || self.menu_channel == Some(channel);
+            let color = if pointed && !self.view.is_bad(channel) {
                 visuals.strong_text_color()
             } else {
                 self.channel_color(channel, visuals)
@@ -2260,36 +2277,38 @@ impl Viewer {
                 .to_owned()
             })
         };
-        // A click on a name marks the channel bad or good.
+        // A right-click on a channel's name or trace opens its menu.
         let names_response = ui.interact(names, id.with("names"), Sense::click());
         let channel_at = |p: Pos2| {
             self.view
                 .channel_at(f64::from(p.y - traces.top()), area.height)
         };
-        let pressed = names_response.interact_pointer_pos().and_then(channel_at);
-        let hovered = names_response.hover_pos().and_then(channel_at);
-        if names_response.clicked()
-            && let Some(channel) = pressed
-        {
-            // That channel alone, selected or not: the traces don't act on the selection.
-            self.mark_bad(&[channel], !self.view.is_bad(channel));
+        let right_clicked = [&response, &names_response]
+            .into_iter()
+            .find(|r| r.secondary_clicked())
+            .and_then(|r| r.interact_pointer_pos())
+            .and_then(channel_at);
+        if right_clicked.is_some() {
+            self.menu_channel = right_clicked;
         }
-        if let Some(channel) = hovered {
-            let mark = if self.view.is_bad(channel) {
-                "Mark as Good"
-            } else {
-                "Mark as Bad"
-            };
-            // A shortened name in full above it.
+        let named = names_response.hover_pos().and_then(channel_at);
+        self.channel_menu(ui, id, &response, right_clicked.is_some());
+        // A shortened name in full while the pointer is on it, each name a widget of its
+        // own, so its tooltip stays with it.
+        if let Some(channel) = named {
             let name = &self.document.recording.channel(channel).name;
             let font = TextStyle::Body.resolve(ui.style());
-            let tip = match elide_middle(ui.ctx(), name, &font, self.name_room) {
-                Some(_) => format!("{name}\n\n{mark}"),
-                None => mark.to_owned(),
-            };
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            // At the pointer: the names' area is the whole column.
-            names_response.on_hover_text_at_pointer(tip);
+            if elide_middle(ui.ctx(), name, &font, self.name_room).is_some() {
+                let slot = self.motion.slot(channel);
+                let y = traces.top() + (slot.center() * area.height) as f32;
+                let height = ui.fonts_mut(|f| f.row_height(&font));
+                let rect = Rect::from_min_size(
+                    pos2(names.left() + NAME_PADDING, y - height / 2.0),
+                    vec2(self.name_room, height),
+                );
+                ui.interact(rect, id.with(("name", channel)), Sense::hover())
+                    .on_hover_text(name);
+            }
         }
 
         let region = traces.union(names).union(axis_rect);
@@ -2454,6 +2473,47 @@ impl Viewer {
     /// recording.
     fn time_at_x(&self, x: f64, width: f64) -> f64 {
         self.view.time_at(x, width).clamp(0.0, self.view.duration())
+    }
+
+    /// The menu of [`Self::menu_channel`] at the pointer, as the sidebar's "⋯" opens for a
+    /// channel's row: that channel alone, selected or not, its name at the top. `open` the
+    /// frame it was right-clicked.
+    fn channel_menu(&mut self, ui: &Ui, id: egui::Id, traces: &egui::Response, open: bool) {
+        let Some(channel) = self.menu_channel else {
+            return;
+        };
+        let ids = [channel];
+        let kinds = [self.view.kind_of(channel).clone()];
+        let recording_kinds = self.view.kinds();
+        let name = self.document.recording.channel(channel).name.clone();
+        let mut choice = None;
+        let shown = egui::Popup::context_menu(traces)
+            .id(id.with("channel menu"))
+            .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
+            .show(|ui| {
+                ui.label(egui::RichText::new(&name).weak());
+                ui.separator();
+                let targets = targets_of(&self.view, &ids, &kinds);
+                choice = Some(channel_menu_items(
+                    ui,
+                    &mut self.types,
+                    (&targets, &recording_kinds),
+                ));
+            });
+        if shown.is_none() {
+            self.menu_channel = None;
+        }
+        let Some(choice) = choice else {
+            return;
+        };
+        retype(ui, &mut self.view, &ids, choice.retype);
+        if choice.rejoin {
+            self.view.rejoin(&ids);
+        }
+        if let Some(bad) = choice.bad {
+            self.mark_bad(&ids, bad);
+        }
+        self.menu_all_types |= choice.all_types;
     }
 
     /// The channel row at `y` points from the trace area's top (`height` high), or the
