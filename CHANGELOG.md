@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-11-30
+## [0.3.0] · 2026-11-30
 ### ✨ Added
 - Rubber-band trackpad scrolling at the recording's edges on macOS, and pinch instead of modifier-scrolling to zoom and scale ([#47](https://github.com/cbrnr/kymo/pull/47) by [Clemens Brunner](https://github.com/cbrnr)).
 - Hide the sidebar by dragging its edge to the window's edge ([#46](https://github.com/cbrnr/kymo/pull/46) by [Clemens Brunner](https://github.com/cbrnr)).
