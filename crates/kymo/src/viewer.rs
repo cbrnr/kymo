@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, Event, FontId, Modifiers, MouseWheelSource, Pos2,
-    Rangef, Rect, Sense, Stroke, StrokeKind, TextFormat, TextStyle, TouchPhase, Ui, pos2,
-    text::LayoutJob, vec2,
+    self, Align, Align2, AtomExt as _, Color32, CursorIcon, Event, FontId, Modifiers,
+    MouseWheelSource, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, TextFormat, TextStyle,
+    TouchPhase, Ui, pos2, text::LayoutJob, vec2,
 };
 use kymo_core::service::TileService;
 use kymo_core::stim::EventOptions;
@@ -1231,7 +1231,8 @@ impl Viewer {
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a
     /// channel's Bad is, which opens Go to Time. It keeps
     /// the width of the widest range at its decimals, so scrolling doesn't shift its
-    /// neighbors (the digits are all one width).
+    /// neighbors (the digits are all one width), and its text keeps to its right edge, so
+    /// the end stays put when the times grow a digit (at 10:00).
     fn range_button(&self, ui: &mut Ui, keymap: &Keymap) -> egui::Response {
         let font = TextStyle::Body.resolve(ui.style());
         let color = ui.visuals().text_color();
@@ -1245,7 +1246,13 @@ impl Viewer {
             .map(|c| format!(" ({})", c.display(keymap.platform())))
             .unwrap_or_default();
         let span = format_duration(self.view.span());
-        ui.add(crate::ui::text_button(&self.status.range, None).min_size(vec2(width, 0.0)))
+        let text = self
+            .status
+            .range
+            .as_str()
+            .atom_grow(true)
+            .atom_align(Align2::RIGHT_CENTER);
+        ui.add(crate::ui::text_button(text, None).min_size(vec2(width, 0.0)))
             .on_hover_text(format!("{span} shown. Go to Time…{shortcut}"))
     }
 

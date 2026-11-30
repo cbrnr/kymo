@@ -1367,6 +1367,47 @@ fn the_status_line_range_shows_the_window_and_opens_go_to_time() {
     assert_eq!(field, "12.5 s");
 }
 
+/// The status line's range keeps its end in place when the times grow a digit, at 10:00:
+/// its text keeps to the button's right edge, which stays put.
+#[test]
+fn the_status_line_range_keeps_its_end_in_place_past_ten_minutes() {
+    use egui::accesskit::Role;
+    // 15 minutes, so the widest range has a digit more than the first.
+    let mut spec = kymo_testgen::Spec::preset("bdf+c-small").unwrap();
+    spec.n_records = (900.0 / spec.record_duration) as u64;
+    let file = TempFile::written(&spec);
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    // The right edge of the range's button, and of its text, the last column inked.
+    let edges = |h: &mut Harness<'_, KymoApp>, label: &str| {
+        let rect = h.get_by_role_and_label(Role::Button, label).rect();
+        let image = h.render().unwrap();
+        let luma = |x: u32, y: u32| {
+            let [r, g, b, _] = image.get_pixel(x, y).0;
+            (u32::from(r) + u32::from(g) + u32::from(b)) / 3
+        };
+        let (top, bottom) = (rect.top() as u32, rect.bottom() as u32);
+        let fill = luma(rect.right() as u32 - 1, rect.center().y as u32);
+        let text = (rect.left() as u32..rect.right() as u32)
+            .rev()
+            .find(|&x| (top..bottom).any(|y| luma(x, y).abs_diff(fill) > 60))
+            .unwrap();
+        (rect.right(), text)
+    };
+    let (button, text) = edges(&mut harness, "0:00.0 to 0:20.0");
+    harness.key_press_modifiers(command(), Key::G);
+    harness.run_steps(2);
+    harness.get_by_role(Role::TextInput).type_text("600");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    // Text starts on a whole pixel, so its end may move by less than one; centered, it
+    // moves half a digit.
+    let (later_button, later_text) = edges(&mut harness, "10:00.0 to 10:20.0");
+    assert_eq!(later_button, button);
+    assert!(later_text.abs_diff(text) <= 1, "{text} became {later_text}");
+}
+
 /// Turns EEG's Remove Drift on or off, as its type's menu does.
 fn remove_eeg_drift(harness: &mut Harness<'_, KymoApp>, on: bool) {
     let mut settings = harness.state().settings().clone();
