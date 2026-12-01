@@ -1550,6 +1550,34 @@ fn shown(harness: &Harness<'_, KymoApp>) -> Vec<u32> {
         .collect()
 }
 
+/// A press held longer than a click still clicks when released over the widget, as on
+/// native buttons (egui drops such a press after 0.8 s by default, issue #52).
+#[test]
+fn a_long_press_still_clicks() {
+    use egui::accesskit::{Role, Toggled};
+    let file = typed_preset();
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let pos = harness
+        .get_by_role_and_label(Role::CheckBox, "Show A2")
+        .rect()
+        .center();
+    hover(&mut harness, pos);
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(press(true));
+    // Frames of 1/4 s: held for 1.5 s.
+    harness.run_steps(6);
+    harness.event(press(false));
+    harness.run_steps(2);
+    assert_eq!(shown(&harness), [0, 2, 3, 4]);
+    assert_eq!(toggled(&harness, Role::CheckBox, "Show A2"), Toggled::False);
+}
+
 #[test]
 fn the_channel_list_shows_hides_and_marks_bad() {
     use egui::accesskit::{Role, Toggled};
