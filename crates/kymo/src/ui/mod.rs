@@ -159,8 +159,9 @@ pub trait OverlayWindow<'a> {
     /// [`theme::title_frame`], and it doesn't collapse.
     ///
     /// egui has no place for its button but the right, so on macOS the window is shown
-    /// without one and kymo's is drawn on its title bar. It fades in with the window, but
-    /// the window then closes at once, as the system's do, where egui would fade it out.
+    /// without one and kymo's is drawn on its title bar. The window fades in and out as
+    /// egui's do: kymo's button fades in with it, and once closed the window is still
+    /// shown, without taking clicks, while everything on its layer fades out.
     fn show_overlay<R>(
         self,
         ctx: &Context,
@@ -186,12 +187,19 @@ impl<'a> OverlayWindow<'a> for egui::Window<'a> {
         if !theme::CLOSE_AT_LEFT {
             return window.open(open).show(ctx, add_contents);
         }
-        if !*open {
+        // As egui fades out a window with its own close button.
+        let opacity = ctx.animate_bool_with_easing(
+            id.with("kymo fade-out"),
+            *open,
+            egui::emath::easing::cubic_out,
+        );
+        if opacity <= 0.0 {
             return None;
         }
+        let closing = !*open;
         // egui measures a window in an invisible frame before it shows it.
         let measured = egui::AreaState::load(ctx, id).is_some_and(|s| s.size.is_some());
-        let shown = window.show(ctx, add_contents)?;
+        let shown = window.interactable(!closing).show(ctx, add_contents)?;
         if !measured {
             return Some(shown);
         }
@@ -220,6 +228,21 @@ impl<'a> OverlayWindow<'a> for egui::Window<'a> {
         }
         if theme::close_button(&mut ui, bar, &style) {
             *open = false;
+        }
+        if closing {
+            // The window, its title bar and kymo's button, all on the window's layer.
+            ctx.graphics_mut(|g| {
+                let shapes = g.entry(shown.response.layer_id);
+                for i in 0..shapes.next_idx().0 {
+                    shapes.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                        egui::epaint::shape_transform::adjust_colors(&mut s.shape, move |c| {
+                            if *c != Color32::PLACEHOLDER {
+                                *c = c.gamma_multiply(opacity);
+                            }
+                        });
+                    });
+                }
+            });
         }
         Some(shown)
     }

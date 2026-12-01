@@ -10156,6 +10156,58 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
     }
 }
 
+/// A dialog closed by its close button fades out, on every platform: drawn fainter for a few
+/// frames, its title bar between its fill and what is behind it, then gone.
+#[test]
+fn closed_dialogs_fade_out() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut builder = Harness::builder().with_size(SIZE).with_step_dt(1.0 / 60.0);
+    if let Some(gpu) = shared_gpu() {
+        builder = builder.wgpu_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone()));
+    }
+    let mut harness = window_from(builder, file.path());
+    // egui's, which kittest turns off.
+    harness
+        .ctx
+        .all_styles_mut(|s| s.animation_time = 1.0 / 12.0);
+    ready(&mut harness);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Settings);
+    harness.run_steps(30);
+    let overlay = kymo::ui::Overlay::Settings;
+    let window = harness.ctx.memory(|m| m.area_rect(overlay.id())).unwrap();
+    let button = harness.get_by_label("Close window").rect();
+    // In the title bar, clear of the button and the title.
+    let at = egui::pos2(
+        if kymo::ui::theme::CLOSE_AT_LEFT {
+            window.right() - 8.0
+        } else {
+            window.left() + 8.0
+        },
+        button.center().y,
+    );
+    let luma = |h: &mut Harness<'_, KymoApp>| {
+        let [r, g, b, _] = h.render().unwrap().get_pixel(at.x as u32, at.y as u32).0;
+        (i32::from(r) + i32::from(g) + i32::from(b)) / 3
+    };
+    let shown = luma(&mut harness);
+    let layer = egui::LayerId::new(egui::Order::Middle, overlay.id());
+    let visible = |h: &Harness<'_, KymoApp>| h.ctx.memory(|m| m.areas().is_visible(&layer));
+    click(&mut harness, button.center());
+    assert!(!harness.state().settings_open());
+    // The click's own frame drew the window before it was closed.
+    harness.step();
+    assert!(visible(&harness), "gone at once");
+    let fading = luma(&mut harness);
+    harness.run_steps(30);
+    assert!(!visible(&harness), "still shown");
+    let gone = luma(&mut harness);
+    assert!(
+        (shown.min(gone) + 2..shown.max(gone) - 2).contains(&fading),
+        "the title bar at {at:?}: {shown} shown, {fading} fading, {gone} gone"
+    );
+}
+
 /// A dialog's title is as large as its text, as the system's are, not a heading: drawn as
 /// wide as its text at the body's size.
 #[test]
