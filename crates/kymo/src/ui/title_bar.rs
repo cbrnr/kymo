@@ -1,30 +1,26 @@
 //! The header bar on macOS, where the window's title bar is unified with it
-//! ([`crate::window_chrome`]): the sidebar button at the sidebar's right edge (the sidebar
-//! reaches up to the window's top edge), or after the window buttons while it is hidden, and
-//! toolbar buttons at the right end. No title: the sidebar names the recording. Dragging the
-//! empty space of the window's top strip moves the window, as the title bar's would.
-
-use std::f32::consts::FRAC_1_SQRT_2;
+//! ([`crate::window_chrome`]): the sidebar button, at the sidebar's right edge (the sidebar
+//! reaches up to the window's top edge), or after the window buttons while it is hidden. No
+//! title: the sidebar names the recording. Dragging the empty space of the window's top
+//! strip moves the window, as the title bar's would.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
+    self, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::action::Action;
 use crate::keymap::{Keymap, Platform};
 use crate::ui::menus::MenuState;
+use crate::ui::theme;
 
-/// A toolbar button's size, in points; lower in a lower bar.
+/// The sidebar button's size, in points; lower in a lower bar.
 const BUTTON: Vec2 = vec2(32.0, 28.0);
 
-/// The room between the bar's top or bottom and a button, at the least.
+/// The room between the bar's top or bottom and the button, at the least.
 const BUTTON_MARGIN: f32 = 3.0;
 
-/// The room between buttons.
-const SPACING: f32 = 4.0;
-
-/// The room between the window buttons, or the window's edge, and the toolbar buttons.
+/// The room between the window buttons, or the sidebar's edge, and the sidebar button.
 const GAP: f32 = 10.0;
 
 /// The bar's measures: as tall as the window's title bar, and where its window buttons end,
@@ -34,33 +30,6 @@ pub struct TitleBar {
     pub height: f32,
     pub left: f32,
 }
-
-#[derive(Clone, Copy)]
-enum Icon {
-    Sidebar,
-    Minimap,
-    Pencil,
-    Info,
-}
-
-/// A toolbar button: what it does, its icon, its name, and whether it shows its action's
-/// state (a sidebar button doesn't, as macOS's don't).
-struct Tool(Action, Icon, &'static str, bool);
-
-/// The buttons at the sidebar's right edge, or after the window buttons, left to right.
-const LEADING: [Tool; 1] = [Tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false)];
-
-/// The buttons at the right end, right to left.
-const TRAILING: [Tool; 3] = [
-    Tool(Action::RecordingInfo, Icon::Info, "Recording Info", false),
-    Tool(Action::ToggleMinimap, Icon::Minimap, "Minimap", true),
-    Tool(
-        Action::ToggleEditing,
-        Icon::Pencil,
-        "Edit Annotations",
-        true,
-    ),
-];
 
 /// The window's top strip, `height` tall, as a title bar: dragging it moves the window.
 /// Before any panel, so that the toolbar's buttons, added later, take the clicks on them.
@@ -79,21 +48,16 @@ pub fn drag_strip(ui: &mut Ui, height: f32) -> bool {
     strip.double_clicked()
 }
 
-/// Draws the toolbar at the top of what is left of `ui`: after the sidebar, before the
-/// other panels. The action of a clicked button.
-pub fn show(
-    ui: &mut Ui,
-    bar: TitleBar,
-    state: &dyn MenuState,
-    platform: Platform,
-) -> Option<Action> {
-    let mut clicked = None;
+/// Draws the bar at the top of what is left of `ui`, after the sidebar, before the other
+/// panels, in the main area's color. Whether the sidebar button was clicked.
+pub fn show(ui: &mut Ui, bar: TitleBar, state: &dyn MenuState, platform: Platform) -> bool {
+    let mut clicked = false;
     egui::Panel::top("title bar")
         .exact_size(bar.height)
         .resizable(false)
         // Unified with the window below it, as macOS's toolbars are since macOS 26.
         .show_separator_line(false)
-        .frame(Frame::NONE.fill(ui.visuals().panel_fill))
+        .frame(Frame::NONE.fill(theme::content_fill(ui.visuals())))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let size = vec2(BUTTON.x, BUTTON.y.min(bar.height - 2.0 * BUTTON_MARGIN));
@@ -102,67 +66,37 @@ pub fn show(
             // At the sidebar's right edge, in its top strip, or after the window buttons
             // without a sidebar (when the bar starts at the window's left edge).
             let window_left = ui.ctx().content_rect().left();
-            let sidebar = rect.left() > window_left + 0.5;
-            let leading = LEADING.len() as f32;
-            let width = leading * size.x + (leading - 1.0) * SPACING;
-            let mut x = if sidebar {
+            let x = if rect.left() > window_left + 0.5 {
                 // Outside the bar, so it may draw there.
                 ui.set_clip_rect(ui.ctx().content_rect());
-                rect.left() - GAP - width
+                rect.left() - GAP - size.x
             } else {
                 window_left + bar.left + GAP
             };
-            for tool in &LEADING {
-                let button = Rect::from_min_size(pos2(x, y), size);
-                if tool_button(ui, button, tool, state, platform) {
-                    clicked = Some(tool.0);
-                }
-                x += size.x + SPACING;
-            }
-            let mut x = rect.right() - GAP;
-            for tool in &TRAILING {
-                x -= size.x;
-                let button = Rect::from_min_size(pos2(x, y), size);
-                if tool_button(ui, button, tool, state, platform) {
-                    clicked = Some(tool.0);
-                }
-                x -= SPACING;
-            }
+            let button = Rect::from_min_size(pos2(x, y), size);
+            clicked = sidebar_button(ui, button, state, platform);
         });
     clicked
 }
 
-/// A toolbar button in `rect`: framed while hovered or pressed, and while its action is on
-/// if it shows that. Whether it was clicked.
-fn tool_button(
-    ui: &mut Ui,
-    rect: Rect,
-    Tool(action, icon, name, toggle): &Tool,
-    state: &dyn MenuState,
-    platform: Platform,
-) -> bool {
-    let enabled = state.enabled(*action);
-    let on = *toggle && state.checked(*action).unwrap_or(false);
+/// The sidebar button in `rect`: framed while hovered or pressed (not while the sidebar is
+/// shown, as macOS's isn't). Whether it was clicked.
+fn sidebar_button(ui: &mut Ui, rect: Rect, state: &dyn MenuState, platform: Platform) -> bool {
+    let action = Action::ToggleSidebar;
+    let name = "Sidebar";
+    let enabled = state.enabled(action);
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
     let response = ui.interact(rect, ui.scope_id().with(name), sense);
-    response.widget_info(|| {
-        if *toggle {
-            WidgetInfo::selected(Role::CheckBox, enabled, on, *name)
-        } else {
-            WidgetInfo::labeled(Role::Button, enabled, *name)
-        }
-    });
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let visuals = ui.visuals();
     let fill = if enabled && response.is_pointer_button_down_on() {
         visuals.widgets.active.weak_bg_fill
     } else if enabled && response.hovered() {
         visuals.widgets.hovered.weak_bg_fill
-    } else if on {
-        visuals.widgets.inactive.weak_bg_fill
     } else {
         Color32::TRANSPARENT
     };
@@ -173,8 +107,8 @@ fn tool_button(
     } else {
         visuals.weak_text_color().gamma_multiply(0.6)
     };
-    draw_icon(painter, *icon, rect.center(), Stroke::new(1.3, color));
-    let shortcut = Keymap::chord(*action)
+    sidebar_icon(painter, rect.center(), Stroke::new(1.3, color));
+    let shortcut = Keymap::chord(action)
         .map(|c| format!(" ({})", c.display(platform)))
         .unwrap_or_default();
     response
@@ -182,55 +116,12 @@ fn tool_button(
         .clicked()
 }
 
-/// `icon`, 18 points wide, around `c`.
-fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
+/// The sidebar icon, a window with a sidebar, 18 points wide, around `c`.
+fn sidebar_icon(painter: &Painter, c: Pos2, stroke: Stroke) {
     let frame = crisp_frame(painter.pixels_per_point(), c, vec2(18.0, 14.0));
-    let c = frame.center();
-    match icon {
-        Icon::Sidebar => {
-            painter.rect_stroke(frame, 3.0, stroke, StrokeKind::Middle);
-            let x = frame.left() + 6.0;
-            painter.vline(x, frame.y_range().shrink(0.5), stroke);
-        }
-        Icon::Minimap => {
-            painter.rect_stroke(frame, 3.0, stroke, StrokeKind::Middle);
-            let y = frame.bottom() - 5.0;
-            painter.hline(frame.x_range(), y, stroke);
-            let view = Rect::from_min_max(
-                pos2(c.x - 1.0, y + 1.5),
-                pos2(c.x + 4.0, frame.bottom() - 1.5),
-            );
-            painter.rect_filled(view, 0.5, stroke.color);
-        }
-        Icon::Pencil => {
-            let along = vec2(FRAC_1_SQRT_2, -FRAC_1_SQRT_2);
-            let across = vec2(FRAC_1_SQRT_2, FRAC_1_SQRT_2) * 2.4;
-            // Its tip and its far corner as far from `c`, so it sits in the middle.
-            let tip = c + vec2(-7.5, 7.5);
-            let start = tip + along * 4.5;
-            let end = tip + along * 18.8;
-            painter.add(Shape::closed_line(
-                vec![
-                    tip,
-                    start + across,
-                    end + across,
-                    end - across,
-                    start - across,
-                ],
-                stroke,
-            ));
-            let band = end - along * 3.5;
-            painter.line_segment([band + across, band - across], stroke);
-        }
-        Icon::Info => {
-            painter.circle_stroke(c, 8.0, stroke);
-            painter.circle_filled(c + vec2(0.0, -3.6), 1.1, stroke.color);
-            painter.line_segment(
-                [c + vec2(0.0, -0.8), c + vec2(0.0, 4.6)],
-                Stroke::new(1.6, stroke.color),
-            );
-        }
-    }
+    painter.rect_stroke(frame, 3.0, stroke, StrokeKind::Middle);
+    let x = frame.left() + 6.0;
+    painter.vline(x, frame.y_range().shrink(0.5), stroke);
 }
 
 /// A rect about `size` around `c` whose edges lie on pixel centers, as egui puts thin

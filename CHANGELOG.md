@@ -7,7 +7,7 @@
 - Choose how wide traces are drawn in Settings (Thin, Medium or Thick); traces are thicker by default ([#51](https://github.com/cbrnr/kymo/pull/51) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
-- Unify the title bar with the window on macOS, with the sidebar reaching up to the top edge and buttons for the sidebar, annotation editing, the minimap and recording info ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).
+- Unify the title bar with the window on macOS, with the sidebar reaching up to the top edge and the main area in the content color of macOS's own apps ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).
 - Put the close button of windows and dialogs at the left end of their title bar on macOS ([#54](https://github.com/cbrnr/kymo/pull/54) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed

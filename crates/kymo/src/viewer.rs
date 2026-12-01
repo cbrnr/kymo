@@ -44,7 +44,7 @@ use crate::ui::header::{
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
 use crate::ui::types::channel_menu_items;
-use crate::ui::{elide_middle, readout, scrollbar, status};
+use crate::ui::{elide_middle, readout, scrollbar, status, theme};
 use crate::view::{Area, ScaleGroup, ViewState};
 
 /// Narrowest the sidebar can be dragged.
@@ -1162,7 +1162,7 @@ impl Viewer {
         let mut marks = None;
         let types_before = self.types.clone();
         if top_bar.is_none() {
-            go_to = self.status_line_panel(ui, keymap);
+            go_to = self.status_line_panel(ui, keymap, None);
         }
         // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
         // it; back out again while dragging, it shows again; released, it stays hidden.
@@ -1233,11 +1233,17 @@ impl Viewer {
                 self.relabel(id, description);
             }
         }
+        // Beside the sidebar, the main area's color, as macOS's content areas have.
+        let content = top_bar.is_some().then(|| theme::content_fill(ui.visuals()));
         if let Some(bar) = &mut top_bar {
             (bar.draw)(ui);
-            go_to = self.status_line_panel(ui, keymap);
+            go_to = self.status_line_panel(ui, keymap, content);
         }
-        let minimap = egui::CentralPanel::default()
+        let mut central = egui::CentralPanel::default();
+        if let Some(fill) = content {
+            central = central.frame(egui::Frame::central_panel(ui.style()).fill(fill));
+        }
+        let minimap = central
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
             .inner;
         channel_types |= std::mem::take(&mut self.menu_all_types);
@@ -1274,11 +1280,15 @@ impl Viewer {
         }
     }
 
-    /// The status line at the bottom of what is left of `ui`; whether its range was clicked,
-    /// for Go to Time.
-    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap) -> bool {
+    /// The status line at the bottom of what is left of `ui`, in `fill` rather than the
+    /// panels' color if given; whether its range was clicked, for Go to Time.
+    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Option<Color32>) -> bool {
         let mut go_to = false;
-        egui::Panel::bottom("status").show(ui, |ui| {
+        let mut panel = egui::Panel::bottom("status");
+        if let Some(fill) = fill {
+            panel = panel.frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
+        }
+        panel.show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(color) = self.status.swatch {
                     let side = ui.text_style_height(&TextStyle::Body) * 0.7;

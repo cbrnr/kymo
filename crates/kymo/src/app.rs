@@ -931,9 +931,19 @@ impl KymoApp {
         let platform = self.keymap.platform();
         let mut toolbar_action = None;
         let mut draw_toolbar = |ui: &mut Ui| {
-            if let Some((bar, state)) = &toolbar {
-                toolbar_action = title_bar::show(ui, *bar, state, platform);
+            if let Some((bar, state)) = &toolbar
+                && title_bar::show(ui, *bar, state, platform)
+            {
+                toolbar_action = Some(Action::ToggleSidebar);
             }
+        };
+        // Without a sidebar, the whole window is the main area, in its color under a unified
+        // title bar (macOS).
+        let central = match &self.chrome {
+            Some(_) => egui::CentralPanel::default().frame(
+                egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())),
+            ),
+            None => egui::CentralPanel::default(),
         };
         match &mut self.state {
             State::Ready(viewer) => {
@@ -965,14 +975,14 @@ impl KymoApp {
             }
             State::Empty => {
                 draw_toolbar(ui);
-                egui::CentralPanel::default().show(ui, |ui| {
+                central.show(ui, |ui| {
                     picked = self.start.show(ui, &self.options.recent, None, start_keys);
                 });
             }
             State::Loading(loading) => {
                 let text = format!("Opening {}…", loading.path().display());
                 draw_toolbar(ui);
-                egui::CentralPanel::default().show(ui, |ui| {
+                central.show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.horizontal_centered(|ui| {
                             ui.spinner();
@@ -983,7 +993,7 @@ impl KymoApp {
             }
             State::Failed { error, .. } => {
                 draw_toolbar(ui);
-                egui::CentralPanel::default().show(ui, |ui| {
+                central.show(ui, |ui| {
                     picked = self
                         .start
                         .show(ui, &self.options.recent, Some(error), start_keys);
