@@ -37,9 +37,11 @@ use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window}
 use crate::ui::settings::settings_window;
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
+use crate::ui::title_bar::{self, TitleBar};
 use crate::ui::types::channel_types_window;
 use crate::update::{self, Check, Release, Source, UpdateState};
 use crate::viewer::Viewer;
+use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "Kymo";
 
@@ -134,6 +136,8 @@ pub struct KymoApp {
     keymap: Keymap,
     options: Options,
     native_menu: Option<NativeMenu>,
+    /// The window's title bar, unified with the header bar egui draws (macOS).
+    chrome: Option<Chrome>,
     show_sidebar: bool,
     /// How stim codes are annotated, for this recording and the ones opened after it.
     stim_options: EventOptions,
@@ -252,6 +256,7 @@ impl KymoApp {
             keymap: Keymap::new(Platform::current()),
             options,
             native_menu: None,
+            chrome: None,
             show_sidebar: true,
             stim_options: EventOptions::default(),
             shortcuts_open: false,
@@ -293,6 +298,12 @@ impl KymoApp {
     /// with egui.
     pub fn set_native_menu(&mut self, menu: NativeMenu) {
         self.native_menu = Some(menu);
+    }
+
+    /// Takes over the window's title bar, made transparent over the window's content: egui
+    /// draws the header bar there from now on.
+    pub fn set_chrome(&mut self, chrome: Chrome) {
+        self.chrome = Some(chrome);
     }
 
     /// Whether the native menu bar takes its shortcuts before egui sees them.
@@ -806,6 +817,27 @@ impl KymoApp {
             .map(NativeMenu::poll)
             .unwrap_or_default();
         actions.extend(self.key_actions(&ctx));
+        if let Some(chrome) = &self.chrome {
+            // AppKit's points are egui's at a zoom factor of 1.
+            let zoom = ctx.zoom_factor();
+            let insets = chrome.insets();
+            let state = self.menu_state(&ctx);
+            let title = self
+                .current_path()
+                .map_or_else(|| APP_NAME.to_owned(), |p| file_name(p).to_string());
+            let bar = TitleBar {
+                height: insets.top / zoom,
+                left: insets.left / zoom,
+                title: &title,
+                edited: self.viewer().is_some_and(Viewer::edited),
+                title_at_left: chrome.title_at_left(),
+            };
+            let clicked = title_bar::show(ui, bar, &state, self.keymap.platform());
+            if clicked.double_click {
+                chrome.double_click();
+            }
+            actions.extend(clicked.action);
+        }
         if let Some(platform) = self.egui_menus() {
             let state = self.menu_state(&ctx);
             egui::Panel::top("menu bar").show(ui, |ui| {
@@ -1932,7 +1964,11 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             .with_app_id("kymo")
             .with_icon(window_icon())
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([480.0, 320.0]),
+            .with_min_inner_size([480.0, 320.0])
+            // macOS: the title bar unified with the header bar egui draws.
+            .with_fullsize_content_view(cfg!(target_os = "macos"))
+            .with_titlebar_shown(!cfg!(target_os = "macos"))
+            .with_title_shown(!cfg!(target_os = "macos")),
         ..Default::default()
     };
     let inbox = Arc::new(Inbox::new());
@@ -1956,6 +1992,9 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
                 Ok(menu) => app.set_native_menu(menu),
                 Err(error) => eprintln!("kymo: no native menu bar: {error}"),
             }
+        }
+        if let Some(chrome) = Chrome::attach() {
+            app.set_chrome(chrome);
         }
         app.receive_opened(&cc.egui_ctx, receiving);
         app.start(&cc.egui_ctx);

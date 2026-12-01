@@ -1,5 +1,5 @@
-//! Pieces of the window: the start screen, the time axis, scrollbars, the minimap, the
-//! status line, the sidebar, trace colors, the light and dark looks and the color picker,
+//! Pieces of the window: the start screen, the header bar on macOS, the time axis,
+//! scrollbars, the minimap, the status line, the sidebar, trace colors, the light and dark looks and the color picker,
 //! the egui-drawn menus and windows, the Settings and Recording Info windows, the renderer
 //! inside egui, and which of the windows is in front.
 
@@ -21,6 +21,7 @@ pub mod start;
 pub mod status;
 pub mod stepper;
 pub mod theme;
+pub mod title_bar;
 pub mod types;
 
 use eframe::egui::{self, Button, Color32, Context, FontId, IntoAtoms, Label, RichText};
