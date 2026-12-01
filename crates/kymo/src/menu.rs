@@ -198,6 +198,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         role: Role::Plain,
         items: vec![
             a(Action::ToggleSidebar),
+            a(Action::ToggleStatusBar),
             a(Action::ToggleScaleBars),
             a(Action::ToggleMinimap),
             a(Action::ToggleClockTime),

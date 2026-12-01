@@ -47,6 +47,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.trace_width, TraceWidth::Medium);
     assert!(defaults.auto_scale_on_open);
     assert!(defaults.minimap && defaults.minimap_signals);
+    assert!(defaults.status_bar);
     assert!(!defaults.clock_time);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
@@ -89,6 +90,7 @@ fn saved_settings_read_back() {
         default_window_s: 7.5,
         antialias: true,
         trace_width: TraceWidth::Thick,
+        status_bar: false,
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
@@ -171,6 +173,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         default_window_s: 5.0,
         antialias: true,
         trace_width: TraceWidth::Thick,
+        status_bar: false,
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
@@ -331,6 +334,7 @@ fn values_out_of_range_are_clamped() {
         default_window_s: 1e9,
         antialias: false,
         trace_width: TraceWidth::Thin,
+        status_bar: true,
         scale_bars: true,
         minimap: false,
         minimap_height: 1.0,

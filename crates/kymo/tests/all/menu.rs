@@ -277,6 +277,7 @@ fn only_command_shortcuts_are_attached() {
                     matches!(
                         action,
                         Action::ToggleSidebar
+                            | Action::ToggleStatusBar
                             | Action::ToggleScaleBars
                             | Action::ToggleMinimap
                             | Action::ToggleClockTime
@@ -307,6 +308,7 @@ fn grays_out_what_needs_a_recording() {
             Action::Settings,
             Action::Shortcuts,
             Action::CheckForUpdates,
+            Action::ToggleStatusBar,
             Action::ToggleScaleBars,
             Action::ToggleMinimap,
             Action::ToggleClockTime,

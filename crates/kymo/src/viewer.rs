@@ -363,6 +363,8 @@ pub struct Viewer {
     clock_time: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
+    /// Whether the status line is shown below the traces.
+    show_status_bar: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
     /// The values beside each row of the last frame with absolute values (neither stim
     /// nor removing drift), top to bottom.
@@ -479,6 +481,7 @@ impl Viewer {
             trace_width: TraceWidth::default().points(),
             clock_time: false,
             show_scale_bars: true,
+            show_status_bar: true,
             scale_bars: Vec::new(),
             row_values: Vec::new(),
             row_values_cache: HashMap::new(),
@@ -829,6 +832,11 @@ impl Viewer {
     /// Whether scale bars are drawn from the next frame on.
     pub fn set_scale_bars(&mut self, on: bool) {
         self.show_scale_bars = on;
+    }
+
+    /// Whether the status line is shown below the traces, from the next frame on.
+    pub fn set_status_bar(&mut self, on: bool) {
+        self.show_status_bar = on;
     }
 
     /// Whether the minimap is shown in place of the time scrollbar, its height in points
@@ -1281,9 +1289,13 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill` rather than the
-    /// panels' color if given; whether its range was clicked, for Go to Time.
+    /// panels' color if given, unless it is hidden; whether its range was clicked, for Go
+    /// to Time.
     fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Option<Color32>) -> bool {
         let mut go_to = false;
+        if !self.show_status_bar {
+            return go_to;
+        }
         let mut panel = egui::Panel::bottom("status");
         if let Some(fill) = fill {
             panel = panel.frame(egui::Frame::side_top_panel(ui.style()).fill(fill));

@@ -368,6 +368,7 @@ impl KymoApp {
             viewer.set_trace_width(settings.trace_width);
             viewer.set_animations(settings.animations);
             viewer.set_scale_bars(settings.scale_bars);
+            viewer.set_status_bar(settings.status_bar);
             viewer.set_clock_time(settings.clock_time);
             viewer.set_minimap(
                 settings.minimap,
@@ -618,6 +619,7 @@ impl KymoApp {
             can_undo: viewer.is_some_and(|v| v.history().can_undo()),
             can_redo: viewer.is_some_and(|v| v.history().can_redo()),
             sidebar: self.show_sidebar,
+            status_bar: self.options.settings.status_bar,
             antialias: self.options.settings.antialias,
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
@@ -1087,6 +1089,10 @@ impl KymoApp {
             }
             Action::CheckForUpdates => self.check_for_updates(ctx, true),
             Action::ToggleSidebar => self.show_sidebar = !self.show_sidebar,
+            Action::ToggleStatusBar => self.set_settings(Settings {
+                status_bar: !self.options.settings.status_bar,
+                ..self.options.settings.clone()
+            }),
             Action::ToggleScaleBars => self.set_settings(Settings {
                 scale_bars: !self.options.settings.scale_bars,
                 ..self.options.settings.clone()
@@ -1770,6 +1776,7 @@ impl KymoApp {
                 viewer.set_trace_width(self.options.settings.trace_width);
                 viewer.set_animations(self.options.settings.animations);
                 viewer.set_scale_bars(self.options.settings.scale_bars);
+                viewer.set_status_bar(self.options.settings.status_bar);
                 viewer.set_clock_time(self.options.settings.clock_time);
                 viewer.set_minimap(
                     self.options.settings.minimap,
@@ -1856,6 +1863,7 @@ struct AppMenuState {
     can_undo: bool,
     can_redo: bool,
     sidebar: bool,
+    status_bar: bool,
     scale_bars: bool,
     minimap: bool,
     clock_time: bool,
@@ -1905,6 +1913,7 @@ impl MenuState for AppMenuState {
     fn checked(&self, action: Action) -> Option<bool> {
         match action {
             Action::ToggleSidebar => Some(self.sidebar),
+            Action::ToggleStatusBar => Some(self.status_bar),
             Action::ToggleScaleBars => Some(self.scale_bars),
             Action::ToggleMinimap => Some(self.minimap),
             // Off where it can't apply.

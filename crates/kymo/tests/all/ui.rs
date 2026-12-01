@@ -159,6 +159,31 @@ fn opens_a_recording_and_builds_its_overview() {
     harness.get_by_label("A1");
 }
 
+/// View → Show Status Bar hides the status line, the traces taking its room, and shows it
+/// again; the setting is kept.
+#[test]
+fn the_status_bar_hides_and_shows_again() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let range = viewer(&harness).status().range.clone();
+    harness.get_by_label(&range);
+    let bottom = viewer(&harness).layout().unwrap().traces.bottom();
+
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::ToggleStatusBar);
+    harness.run_steps(2);
+    assert!(!harness.state().settings().status_bar);
+    assert!(harness.query_by_label(&range).is_none());
+    assert!(viewer(&harness).layout().unwrap().traces.bottom() > bottom);
+
+    harness.state_mut().perform(&ctx, Action::ToggleStatusBar);
+    harness.run_steps(2);
+    assert!(harness.state().settings().status_bar);
+    harness.get_by_label(&range);
+    assert_eq!(viewer(&harness).layout().unwrap().traces.bottom(), bottom);
+}
+
 #[test]
 fn a_missing_file_shows_the_error() {
     let file = TempFile::new("bdf");
