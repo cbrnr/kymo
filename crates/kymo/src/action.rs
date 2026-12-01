@@ -70,6 +70,8 @@ pub enum Action {
     DefaultScale,
     /// Shows or hides the sidebar (file header and channel list).
     ToggleSidebar,
+    /// Shows or hides the status line below the traces (a setting, on by default).
+    ToggleStatusBar,
     /// Shows or hides the scale bars beside the traces (a setting, on by default).
     ToggleScaleBars,
     /// Shows or hides the minimap below the traces, in place of the time scrollbar (a
@@ -109,7 +111,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 58] = [
+    pub const ALL: [Action; 59] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -151,6 +153,7 @@ impl Action {
         Action::AutoScale,
         Action::DefaultScale,
         Action::ToggleSidebar,
+        Action::ToggleStatusBar,
         Action::ToggleScaleBars,
         Action::ToggleMinimap,
         Action::ToggleClockTime,
@@ -215,6 +218,7 @@ impl Action {
             Action::AutoScale => "Auto Scale",
             Action::DefaultScale => "Default Scale",
             Action::ToggleSidebar => "Show Sidebar",
+            Action::ToggleStatusBar => "Show Status Bar",
             Action::ToggleScaleBars => "Show Scale Bars",
             Action::ToggleMinimap => "Show Minimap",
             Action::ToggleClockTime => "Show Clock Time",
@@ -240,6 +244,7 @@ impl Action {
         matches!(
             self,
             Action::ToggleSidebar
+                | Action::ToggleStatusBar
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
                 | Action::ToggleClockTime
@@ -304,6 +309,7 @@ impl Action {
                 | Action::Shortcuts
                 | Action::About
                 | Action::CheckForUpdates
+                | Action::ToggleStatusBar
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
                 | Action::ToggleClockTime
