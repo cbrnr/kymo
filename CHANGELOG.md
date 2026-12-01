@@ -9,6 +9,7 @@
 - Put the close button of windows and dialogs at the left end of their title bar on macOS ([#54](https://github.com/cbrnr/kymo/pull/54) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Fix the rightmost pixel column of traces sometimes being drawn twice, slightly darker ([#58](https://github.com/cbrnr/kymo/pull/58) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep buttons highlighted while held down and click them when released, however long they were held ([#55](https://github.com/cbrnr/kymo/pull/55) by [Clemens Brunner](https://github.com/cbrnr)).
 - Fix a crash on macOS when resizing or clicking in a file dialog ([#50](https://github.com/cbrnr/kymo/pull/50) by [Clemens Brunner](https://github.com/cbrnr)).
 
