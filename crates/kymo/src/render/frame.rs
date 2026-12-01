@@ -367,7 +367,10 @@ impl Frame {
             .iter()
             .flat_map(|p| split_at_runs(recording, p))
             .collect();
-        // The seam column of the tile before, which the next draw leaves to it.
+        // The seam column of the tile before, which the next draw leaves to it: also past
+        // the screen's right edge, where the tile before has no seam on screen, so the next
+        // doesn't take the last column too (from its first item, a rounding error left of
+        // the edge).
         let mut seam: Option<u32> = None;
         for (i, placed) in draws.iter().enumerate() {
             let prev = i.checked_sub(1).and_then(|i| draws.get(i));
@@ -377,7 +380,10 @@ impl Frame {
                 if let Some(c) = seam {
                     draw.columns.start = draw.columns.start.max(c + 1);
                 }
-                seam = draw.seam;
+                seam = draw
+                    .next
+                    .is_some()
+                    .then(|| draw.domain[1].floor().max(0.0) as u32);
                 if !draw.columns.is_empty() {
                     frame.draws.push(draw);
                 }
