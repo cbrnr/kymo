@@ -7,7 +7,7 @@ use std::ops::Range;
 use eframe::egui::{Pos2, Rect, Vec2, pos2};
 use kymo_core::{ChannelId, Grid, Recording};
 
-use crate::ui::axis::{Clock, format_time};
+use crate::ui::axis::{Clock, range_text};
 use crate::ui::readout::Reading;
 use crate::ui::status::{format_significant, format_value, reading_text, time_decimals};
 
@@ -180,11 +180,7 @@ pub fn details_text(
     ends: [Option<Reading>; 2],
 ) -> String {
     let decimals = time_decimals(span.rate);
-    let times = format!(
-        "{} to {}",
-        format_time(span.start, decimals, clock),
-        format_time(span.end, decimals, clock)
-    );
+    let times = range_text(span.start, span.end, decimals, clock);
     let mut interval = duration_text(span);
     if let Some(n) = span.samples {
         let samples = if n == 1 { "sample" } else { "samples" };

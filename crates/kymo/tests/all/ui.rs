@@ -7628,6 +7628,70 @@ fn go_to_time_moves_the_window_there() {
     assert_eq!(viewer(&harness).view().start(), 40.0);
 }
 
+/// View → Show Clock Time writes points in time as times of day from the recording's start
+/// time, and Go to Time reads them (and times from the start after "+"); it is grayed out
+/// for a recording without a start time.
+#[test]
+fn show_clock_time_writes_and_reads_times_of_day() {
+    use egui::accesskit::Role;
+    // A minute from 03:04:05, 20 s in view.
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let field =
+        |h: &Harness<'_, KymoApp>| h.get_by_role(Role::TextInput).value().unwrap_or_default();
+    let go_to = |h: &mut Harness<'_, KymoApp>, text: &str| {
+        press(h, command(), Key::G);
+        h.get_by_role(Role::TextInput).type_text(text);
+        h.run_steps(2);
+        press(h, Modifiers::NONE, Key::Enter);
+    };
+
+    assert!(enabled(&mut harness, "View", "Show Clock Time"));
+    assert!(!checked(&mut harness, "View", "Show Clock Time"));
+    choose(&mut harness, "View", "Show Clock Time");
+    assert!(harness.state().settings().clock_time);
+    assert!(checked(&mut harness, "View", "Show Clock Time"));
+    harness.get_by_role_and_label(Role::Button, "03:04:05.0 to 03:04:25.0");
+
+    // Go to Time opens with the time of day, and goes to one.
+    press(&mut harness, command(), Key::G);
+    assert_eq!(field(&harness), "03:04:05");
+    harness.get_by_label_contains("after the date for a later day");
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    go_to(&mut harness, "3:04:30");
+    assert!(!harness.state().go_to_open());
+    assert_eq!(viewer(&harness).view().start(), 25.0);
+    harness.get_by_role_and_label(Role::Button, "03:04:30.0 to 03:04:50.0");
+    // A time the recording doesn't have says so, and stays.
+    go_to(&mut harness, "02:00");
+    assert!(harness.state().go_to_open());
+    harness.get_by_label("Not in the recording.");
+    harness.get_by_role(Role::TextInput).type_text("+10");
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(!harness.state().go_to_open());
+    assert_eq!(viewer(&harness).view().start(), 10.0);
+
+    // Off again, times from the start.
+    choose(&mut harness, "View", "Show Clock Time");
+    assert!(!harness.state().settings().clock_time);
+    harness.get_by_role_and_label(Role::Button, "0:10.0 to 0:30.0");
+
+    // EEGLAB files have no start time: grayed out, off, and times from the start even
+    // while the setting is on.
+    choose(&mut harness, "View", "Show Clock Time");
+    let eeglab = TempFile::preset("eeglab-set-single");
+    let ctx = harness.ctx.clone();
+    harness.state_mut().open(&ctx, eeglab.path().to_path_buf());
+    ready(&mut harness);
+    assert_eq!(viewer(&harness).document().path, eeglab.path());
+    assert!(harness.state().settings().clock_time);
+    assert!(!enabled(&mut harness, "View", "Show Clock Time"));
+    assert!(!checked(&mut harness, "View", "Show Clock Time"));
+    harness.get_by_role_and_label(Role::Button, "0:00.0 to 0:20.0");
+}
+
 /// Each label in Settings sits level with its setting's first line, rather than centered on
 /// all of them.
 #[test]

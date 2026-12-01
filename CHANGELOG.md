@@ -2,6 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-01
 ### ✨ Added
+- Show clock times instead of times from the start with View → Show Clock Time ([#56](https://github.com/cbrnr/kymo/pull/56) by [Clemens Brunner](https://github.com/cbrnr)).
 - Choose how wide traces are drawn in Settings (Thin, Medium or Thick); traces are thicker by default ([#51](https://github.com/cbrnr/kymo/pull/51) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed

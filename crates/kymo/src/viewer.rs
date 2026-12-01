@@ -34,7 +34,7 @@ use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::settings::TraceWidth;
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
-use crate::ui::axis::{self, Clock};
+use crate::ui::axis::{self, Clock, WallClock};
 use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
@@ -350,6 +350,8 @@ pub struct Viewer {
     antialias: bool,
     /// How wide traces are drawn, in points.
     trace_width: f32,
+    /// Whether times are times of day, where the recording has a start time.
+    clock_time: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
@@ -466,6 +468,7 @@ impl Viewer {
             pointed: String::new(),
             antialias: false,
             trace_width: TraceWidth::default().points(),
+            clock_time: false,
             show_scale_bars: true,
             scale_bars: Vec::new(),
             row_values: Vec::new(),
@@ -784,6 +787,34 @@ impl Viewer {
     /// How wide traces are drawn from the next frame on.
     pub fn set_trace_width(&mut self, width: TraceWidth) {
         self.trace_width = width.points();
+    }
+
+    /// Whether times are times of day from the next frame on, where the recording has a
+    /// start time.
+    pub fn set_clock_time(&mut self, on: bool) {
+        self.clock_time = on;
+    }
+
+    /// Whether the recording has a start time, for Show Clock Time.
+    pub fn has_start_time(&self) -> bool {
+        self.document.recording.start_time().is_some()
+    }
+
+    /// The clock of times of day, while they are shown.
+    pub fn wall_clock(&self) -> Option<WallClock> {
+        let start = self
+            .document
+            .recording
+            .start_time()
+            .filter(|_| self.clock_time)?;
+        Some(WallClock::new(start, self.view.duration()))
+    }
+
+    /// How points in time are written: times of day, or from the start on the clock of
+    /// the recording's length (lengths have their own, see [`Clock::for_end`]).
+    pub fn clock(&self) -> Clock {
+        self.wall_clock()
+            .map_or_else(|| Clock::for_end(self.view.duration()), Clock::Wall)
     }
 
     /// Whether scale bars are drawn from the next frame on.
@@ -1321,7 +1352,7 @@ impl Viewer {
                 status::pointer_text(
                     time,
                     status::time_decimals(rate),
-                    Clock::for_end(self.view.duration()),
+                    self.clock(),
                     channel.or(row),
                 )
             })
@@ -1338,7 +1369,7 @@ impl Viewer {
                 a.data.onset,
                 a.data.duration,
                 status::time_decimals(rec.sfreq()),
-                Clock::for_end(self.view.duration()),
+                self.clock(),
             ),
             None => "Editing annotations".to_owned(),
         });
@@ -1364,7 +1395,7 @@ impl Viewer {
         let right = status::build_text(&service.progress()).unwrap_or_default();
         let time = self.view.time();
         let decimals = status::range_decimals(self.view.span());
-        let clock = Clock::for_end(self.view.duration());
+        let clock = self.clock();
         let end = self.view.duration();
         StatusLine {
             swatch,
@@ -1600,10 +1631,12 @@ impl Viewer {
         let mut time_lines = Dots::new(traces, ppp, dots);
         // None beyond the recording's edges, where rubber banding shows nothing.
         let ticked = 0.0..=self.view.duration();
-        for tick in axis::ticks(self.view.shown(), area.width, f64::from(widest + LABEL_GAP))
-            .into_iter()
-            .filter(|t| ticked.contains(&t.time))
-        {
+        let spacing = f64::from(widest + LABEL_GAP);
+        let ticks = match self.wall_clock() {
+            Some(clock) => clock.ticks(self.view.shown(), area.width, spacing),
+            None => axis::ticks(self.view.shown(), area.width, spacing),
+        };
+        for tick in ticks.into_iter().filter(|t| ticked.contains(&t.time)) {
             let x = traces.left() + self.view.x_at(tick.time, area.width) as f32;
             time_lines.vline(x, traces.y_range(), grid_color);
             let x = (x * ppp).round() / ppp + 0.5 / ppp;
@@ -2077,7 +2110,7 @@ impl Viewer {
         // As the measurement's label: the time, then the channel and its reading.
         let color = visuals.strong_text_color();
         let mut job = LayoutJob::default();
-        let clock = Clock::for_end(self.view.duration());
+        let clock = self.clock();
         let decimals = status::time_decimals(rec.sfreq());
         let at = axis::format_time(time, decimals, clock) + "\n";
         job.append(&at, 0.0, TextFormat::simple(body.clone(), color));
@@ -2138,7 +2171,7 @@ impl Viewer {
         measure::details_text(
             &rec.channel(m.channel).name,
             span,
-            Clock::for_end(self.view.duration()),
+            self.clock(),
             &unit,
             [read(span.start), read(span.end)],
         )
