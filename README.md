@@ -57,6 +57,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 ### Navigation
 
 - Scroll and zoom with the trackpad, mouse wheel, or keyboard. Jump to the beginning or end, go to a specific time, or fit the entire recording on the screen.
+- Show times of day instead of times from the start (**View → Show Clock Time**), for example 23:15:30 in an overnight recording, with the date once it runs past midnight. **Go → Go to Time** then takes a time of day, or a time from the start after +.
 - Move through the channels and choose how many to display at once.
 - Hover over a trace to see its value at that point.
 - Open recordings from the file manager (**Open With**, or a double-click once Kymo is the default app for a file type), the command line, the **File** menu, the recent files list, or by dragging them onto the window (currently not supported on Linux using Wayland). Opening a recording while another one is open replaces it, after asking about unsaved annotations.
