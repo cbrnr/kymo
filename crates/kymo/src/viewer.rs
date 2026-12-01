@@ -354,6 +354,8 @@ pub struct Viewer {
     clock_time: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
+    /// Whether the status line is shown below the traces.
+    show_status_bar: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
     /// The values beside each row of the last frame with absolute values (neither stim
     /// nor removing drift), top to bottom.
@@ -470,6 +472,7 @@ impl Viewer {
             trace_width: TraceWidth::default().points(),
             clock_time: false,
             show_scale_bars: true,
+            show_status_bar: true,
             scale_bars: Vec::new(),
             row_values: Vec::new(),
             row_values_cache: HashMap::new(),
@@ -822,6 +825,11 @@ impl Viewer {
         self.show_scale_bars = on;
     }
 
+    /// Whether the status line is shown below the traces, from the next frame on.
+    pub fn set_status_bar(&mut self, on: bool) {
+        self.show_status_bar = on;
+    }
+
     /// Whether the minimap is shown in place of the time scrollbar, its height in points
     /// (before the window limits it), and whether it shows signals, from the next frame on.
     pub fn set_minimap(&mut self, on: bool, height: f32, signals: bool) {
@@ -1151,21 +1159,23 @@ impl Viewer {
         let mut channel_types = false;
         let mut marks = None;
         let types_before = self.types.clone();
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(color) = self.status.swatch {
-                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
-                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
-                }
-                ui.label(&self.status.left);
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    go_to = self.range_button(ui, keymap).clicked();
-                    ui.label(&self.status.right);
+        if self.show_status_bar {
+            egui::Panel::bottom("status").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(color) = self.status.swatch {
+                        let side = ui.text_style_height(&TextStyle::Body) * 0.7;
+                        let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                        ui.painter()
+                            .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
+                    }
+                    ui.label(&self.status.left);
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        go_to = self.range_button(ui, keymap).clicked();
+                        ui.label(&self.status.right);
+                    });
                 });
             });
-        });
+        }
         // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
         // it; back out again while dragging, it shows again; released, it stays hidden.
         // The drag goes on while the panel (its edge) is hidden, as egui keeps a drag whose
