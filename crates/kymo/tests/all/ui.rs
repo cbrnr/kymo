@@ -8800,7 +8800,15 @@ fn legends_group_where_several_streams_hold_annotations() {
 #[test]
 fn the_shortcut_overview_shrinks_back_to_its_rows() {
     use kymo::keymap::Platform;
-    // How far About's close button is from its window's right edge.
+    // How far a close button is from its window's edge, the left one on macOS.
+    let gap = |window: egui::Rect, close: egui::Rect| {
+        if kymo::ui::theme::CLOSE_AT_LEFT {
+            close.left() - window.left()
+        } else {
+            window.right() - close.right()
+        }
+    };
+    // How far About's close button is from its window's edge.
     let about_close = {
         let harness = Harness::builder()
             .with_size(SIZE)
@@ -8809,7 +8817,7 @@ fn the_shortcut_overview_shrinks_back_to_its_rows() {
             .ctx
             .memory(|m| m.area_rect(kymo::ui::Overlay::About.id()))
             .unwrap();
-        window.right() - harness.get_by_label("Close window").rect().right()
+        gap(window, harness.get_by_label("Close window").rect())
     };
     for platform in Platform::ALL {
         let mut builder = Harness::builder()
@@ -8858,10 +8866,9 @@ fn the_shortcut_overview_shrinks_back_to_its_rows() {
         // corner, not moved in by the scroll bar's room.
         let close = harness.get_by_label("Close window").rect();
         assert!(
-            (window.right() - close.right() - about_close).abs() <= 0.5,
-            "{platform:?}: close button ends at {}, the window at {}, About's {about_close} in",
-            close.right(),
-            window.right()
+            (gap(window, close) - about_close).abs() <= 0.5,
+            "{platform:?}: close button {} in from the window's edge, About's {about_close}",
+            gap(window, close)
         );
     }
 }
@@ -10009,9 +10016,10 @@ fn check_for_updates_reports_every_answer() {
 }
 
 /// Each dialog opens in the middle of the main window, each time: not where it was dragged
-/// to, nor where it was in a smaller window.
+/// to, nor where it was in a smaller window. A click on its close button closes it, which
+/// sits in the title bar's left corner on macOS, as the system's do, the right elsewhere.
 #[test]
-fn dialogs_open_in_the_middle_of_the_window() {
+fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
     use kymo::ui::Overlay;
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
@@ -10071,7 +10079,7 @@ fn dialogs_open_in_the_middle_of_the_window() {
     // By its title bar, clear of the close button; within the screen, which egui keeps
     // windows in.
     let drag = |h: &mut Harness<'_, KymoApp>, overlay: Overlay| {
-        let from = rect(h, overlay).left_top() + egui::vec2(30.0, 12.0);
+        let from = rect(h, overlay).left_top() + egui::vec2(60.0, 12.0);
         let to = from + egui::vec2(-150.0, 20.0);
         h.hover_at(from);
         h.step();
@@ -10093,7 +10101,7 @@ fn dialogs_open_in_the_middle_of_the_window() {
             modifiers: Modifiers::NONE,
         });
         h.step();
-        let moved = rect(h, overlay).left_top() + egui::vec2(30.0, 12.0);
+        let moved = rect(h, overlay).left_top() + egui::vec2(60.0, 12.0);
         assert!(
             (moved - to).length() <= 2.0,
             "{overlay:?} wasn't dragged: {:?} to {to:?}, at {moved:?}",
@@ -10114,6 +10122,36 @@ fn dialogs_open_in_the_middle_of_the_window() {
     for overlay in Overlay::ALL {
         open(&mut harness, overlay);
         centered(&mut harness, overlay, "in a larger window");
+        close(&mut harness);
+    }
+    for overlay in Overlay::ALL {
+        open(&mut harness, overlay);
+        harness.run_steps(10);
+        let window = rect(&harness, overlay);
+        // In its title bar: Channel Types' own, not that of Settings behind it.
+        let title_bar =
+            window.with_max_y(window.top() + kymo::ui::theme::title_height(&harness.ctx));
+        let button = harness
+            .query_all_by_label("Close window")
+            .map(|node| node.rect())
+            .find(|r| title_bar.contains(r.center()))
+            .unwrap();
+        let (left, right) = (
+            button.left() - window.left(),
+            window.right() - button.right(),
+        );
+        let (near, far) = if kymo::ui::theme::CLOSE_AT_LEFT {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        assert!(
+            near < 12.0 && far > window.width() / 2.0,
+            "{overlay:?}: its close button is {left} from the left, {right} from the right"
+        );
+        click(&mut harness, button.center());
+        harness.run_steps(2);
+        assert!(!is_open(&harness, overlay), "{overlay:?}");
         close(&mut harness);
     }
 }
@@ -10138,10 +10176,20 @@ fn dialog_titles_are_as_large_as_body_text() {
         let [r, g, b, _] = image.get_pixel(x as u32, y as u32).0;
         (u32::from(r) + u32::from(g) + u32::from(b)) / 3
     };
-    // Columns of the title bar, left of the close button, with text in them.
-    let fill = luma(window.left() + 4.0, close.center().y);
+    // Columns of the title bar, beside the close button, with text in them.
     let (top, bottom) = (close.top() - 4.0, close.bottom() + 4.0);
-    let inked: Vec<f32> = (window.left() as u32 + 4..close.left() as u32 - 4)
+    let columns = if kymo::ui::theme::CLOSE_AT_LEFT {
+        close.right() as u32 + 4..window.right() as u32 - 4
+    } else {
+        window.left() as u32 + 4..close.left() as u32 - 4
+    };
+    // The title bar's fill, at its end away from the button.
+    let fill = if kymo::ui::theme::CLOSE_AT_LEFT {
+        luma(window.right() - 4.0, close.center().y)
+    } else {
+        luma(window.left() + 4.0, close.center().y)
+    };
+    let inked: Vec<f32> = columns
         .map(|x| x as f32)
         .filter(|&x| (top as u32..bottom as u32).any(|y| luma(x, y as f32).abs_diff(fill) > 60))
         .collect();

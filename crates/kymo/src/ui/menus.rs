@@ -11,7 +11,7 @@ use crate::action::Action;
 use crate::keymap::Platform;
 use crate::menu::{Item, SystemItem, menu_bar};
 use crate::shortcuts::overview;
-use crate::ui::{Overlay, theme, window_title};
+use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
 /// What a menu shows for an action: whether it can run now, and its checkmark if it has
 /// one.
@@ -224,11 +224,7 @@ pub fn shortcuts_window(ctx: &egui::Context, open: &mut bool, platform: Platform
     Overlay::Shortcuts.center_on_open(ctx, *open);
     let title = window_title(ctx, Overlay::Shortcuts, Action::Shortcuts.label());
     egui::Window::new(title)
-        .id(Overlay::Shortcuts.id())
         .frame(frame)
-        .title_frame(title_frame)
-        .open(open)
-        .collapsible(false)
         .resizable([false, true])
         .vscroll(true)
         // Exactly as wide as the rows and margins. A window never shrinks by itself (egui
@@ -237,7 +233,7 @@ pub fn shortcuts_window(ctx: &egui::Context, open: &mut bool, platform: Platform
         .min_width(outer)
         .max_width(outer)
         .default_height(480.0)
-        .show(ctx, |ui| {
+        .show_overlay(ctx, Overlay::Shortcuts, open, |ui| {
             let row_height = ui.spacing().interact_size.y;
             // Whatever width the window gives them (within a point or two of `width`).
             let width = ui.available_width();
@@ -273,12 +269,8 @@ const COLUMN_GAP: f32 = 32.0;
 pub fn about_window(ctx: &egui::Context, open: &mut bool) {
     Overlay::About.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::About, Action::About.label()))
-        .id(Overlay::About.id())
-        .title_frame(theme::title_frame(ctx))
-        .open(open)
-        .collapsible(false)
         .resizable(false)
-        .show(ctx, |ui| {
+        .show_overlay(ctx, Overlay::About, open, |ui| {
             ui.vertical_centered(|ui| {
                 ui.heading("Kymo");
                 ui.label(format!("Version {}", kymo_core::version()));
