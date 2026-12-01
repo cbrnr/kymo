@@ -33,7 +33,7 @@ The benchmarks reflect files that have been opened previously. On first opening,
 
 ## Features
 
-The following sections show keyboard shortcuts for macOS. On Windows and Linux, <kbd>Ctrl</kbd> replaces <kbd>⌘</kbd>, <kbd>Alt</kbd> replaces <kbd>⌥</kbd>, and <kbd>Shift</kbd> replaces <kbd>⇧</kbd>.
+The following sections show keyboard shortcuts for macOS. On Windows and Linux, <kbd>Ctrl</kbd> replaces <kbd>⌘</kbd>, <kbd>Alt</kbd> replaces <kbd>⌥</kbd>, and <kbd>Shift</kbd> replaces <kbd>⇧</kbd>. All shortcuts are listed under [Keyboard shortcuts](#keyboard-shortcuts).
 
 ### Supported file formats
 
@@ -59,18 +59,18 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 - Scroll and zoom with the trackpad, mouse wheel, or keyboard. Jump to the beginning or end, go to a specific time, or fit the entire recording on the screen.
 - Show times of day instead of times from the start (**View → Show Clock Time**), for example 23:15:30 in an overnight recording, with the date once it runs past midnight. **Go → Go to Time** then takes a time of day, or a time from the start after +.
 - Move through the channels and choose how many to display at once.
-- Hover over a trace to see its value at that point.
+- Hover over a trace to see its value at that point in the status line.
 - Open recordings from the file manager (**Open With**, or a double-click once Kymo is the default app for a file type), the command line, the **File** menu, the recent files list, or by dragging them onto the window (currently not supported on Linux using Wayland). Opening a recording while another one is open replaces it, after asking about unsaved annotations.
 - The minimap, shown by default (**View → Show Minimap**), is a strip below the traces, in place of the time scrollbar, that shows the whole recording: its annotations, a row per channel that shows where the signal is large (bright), flat (dark), or missing (empty), and the part on screen. Click or drag it to move there, drag its top edge to make it taller, and right-click it to hide the channel rows or the minimap (also in **Settings → Minimap**).
 - **File → Recording Info** shows the recording's header fields, start time, duration, sampling rates, streams, and channel groups.
 
 ### Channels and scaling
 
-- The sidebar lists channels grouped by type (and by stream or participant for XDF and BVRF). It supports collapsing groups and showing or hiding individual channels or entire groups.
+- The sidebar lists channels grouped by type (and by stream or participant for XDF and BVRF). It supports collapsing groups (<kbd>⌥</kbd>-click an arrow to collapse or expand all of them) and showing or hiding individual channels or entire groups. Click a channel's name to scroll the traces to it. Drag the sidebar's edge to the window's edge to hide it, and bring it back with **View → Show Sidebar**.
 - Select channels as in any list (click, <kbd>⌘</kbd>-click, or <kbd>⇧</kbd>-click), all of them with <kbd>⌘A</kbd>, or a type's channels from its menu. While channels are selected, a bar below the list marks, retypes, or scales them at once.
-- Mark a channel as bad (or good again) by clicking its name next to the traces, or from the menu at the end of its row in the sidebar, where bad channels say **Bad**. Bad marks can be undone. Channels the recording already marks as bad are recognized.
+- Each channel has a menu: right-click its name or trace, or click **⋯** at the end of its row in the sidebar. It marks the channel as bad (or good again), changes its type, or returns it to its type's scale. Bad channels say **Bad** in the sidebar, and bad marks can be undone. Channels the recording already marks as bad are recognized.
 - Channel types are names, not a fixed list. Kymo recognizes common types (including those of MNE-Python, BIDS, and EDF+) and keeps any other type names found in the recording.
-- Change the type of a channel from the menu at the end of its row, or of the selected channels from the bar below the list: choose an existing type, enter a new name, or select **From File** to restore the types stored in the recording.
+- Change the type of a channel from its menu, or of the selected channels from the bar below the list: choose an existing type, enter a new name, or select **From File** to restore the types stored in the recording.
 - Each channel type has its own color, Remove Drift setting, and scale, set in the sidebar or in the **Channel Types** window. Kymo remembers these settings by type name across recordings.
 - Save and load channel types and bad channels to/from a [BIDS](https://bids.neuroimaging.io) `channels.tsv` file.
 - Channels of the same type and unit share an amplitude scale. Use **Auto Scale** to fit the scales to the current view, or set them manually. Scale bars and values use a suitable unit (for example, 2 mV instead of 2000 µV). Rows of types without Remove Drift show the values they span at their left edge when tall enough (or their middle value, for channels far from zero), and a dotted line at zero. A marker at a row's top or bottom edge shows where its trace went when all of it lies outside the row.
@@ -93,7 +93,9 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 
 - Choose a light or dark theme, or follow the system setting; selections take the system's accent color.
 - Choose custom colors for channel types and annotations.
-- Kymo uses native menus and standard keyboard shortcuts on each platform; **Help → Keyboard Shortcuts** lists them all.
+- Choose how wide traces are drawn (**Settings → Traces**: Thin, Medium, or Thick) and whether changes such as hiding channels animate (**Settings → Animations**).
+- Show or hide the sidebar, status bar, scale bars, and minimap, and turn anti-aliasing on or off, in the **View** menu.
+- Kymo uses native menus and standard keyboard shortcuts on each platform; **Help → Keyboard Shortcuts** (<kbd>⌘/</kbd>) lists them all, as does the [table below](#keyboard-shortcuts).
 - Settings are saved between sessions.
 - **Settings → Disk Cache** limits how much disk space the cached overviews take (5 GB by default, or **Unlimited**): beyond it, those of the recordings used longest ago are removed. **Session** keeps them only until Kymo quits. **Off** writes nothing to disk, for recordings that shouldn't leave traces on the computer: overviews are kept in memory instead, which then grows with the recording (about 10% of its size; Settings shows how much for the open one). It also shows how much space they take, and **Clear** removes them (they are rebuilt when a recording is opened again; settings stay).
 - At startup, at most once a day, Kymo asks GitHub whether a newer release is out and offers to open its download page. Turn this off in **Settings → Updates**; **Check for Updates…** (in the **Kymo** menu on macOS, the **Help** menu elsewhere) asks right away.
@@ -166,6 +168,86 @@ mkdir -p ~/.local/bin
 ln -s /Applications/Kymo.app/Contents/MacOS/kymo ~/.local/bin/kymo
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile   # then open a new terminal
 ```
+
+## Keyboard shortcuts
+
+**Help → Keyboard Shortcuts** (<kbd>⌘/</kbd> or <kbd>Ctrl+/</kbd>) shows this list in Kymo. Where a shortcut uses <kbd>+</kbd>, <kbd>=</kbd> works too, so it doesn't need <kbd>Shift</kbd> on keyboards where <kbd>+</kbd> does.
+
+### Time
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Back or forward a quarter window | <kbd>←</kbd> <kbd>→</kbd> | <kbd>Left</kbd> <kbd>Right</kbd> |
+| Back or forward a window | <kbd>⌥←</kbd> <kbd>⌥→</kbd> | <kbd>Alt+Left</kbd> <kbd>Alt+Right</kbd> |
+| Start of recording | <kbd>⌘←</kbd> or <kbd>Home</kbd> | <kbd>Ctrl+Left</kbd> or <kbd>Home</kbd> |
+| End of recording | <kbd>⌘→</kbd> or <kbd>End</kbd> | <kbd>Ctrl+Right</kbd> or <kbd>End</kbd> |
+| Go to time | <kbd>⌘G</kbd> | <kbd>Ctrl+G</kbd> |
+| Zoom in | <kbd>⌘+</kbd> | <kbd>Ctrl++</kbd> |
+| Zoom out | <kbd>⌘−</kbd> | <kbd>Ctrl+−</kbd> |
+| Default window | <kbd>⌘0</kbd> | <kbd>Ctrl+0</kbd> |
+| Fit the whole recording | <kbd>⌘9</kbd> | <kbd>Ctrl+9</kbd> |
+
+### Channels and scaling
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Channel up or down | <kbd>↑</kbd> <kbd>↓</kbd> | <kbd>Up</kbd> <kbd>Down</kbd> |
+| Page of channels up | <kbd>⌥↑</kbd> or <kbd>Page Up</kbd> | <kbd>Alt+Up</kbd> or <kbd>Page Up</kbd> |
+| Page of channels down | <kbd>⌥↓</kbd> or <kbd>Page Down</kbd> | <kbd>Alt+Down</kbd> or <kbd>Page Down</kbd> |
+| First or last channels | <kbd>⌘↑</kbd> <kbd>⌘↓</kbd> | <kbd>Ctrl+Up</kbd> <kbd>Ctrl+Down</kbd> |
+| More or fewer channels | <kbd>⇧⌘+</kbd> <kbd>⇧⌘−</kbd> | <kbd>Ctrl+Shift++</kbd> <kbd>Ctrl+Shift+−</kbd> |
+| Select all channels | <kbd>⌘A</kbd> | <kbd>Ctrl+A</kbd> |
+| Scale up or down | <kbd>⌥⌘+</kbd> <kbd>⌥⌘−</kbd> | <kbd>Ctrl+Alt++</kbd> <kbd>Ctrl+Alt+−</kbd> |
+| Scale selected channels up or down | <kbd>⌥⇧⌘+</kbd> <kbd>⌥⇧⌘−</kbd> | <kbd>Ctrl+Alt+Shift++</kbd> <kbd>Ctrl+Alt+Shift+−</kbd> |
+| Auto scale | <kbd>⌘R</kbd> | <kbd>Ctrl+R</kbd> |
+| Default scale | <kbd>⌥⌘0</kbd> | <kbd>Ctrl+Alt+0</kbd> |
+
+### Annotations
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Edit annotations (on or off) | <kbd>⌘E</kbd> | <kbd>Ctrl+E</kbd> |
+| Delete the selected annotation | <kbd>⌫</kbd> or <kbd>⌦</kbd> | <kbd>Backspace</kbd> or <kbd>Delete</kbd> |
+| Undo | <kbd>⌘Z</kbd> | <kbd>Ctrl+Z</kbd> |
+| Redo | <kbd>⇧⌘Z</kbd> or <kbd>⌘Y</kbd> | <kbd>Ctrl+Shift+Z</kbd> or <kbd>Ctrl+Y</kbd> |
+| Save annotations | <kbd>⌘S</kbd> | <kbd>Ctrl+S</kbd> |
+| Cancel a drag, or clear the measurement or selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+
+### Files and windows
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Open a recording | <kbd>⌘O</kbd> | <kbd>Ctrl+O</kbd> |
+| Close the recording | <kbd>⌘W</kbd> | <kbd>Ctrl+W</kbd> |
+| Recording info | <kbd>⌘I</kbd> | <kbd>Ctrl+I</kbd> |
+| Anti-aliasing (on or off) | <kbd>⇧⌘A</kbd> | <kbd>Ctrl+Shift+A</kbd> |
+| Settings | <kbd>⌘,</kbd> | <kbd>Ctrl+,</kbd> |
+| Keyboard shortcuts | <kbd>⌘/</kbd> | <kbd>Ctrl+/</kbd> |
+| Quit | <kbd>⌘Q</kbd> | <kbd>Ctrl+Q</kbd> |
+
+### Trackpad and mouse
+
+On Windows and Linux, use <kbd>Ctrl</kbd>, <kbd>Alt</kbd>, and <kbd>Shift</kbd> in place of <kbd>⌘</kbd>, <kbd>⌥</kbd>, and <kbd>⇧</kbd>.
+
+| Action | Gesture |
+| --- | --- |
+| Pan time | Scroll sideways, <kbd>⇧</kbd>-scroll a mouse wheel, or drag the traces |
+| Scroll channels | Scroll up or down |
+| Zoom time around the pointer | Pinch, or <kbd>⌘</kbd>-scroll |
+| More or fewer channels | <kbd>⇧⌘</kbd>-scroll or -pinch |
+| Scale amplitudes | <kbd>⌥</kbd>- or <kbd>⌥⌘</kbd>-scroll or -pinch |
+| Scale one channel (or the selected ones) | <kbd>⌥⇧⌘</kbd>-scroll or -pinch over its trace |
+| Show the value under the pointer | Hold <kbd>⇧</kbd> over the traces |
+| Measure time and values | <kbd>⇧</kbd>-drag across the traces |
+| Create an annotation | Drag across the traces while editing annotations |
+| Select, move, or resize an annotation | Click it, drag it, or drag one of its edges while editing annotations |
+| Open a channel's menu (bad, type, scale) | Right-click its name or trace |
+| Go to a channel | Click its name in the sidebar |
+| Collapse or expand all groups | <kbd>⌥</kbd>-click a group's arrow in the sidebar |
+| Hide the sidebar | Drag its edge to the window's edge |
+| Move to another part of the recording | Click or drag the minimap |
+| Resize the minimap | Drag its top edge |
+| Minimap options | Right-click the minimap |
 
 ## Roadmap
 
