@@ -1,9 +1,10 @@
-//! Go to Time…: a small window with a field for a time from the start of the recording.
+//! Go to Time…: a small window with a field for a time from the start of the recording, or
+//! a time of day while Show Clock Time is on.
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Key, TextEdit};
 
-use super::axis::parse_time;
+use super::axis::{Unreadable, WallClock, parse_time};
 use super::{Overlay, OverlayWindow, window_title};
 use crate::action::Action;
 
@@ -11,19 +12,34 @@ use crate::action::Action;
 #[derive(Clone, Debug, Default)]
 pub struct GoToField {
     pub text: String,
-    /// Whether the last text tried wasn't a time.
-    pub invalid: bool,
+    /// Why the last text tried isn't a time to go to, if it isn't.
+    pub invalid: Option<Unreadable>,
+    /// The recording's times of day, while they are shown.
+    pub wall: Option<WallClock>,
     /// Whether the field takes the keyboard, with its text selected, at the next frame.
     pub focus: bool,
 }
 
 impl GoToField {
-    /// A field holding `text` (the current time), selected so typing replaces it.
-    pub fn new(text: String) -> GoToField {
+    /// A field holding `text` (the current time), selected so typing replaces it, for
+    /// times of day on `wall` if there is one.
+    pub fn new(text: String, wall: Option<WallClock>) -> GoToField {
         GoToField {
             text,
-            invalid: false,
+            invalid: None,
+            wall,
             focus: true,
+        }
+    }
+
+    /// Seconds from the start of the field's time: a time of day on the field's clock if
+    /// it has one, after "+" or without a clock a time from the start.
+    pub fn time(&self) -> Result<f64, Unreadable> {
+        let text = self.text.trim();
+        match (text.strip_prefix('+'), self.wall) {
+            (Some(text), _) => parse_time(text).ok_or(Unreadable::NotATime),
+            (None, Some(wall)) => wall.parse(text),
+            (None, None) => parse_time(text).ok_or(Unreadable::NotATime),
         }
     }
 }
@@ -34,6 +50,13 @@ const EXAMPLES: &str = "90, 1:30 or 1:02:03.5";
 /// How times can be written, in a hint below the field.
 const DESCRIPTION: &str =
     "Seconds (90 or 12.5), minutes:seconds (1:30), or hours:minutes:seconds (1:02:03.5).";
+
+/// How times of day can be written, for the field's hint.
+const CLOCK_EXAMPLES: &str = "23:15, 23:15:30.5 or +1:30:00";
+
+/// How times of day can be written, in a hint below the field.
+const CLOCK_DESCRIPTION: &str = "Hours:minutes (23:15) or hours:minutes:seconds (23:15:30.5), \
+    after the date for a later day (Dec 2 01:30). After +, a time from the start (+1:30:00).";
 
 /// Width of the window's content: the field's, and the description's below it.
 const WIDTH: f32 = 300.0;
@@ -63,9 +86,17 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
         .max_width(width)
         .show_overlay(ctx, Overlay::GoToTime, open, |ui| {
             ui.set_width(WIDTH);
-            ui.label("Time from the Start of the Recording:");
+            let (label, examples, description) = match field.wall {
+                Some(_) => ("Clock Time:", CLOCK_EXAMPLES, CLOCK_DESCRIPTION),
+                None => (
+                    "Time from the Start of the Recording:",
+                    EXAMPLES,
+                    DESCRIPTION,
+                ),
+            };
+            ui.label(label);
             let output = TextEdit::singleline(&mut field.text)
-                .hint_text(EXAMPLES)
+                .hint_text(examples)
                 .desired_width(f32::INFINITY)
                 .show(ui);
             let response = output.response;
@@ -79,15 +110,19 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
                 response.request_focus();
             }
             if response.changed() {
-                field.invalid = false;
+                field.invalid = None;
             }
             let (enter, escape) =
                 ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
             close = response.lost_focus() && escape;
-            ui.add(super::hint(DESCRIPTION));
-            if field.invalid {
+            ui.add(super::hint(description));
+            if let Some(invalid) = field.invalid {
                 let color = ui.visuals().error_fg_color;
-                ui.label(super::hint_text("Not a time.").color(color));
+                let text = match invalid {
+                    Unreadable::NotATime => "Not a time.",
+                    Unreadable::Outside => "Not in the recording.",
+                };
+                ui.label(super::hint_text(text).color(color));
             }
             ui.add_space(4.0);
             // At the right, in a row of its own height (a layout of its own would take the
@@ -99,10 +134,10 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
                 .inner
                 .clicked();
             if go || response.lost_focus() && enter {
-                match parse_time(&field.text) {
-                    Some(t) => asked = Some(t),
-                    None => {
-                        field.invalid = true;
+                match field.time() {
+                    Ok(t) => asked = Some(t),
+                    Err(invalid) => {
+                        field.invalid = Some(invalid);
                         field.focus = true;
                     }
                 }

@@ -712,6 +712,7 @@ impl ViewState {
             | Action::ToggleSidebar
             | Action::ToggleScaleBars
             | Action::ToggleMinimap
+            | Action::ToggleClockTime
             | Action::ToggleAntialias
             | Action::AutoScale
             | Action::StimEveryChange

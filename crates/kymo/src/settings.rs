@@ -40,6 +40,7 @@ const SCALE_BARS_KEY: &str = "kymo.scale_bars";
 const MINIMAP_KEY: &str = "kymo.minimap";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
+const CLOCK_TIME_KEY: &str = "kymo.clock_time";
 /// Where the global Remove DC switch was kept, before each type alone decided; removed on
 /// save.
 const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
@@ -187,6 +188,9 @@ pub struct Settings {
     pub minimap_height: f32,
     /// Whether the minimap shows a row per shown channel under the annotations.
     pub minimap_signals: bool,
+    /// Whether times are times of day from the recording's start time (where it has one)
+    /// rather than from its start.
+    pub clock_time: bool,
     /// Per channel type: its color, Remove Drift, and scaling each channel on its own.
     pub types: TypeSettings,
     /// Whether a recording opens with Auto Scale instead of the default amplitudes.
@@ -218,6 +222,7 @@ impl Default for Settings {
             minimap: true,
             minimap_height: minimap::DEFAULT_HEIGHT,
             minimap_signals: true,
+            clock_time: false,
             types: TypeSettings::default(),
             auto_scale_on_open: true,
             theme: Theme::System,
@@ -265,6 +270,9 @@ impl Settings {
             minimap_signals: get(MINIMAP_SIGNALS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.minimap_signals),
+            clock_time: get(CLOCK_TIME_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.clock_time),
             types: match get(CHANNEL_TYPES_KEY) {
                 Some(text) => parse_types(&text),
                 None => old_types(&get),
@@ -300,6 +308,7 @@ impl Settings {
         storage.set_string(MINIMAP_KEY, self.minimap.to_string());
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
         storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
+        storage.set_string(CLOCK_TIME_KEY, self.clock_time.to_string());
         storage.remove_string(OLD_REMOVE_DC_KEY);
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
         for name in OLD_TYPES {
@@ -342,6 +351,7 @@ impl Settings {
                 minimap::DEFAULT_HEIGHT
             },
             minimap_signals: self.minimap_signals,
+            clock_time: self.clock_time,
             types: self.types,
             auto_scale_on_open: self.auto_scale_on_open,
             theme: self.theme,

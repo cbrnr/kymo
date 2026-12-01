@@ -174,6 +174,7 @@ pub fn settings_window(
                     antialias: settings.antialias,
                     scale_bars: settings.scale_bars,
                     minimap: settings.minimap,
+                    clock_time: settings.clock_time,
                     minimap_height: settings.minimap_height,
                     ..Settings::default()
                 };

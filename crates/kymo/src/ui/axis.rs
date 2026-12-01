@@ -147,6 +147,23 @@ pub fn format_time(t: f64, decimals: usize, clock: Clock) -> String {
     }
 }
 
+/// The times from `start` to `end` on `clock`: "0:12.5 to 0:32.5", the date once where
+/// both have the same ("Dec 2 01:30:00 to 01:30:20").
+pub fn range_text(start: f64, end: f64, decimals: usize, clock: Clock) -> String {
+    let (start, end) = (
+        format_time(start, decimals, clock),
+        format_time(end, decimals, clock),
+    );
+    let same_day = match (start.rsplit_once(' '), end.rsplit_once(' ')) {
+        (Some((day, _)), Some((other, time))) if day == other => Some(time),
+        _ => None,
+    };
+    match same_day.filter(|_| matches!(clock, Clock::Wall(_))) {
+        Some(time) => format!("{start} to {time}"),
+        None => format!("{start} to {end}"),
+    }
+}
+
 /// Seconds in a day.
 const DAY: f64 = 86400.0;
 
@@ -236,6 +253,14 @@ impl WallClock {
             Some(date) => format!("{date} {time}"),
             None => time,
         }
+    }
+
+    /// `t` seconds from the start as [`WallClock::format`] writes it to the millisecond,
+    /// trailing zeros dropped: "23:15:30.5", "Dec 2 01:30:00".
+    pub fn text(&self, t: f64) -> String {
+        let text = self.format(t, 3);
+        let trimmed = text.trim_end_matches('0');
+        trimmed.strip_suffix('.').unwrap_or(trimmed).to_owned()
     }
 
     /// Ticks for the times `time` (from the start) on an axis `width` long, at least

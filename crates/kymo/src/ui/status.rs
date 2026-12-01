@@ -107,11 +107,7 @@ pub fn range_decimals(span: f64) -> usize {
 
 /// The window from `start` to `end` on `clock`: "0:12.5 to 0:32.5".
 pub fn range_text(start: f64, end: f64, decimals: usize, clock: Clock) -> String {
-    format!(
-        "{} to {}",
-        format_time(start, decimals, clock),
-        format_time(end, decimals, clock)
-    )
+    super::axis::range_text(start, end, decimals, clock)
 }
 
 /// "12.345 s · Fp1 −12.34 µV": the time under the pointer, and the channel's reading

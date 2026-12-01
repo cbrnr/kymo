@@ -357,6 +357,7 @@ impl KymoApp {
             viewer.set_trace_width(settings.trace_width);
             viewer.set_animations(settings.animations);
             viewer.set_scale_bars(settings.scale_bars);
+            viewer.set_clock_time(settings.clock_time);
             viewer.set_minimap(
                 settings.minimap,
                 settings.minimap_height,
@@ -609,6 +610,8 @@ impl KymoApp {
             antialias: self.options.settings.antialias,
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
+            clock_time: self.options.settings.clock_time,
+            start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
             shown: viewer.is_some_and(|v| v.legend().shown_count().0 > 0),
             // Not looked for during a drag, which changes the store every frame.
@@ -1029,6 +1032,10 @@ impl KymoApp {
                 minimap: !self.options.settings.minimap,
                 ..self.options.settings.clone()
             }),
+            Action::ToggleClockTime => self.set_settings(Settings {
+                clock_time: !self.options.settings.clock_time,
+                ..self.options.settings.clone()
+            }),
             Action::ToggleAntialias => self.set_settings(Settings {
                 antialias: !self.options.settings.antialias,
                 ..self.options.settings.clone()
@@ -1040,7 +1047,10 @@ impl KymoApp {
             }
             Action::GoToTime => {
                 if let Some(viewer) = self.viewer() {
-                    self.go_to = GoToField::new(format_duration(viewer.view().start()));
+                    let start = viewer.view().start();
+                    let wall = viewer.wall_clock();
+                    let text = wall.map_or_else(|| format_duration(start), |w| w.text(start));
+                    self.go_to = GoToField::new(text, wall);
                     self.go_to_open = true;
                     Overlay::GoToTime.bring_to_front(ctx);
                 }
@@ -1697,6 +1707,7 @@ impl KymoApp {
                 viewer.set_trace_width(self.options.settings.trace_width);
                 viewer.set_animations(self.options.settings.animations);
                 viewer.set_scale_bars(self.options.settings.scale_bars);
+                viewer.set_clock_time(self.options.settings.clock_time);
                 viewer.set_minimap(
                     self.options.settings.minimap,
                     self.options.settings.minimap_height,
@@ -1784,6 +1795,9 @@ struct AppMenuState {
     sidebar: bool,
     scale_bars: bool,
     minimap: bool,
+    clock_time: bool,
+    /// Whether the recording has a start time for Show Clock Time; true without one.
+    start_time: bool,
     antialias: bool,
     /// Whether the recording has stim channels, whose codes the rule annotates.
     stim: bool,
@@ -1816,6 +1830,7 @@ impl MenuState for AppMenuState {
                 self.channels_selected
             }
             Action::SelectBadChannels => self.bad_channels,
+            Action::ToggleClockTime => self.start_time,
             Action::OpenRecent(index) => usize::from(index) < self.recent.len(),
             Action::ClearRecent => !self.recent.is_empty(),
             _ if action.stim_checked(self.stim_options).is_some() => self.stim,
@@ -1829,6 +1844,8 @@ impl MenuState for AppMenuState {
             Action::ToggleSidebar => Some(self.sidebar),
             Action::ToggleScaleBars => Some(self.scale_bars),
             Action::ToggleMinimap => Some(self.minimap),
+            // Off where it can't apply.
+            Action::ToggleClockTime => Some(self.clock_time && self.start_time),
             Action::ToggleAntialias => Some(self.antialias),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),

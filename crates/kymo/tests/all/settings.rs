@@ -47,6 +47,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.trace_width, TraceWidth::Medium);
     assert!(defaults.auto_scale_on_open);
     assert!(defaults.minimap && defaults.minimap_signals);
+    assert!(!defaults.clock_time);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
     // On where Kymo has a system font to use.
@@ -92,6 +93,7 @@ fn saved_settings_read_back() {
         minimap: true,
         minimap_height: 80.5,
         minimap_signals: false,
+        clock_time: true,
         types: types(
             &[
                 ChannelKind::EEG,
@@ -173,6 +175,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         minimap: true,
         minimap_height: 80.5,
         minimap_signals: false,
+        clock_time: true,
         types: types(
             &[ChannelKind::EEG],
             &[ChannelKind::MISC],
@@ -257,6 +260,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
+            "kymo.clock_time",
+            Settings {
+                clock_time: defaults.clock_time,
+                ..saved.clone()
+            },
+        ),
+        (
             "kymo.auto_scale_on_open",
             Settings {
                 auto_scale_on_open: defaults.auto_scale_on_open,
@@ -325,6 +335,7 @@ fn values_out_of_range_are_clamped() {
         minimap: false,
         minimap_height: 1.0,
         minimap_signals: true,
+        clock_time: false,
         types: TypeSettings::default(),
         auto_scale_on_open: false,
         theme: Theme::System,
