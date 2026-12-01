@@ -1,6 +1,6 @@
 //! Time axis ticks and labels.
 
-use kymo::ui::axis::{Clock, format_time, step, ticks};
+use kymo::ui::axis::{Clock, Unreadable, WallClock, format_time, step, ticks};
 use proptest::prelude::*;
 
 /// Seconds from a label as the axis writes it ("12.5 s", "2:30", "1:02:03.25").
@@ -146,5 +146,145 @@ proptest! {
             let back = parse_time(&text).unwrap();
             prop_assert!((back - t).abs() < 1e-6, "{text} read as {back}, not {t}");
         }
+    }
+}
+
+/// A clock starting at `hh:mm:ss.fff` on Dec 1, 2026, for `hours` hours.
+fn wall(hour: i8, minute: i8, second: i8, millis: i32, hours: f64) -> WallClock {
+    let start = jiff::civil::date(2026, 12, 1).at(hour, minute, second, millis * 1_000_000);
+    WallClock::new(start, hours * 3600.0)
+}
+
+fn labels(clock: &WallClock, time: std::ops::Range<f64>, width: f64) -> Vec<String> {
+    clock
+        .ticks(time, width, 80.0)
+        .into_iter()
+        .map(|t| t.label)
+        .collect()
+}
+
+#[test]
+fn clock_ticks_fall_on_round_times_of_day() {
+    let clock = wall(22, 47, 13, 400, 8.0);
+    let ticks = clock.ticks(0.0..60.0, 800.0, 80.0);
+    assert_eq!(ticks[0].label, "22:47:20");
+    assert!((ticks[0].time - 6.6).abs() < 1e-9);
+    assert_eq!(ticks[1].label, "22:47:30");
+    // Minutes without seconds, the date at midnight.
+    assert_eq!(
+        labels(&clock, 0.0..8.0 * 3600.0, 800.0)[..4],
+        ["23:00", "Dec 2", "01:00", "02:00"]
+    );
+    assert_eq!(
+        labels(&clock, 4000.0..4300.0, 400.0)[..2],
+        ["23:54", "23:55"]
+    );
+    assert_eq!(
+        labels(&clock, 46.6..47.6, 400.0)[..3],
+        ["22:48:00.0", "22:48:00.2", "22:48:00.4"]
+    );
+}
+
+#[test]
+fn clock_times_carry_their_date_past_midnight() {
+    // Within one day: times alone.
+    let evening = wall(20, 0, 0, 0, 2.0);
+    assert!(!evening.dated());
+    assert_eq!(format_time(90.5, 1, Clock::Wall(evening)), "20:01:30.5");
+    // Through the night: every time with its date, rounded once.
+    let night = wall(22, 0, 0, 0, 8.0);
+    assert!(night.dated());
+    assert_eq!(night.format(0.0, 0), "Dec 1 22:00:00");
+    assert_eq!(night.format(7199.96, 1), "Dec 2 00:00:00.0");
+    assert_eq!(night.format(3.5 * 3600.0, 3), "Dec 2 01:30:00.000");
+    // Over the year's end.
+    let start = jiff::civil::date(2026, 12, 31).at(23, 0, 0, 0);
+    assert_eq!(
+        WallClock::new(start, 7200.0).format(3600.0, 0),
+        "Jan 1 00:00:00"
+    );
+}
+
+#[test]
+fn clock_times_parse_as_their_first_time_in_the_recording() {
+    let clock = wall(22, 47, 13, 400, 8.0);
+    let at = |text: &str| clock.parse(text);
+    assert!((at("23:00").unwrap() - 766.6).abs() < 1e-6);
+    assert!((at("01:30").unwrap() - 9766.6).abs() < 1e-6);
+    assert!((at("1:30:00,5").unwrap() - 9767.1).abs() < 1e-6);
+    assert!((at(" dec  2 01:30 ").unwrap() - at("01:30").unwrap()).abs() < 1e-9);
+    assert_eq!(at("Dec 1 22:47:13.4"), Ok(0.0));
+    // Without the start's fraction, still the start.
+    assert_eq!(at("22:47:13"), Ok(0.0));
+    // Before the start that day, so the next, after the end.
+    assert_eq!(at("22:00"), Err(Unreadable::Outside));
+    assert_eq!(at("Dec 1 22:00"), Err(Unreadable::Outside));
+    assert_eq!(at("Dec 3 01:30"), Err(Unreadable::Outside));
+    for bad in [
+        "",
+        "23",
+        "24:00",
+        "23:60",
+        "23:5",
+        "23:15:60",
+        "23:15:3",
+        "Foo 2 01:30",
+        "Dec 01:30",
+        "Dec 32 01:30",
+        "1:2:3:4",
+        "+1:00",
+        "23:15:30.x",
+    ] {
+        assert_eq!(at(bad), Err(Unreadable::NotATime), "{bad:?}");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+
+    #[test]
+    fn clock_ticks_are_round_times_of_day_spaced_by_the_step(
+        start in 0.0..86400.0f64,
+        span_log in -2.0..5.5f64,
+        offset in 0.0..1.0f64,
+        width in 50.0..4000.0f64,
+    ) {
+        let begin = jiff::civil::date(2026, 12, 1).at(0, 0, 0, 0)
+            + jiff::SignedDuration::from_secs_f64(start);
+        let span = 10f64.powf(span_log);
+        let clock = WallClock::new(begin, 4.0 * span);
+        let time = offset * span..offset * span + span;
+        let step = step(span, width, 80.0).unwrap();
+        let ticks = clock.ticks(time.clone(), width, 80.0);
+        let origin = begin.duration_since(begin.date().at(0, 0, 0, 0)).as_secs_f64();
+        let slack = |t: f64| step * 1e-6 + 8.0 * f64::EPSILON * (t.abs() + 86400.0);
+        for pair in ticks.windows(2) {
+            prop_assert!(((pair[1].time - pair[0].time) - step).abs() <= slack(pair[1].time));
+            prop_assert_ne!(&pair[0].label, &pair[1].label);
+        }
+        for tick in &ticks {
+            prop_assert!(time.contains(&tick.time) || (tick.time - time.end).abs() <= slack(tick.time));
+            let clock_time = origin + tick.time;
+            prop_assert!(
+                (clock_time - (clock_time / step).round() * step).abs() <= slack(clock_time),
+                "{} at {clock_time}", tick.label
+            );
+        }
+    }
+
+    /// What the status line writes reads back as its time.
+    #[test]
+    fn written_clock_times_parse_back(
+        start in 0.0..86400.0f64,
+        hours in 0.01..72.0f64,
+        at in 0.0..1.0f64,
+    ) {
+        let begin = jiff::civil::date(2026, 12, 1).at(0, 0, 0, 0)
+            + jiff::SignedDuration::from_secs_f64(start);
+        let clock = WallClock::new(begin, hours * 3600.0);
+        let t = at * (hours * 3600.0 - 0.001);
+        let text = clock.format(t, 3);
+        let back = clock.parse(&text).unwrap();
+        prop_assert!((back - t).abs() <= 0.0005 + 1e-6, "{text} read as {back}, not {t}");
     }
 }
