@@ -291,6 +291,15 @@ fn draw_edge_marker(
 /// the channel types' revision, as the unit follows the type.
 type RowValuesKey = (u64, u64, u64, u64);
 
+/// The toolbar at the window's top, unified with its title bar (macOS): [`Viewer::show`]
+/// draws it after the sidebar, which then reaches up to the window's top edge, its top
+/// `height` left free for the window buttons, and puts the status line under the traces
+/// only, as macOS apps do.
+pub struct TopBar<'a> {
+    pub height: f32,
+    pub draw: &'a mut dyn FnMut(&mut Ui),
+}
+
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
 pub struct Shown {
@@ -1137,6 +1146,7 @@ impl Viewer {
         keymap: &Keymap,
         sidebar: bool,
         annotation_colors: &mut AnnotationColors,
+        mut top_bar: Option<TopBar>,
     ) -> Shown {
         self.sync_stim(ui.ctx());
         self.legend.apply_colors(annotation_colors);
@@ -1151,21 +1161,9 @@ impl Viewer {
         let mut channel_types = false;
         let mut marks = None;
         let types_before = self.types.clone();
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(color) = self.status.swatch {
-                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
-                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
-                }
-                ui.label(&self.status.left);
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    go_to = self.range_button(ui, keymap).clicked();
-                    ui.label(&self.status.right);
-                });
-            });
-        });
+        if top_bar.is_none() {
+            go_to = self.status_line_panel(ui, keymap);
+        }
         // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
         // it; back out again while dragging, it shows again; released, it stays hidden.
         // The drag goes on while the panel (its edge) is hidden, as egui keeps a drag whose
@@ -1190,6 +1188,10 @@ impl Viewer {
                 .min_size(SIDEBAR_MIN_WIDTH)
                 .max_size((ui.available_width() * SIDEBAR_MAX_FRACTION).max(SIDEBAR_MIN_WIDTH))
                 .show(ui, |ui| {
+                    // Clear of the window buttons, level with the traces below the bar.
+                    if let Some(bar) = &top_bar {
+                        ui.add_space(bar.height);
+                    }
                     let header = within_width(ui, |ui| {
                         header_panel(
                             ui,
@@ -1231,6 +1233,10 @@ impl Viewer {
                 self.relabel(id, description);
             }
         }
+        if let Some(bar) = &mut top_bar {
+            (bar.draw)(ui);
+            go_to = self.status_line_panel(ui, keymap);
+        }
         let minimap = egui::CentralPanel::default()
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
             .inner;
@@ -1266,6 +1272,28 @@ impl Viewer {
             minimap_height: minimap.height,
             minimap_signals: minimap.signals,
         }
+    }
+
+    /// The status line at the bottom of what is left of `ui`; whether its range was clicked,
+    /// for Go to Time.
+    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap) -> bool {
+        let mut go_to = false;
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(color) = self.status.swatch {
+                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
+                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
+                }
+                ui.label(&self.status.left);
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    go_to = self.range_button(ui, keymap).clicked();
+                    ui.label(&self.status.right);
+                });
+            });
+        });
+        go_to
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a

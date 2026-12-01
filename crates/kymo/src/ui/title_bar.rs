@@ -1,13 +1,14 @@
 //! The header bar on macOS, where the window's title bar is unified with it
-//! ([`crate::window_chrome`]): the recording's name in the middle, toolbar buttons at either
-//! end, the window buttons' room left free at the left. Dragging its empty space moves the
-//! window, as the title bar's would.
+//! ([`crate::window_chrome`]): the sidebar button at the sidebar's right edge (the sidebar
+//! reaches up to the window's top edge), or after the window buttons while it is hidden, and
+//! toolbar buttons at the right end. No title: the sidebar names the recording. Dragging the
+//! empty space of the window's top strip moves the window, as the title bar's would.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Sense, Shape, Stroke,
-    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, accesskit::Role, pos2, text::LayoutJob, vec2,
+    self, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::action::Action;
@@ -26,29 +27,12 @@ const SPACING: f32 = 4.0;
 /// The room between the window buttons, or the window's edge, and the toolbar buttons.
 const GAP: f32 = 10.0;
 
-/// The room between the title and the buttons, at the least.
-const TITLE_GAP: f32 = 12.0;
-
 /// The bar's measures: as tall as the window's title bar, and where its window buttons end,
-/// in egui's points.
-pub struct TitleBar<'a> {
+/// from the window's left edge, in egui's points.
+#[derive(Clone, Copy)]
+pub struct TitleBar {
     pub height: f32,
     pub left: f32,
-    /// The recording's name, or the app's.
-    pub title: &'a str,
-    /// Whether the recording has unsaved changes.
-    pub edited: bool,
-    /// Whether the title starts after the buttons at the left (macOS 26 and later) rather
-    /// than in the middle.
-    pub title_at_left: bool,
-}
-
-/// What was clicked in the bar.
-#[derive(Default)]
-pub struct Clicked {
-    pub action: Option<Action>,
-    /// A double click on its empty space, for the window to zoom (or what the system says).
-    pub double_click: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -63,7 +47,7 @@ enum Icon {
 /// state (a sidebar button doesn't, as macOS's don't).
 struct Tool(Action, Icon, &'static str, bool);
 
-/// The buttons after the window buttons, left to right.
+/// The buttons at the sidebar's right edge, or after the window buttons, left to right.
 const LEADING: [Tool; 1] = [Tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false)];
 
 /// The buttons at the right end, right to left.
@@ -78,9 +62,32 @@ const TRAILING: [Tool; 3] = [
     ),
 ];
 
-/// Draws the bar at the top of `ui`, before any other panel.
-pub fn show(ui: &mut Ui, bar: TitleBar, state: &dyn MenuState, platform: Platform) -> Clicked {
-    let mut clicked = Clicked::default();
+/// The window's top strip, `height` tall, as a title bar: dragging it moves the window.
+/// Before any panel, so that the toolbar's buttons, added later, take the clicks on them.
+/// Whether it was double-clicked, for the window to zoom (or what the system says).
+pub fn drag_strip(ui: &mut Ui, height: f32) -> bool {
+    let mut rect = ui.max_rect();
+    rect.set_height(height);
+    let strip = ui.interact(
+        rect,
+        ui.scope_id().with("title bar"),
+        Sense::click_and_drag(),
+    );
+    if strip.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    strip.double_clicked()
+}
+
+/// Draws the toolbar at the top of what is left of `ui`: after the sidebar, before the
+/// other panels. The action of a clicked button.
+pub fn show(
+    ui: &mut Ui,
+    bar: TitleBar,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> Option<Action> {
+    let mut clicked = None;
     egui::Panel::top("title bar")
         .exact_size(bar.height)
         .resizable(false)
@@ -89,93 +96,40 @@ pub fn show(ui: &mut Ui, bar: TitleBar, state: &dyn MenuState, platform: Platfor
         .frame(Frame::NONE.fill(ui.visuals().panel_fill))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            // First, so the buttons, added after it, take the clicks on them.
-            let background = ui.interact(
-                rect,
-                ui.scope_id().with("background"),
-                Sense::click_and_drag(),
-            );
-            if background.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            clicked.double_click = background.double_clicked();
-
             let size = vec2(BUTTON.x, BUTTON.y.min(bar.height - 2.0 * BUTTON_MARGIN));
             // On the window buttons' middle, which is the bar's.
             let y = rect.top() + bar.height / 2.0 - size.y / 2.0;
-            let mut x = rect.left() + bar.left + GAP;
+            // At the sidebar's right edge, in its top strip, or after the window buttons
+            // without a sidebar (when the bar starts at the window's left edge).
+            let window_left = ui.ctx().content_rect().left();
+            let sidebar = rect.left() > window_left + 0.5;
+            let leading = LEADING.len() as f32;
+            let width = leading * size.x + (leading - 1.0) * SPACING;
+            let mut x = if sidebar {
+                // Outside the bar, so it may draw there.
+                ui.set_clip_rect(ui.ctx().content_rect());
+                rect.left() - GAP - width
+            } else {
+                window_left + bar.left + GAP
+            };
             for tool in &LEADING {
                 let button = Rect::from_min_size(pos2(x, y), size);
                 if tool_button(ui, button, tool, state, platform) {
-                    clicked.action = Some(tool.0);
+                    clicked = Some(tool.0);
                 }
                 x += size.x + SPACING;
             }
-            let leading_end = x - SPACING;
             let mut x = rect.right() - GAP;
             for tool in &TRAILING {
                 x -= size.x;
                 let button = Rect::from_min_size(pos2(x, y), size);
                 if tool_button(ui, button, tool, state, platform) {
-                    clicked.action = Some(tool.0);
+                    clicked = Some(tool.0);
                 }
                 x -= SPACING;
             }
-            let trailing_start = x + SPACING;
-            title(
-                ui,
-                rect,
-                leading_end + TITLE_GAP,
-                trailing_start - TITLE_GAP,
-                &bar,
-            );
         });
     clicked
-}
-
-/// The title, after the buttons at the left or centered on the window, as macOS puts it;
-/// centered, moved aside if the buttons are in its way; shortened in the middle if it fits
-/// between them no other way.
-fn title(ui: &Ui, bar: Rect, left: f32, right: f32, title_bar: &TitleBar) {
-    let width = right - left;
-    if width <= 0.0 {
-        return;
-    }
-    let font = TextStyle::Body.resolve(ui.style());
-    let visuals = ui.visuals();
-    let suffix = if title_bar.edited { " — Edited" } else { "" };
-    let suffix_width = ui
-        .painter()
-        .layout_no_wrap(suffix.to_owned(), font.clone(), Color32::PLACEHOLDER)
-        .size()
-        .x;
-    let name = crate::ui::elide_middle(
-        ui.ctx(),
-        title_bar.title,
-        &font,
-        (width - suffix_width).max(0.0),
-    )
-    .unwrap_or_else(|| title_bar.title.to_owned());
-    let mut job = LayoutJob::default();
-    let format = |color| egui::TextFormat::simple(font.clone(), color);
-    job.append(&name, 0.0, format(visuals.strong_text_color()));
-    job.append(suffix, 0.0, format(visuals.weak_text_color()));
-    let galley = ui.painter().layout_job(job);
-    let half = galley.size().x / 2.0;
-    let center = if title_bar.title_at_left {
-        left + half
-    } else {
-        bar.center()
-            .x
-            .clamp(left + half, (right - half).max(left + half))
-    };
-    let pos = Align2::CENTER_CENTER
-        .anchor_size(
-            pos2(center, bar.top() + title_bar.height / 2.0),
-            galley.size(),
-        )
-        .min;
-    ui.painter().galley(pos, galley, visuals.text_color());
 }
 
 /// A toolbar button in `rect`: framed while hovered or pressed, and while its action is on
