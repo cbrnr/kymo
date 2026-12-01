@@ -24,6 +24,18 @@ pub const WINDOW_MARGIN: egui::Margin = egui::Margin::same(16);
 /// stays as tall as it was, only the window's content gets [`WINDOW_MARGIN`].
 pub const TITLE_MARGIN: egui::Margin = egui::Margin::same(6);
 
+/// Whether a window's close button sits at the left end of its title bar, as macOS's do,
+/// rather than at the right, as on Windows and Linux (and egui's).
+pub const CLOSE_AT_LEFT: bool = cfg!(target_os = "macos");
+
+/// The height of a window's title bar: its [`TITLE_MARGIN`] around a heading's row, which
+/// egui's close button is as tall as.
+pub fn title_height(ctx: &egui::Context) -> f32 {
+    let style = ctx.global_style();
+    let row = ctx.fonts_mut(|f| f.row_height(&egui::TextStyle::Heading.resolve(&style)));
+    f32::from(TITLE_MARGIN.top) + row + f32::from(TITLE_MARGIN.bottom)
+}
+
 /// The frame of a window's title bar: the window's, with [`TITLE_MARGIN`].
 pub fn title_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).inner_margin(TITLE_MARGIN)
@@ -101,14 +113,16 @@ pub fn modal<T>(
     }
 }
 
-/// The close button at the right end of a title bar `bar`, as egui draws a window's; whether
-/// it was clicked.
-fn close_button(ui: &mut egui::Ui, bar: egui::Rect, style: &egui::Style) -> bool {
+/// The close button of a title bar `bar`, as egui draws a window's, at its left end on macOS
+/// and its right end elsewhere ([`CLOSE_AT_LEFT`]); whether it was clicked.
+pub fn close_button(ui: &mut egui::Ui, bar: egui::Rect, style: &egui::Style) -> bool {
     let size = close_size(ui, style);
-    let center = egui::pos2(
-        bar.right() - f32::from(TITLE_MARGIN.right) - size / 2.0,
-        bar.center().y,
-    );
+    let x = if CLOSE_AT_LEFT {
+        bar.left() + f32::from(TITLE_MARGIN.left) + size / 2.0
+    } else {
+        bar.right() - f32::from(TITLE_MARGIN.right) - size / 2.0
+    };
+    let center = egui::pos2(x, bar.center().y);
     let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
     let response = ui.interact(rect, ui.auto_id_with("close"), egui::Sense::click());
     response.widget_info(|| {

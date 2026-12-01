@@ -11,7 +11,7 @@ use crate::ui::fonts::SYSTEM_FONT_NAME;
 use crate::ui::minimap;
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
-use crate::ui::{Overlay, theme, window_title};
+use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// What the Channel Types row's button is labeled.
 pub const EDIT_TYPES: &str = "Edit\u{2026}";
@@ -37,10 +37,6 @@ pub fn settings_window(
     let defaults = Settings::default();
     Overlay::Settings.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::Settings, "Settings"))
-        .id(Overlay::Settings.id())
-        .title_frame(theme::title_frame(ctx))
-        .open(open)
-        .collapsible(false)
         .resizable(false)
         // The window's width counts its frame too.
         .min_width(
@@ -50,7 +46,7 @@ pub fn settings_window(
                     .sum()
                     .x,
         )
-        .show(ctx, |ui| {
+        .show_overlay(ctx, Overlay::Settings, open, |ui| {
             // Within most of the screen, scrolling beyond.
             let max_height = ui.ctx().content_rect().height() * 0.8;
             egui::ScrollArea::vertical()

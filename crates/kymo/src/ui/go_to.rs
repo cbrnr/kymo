@@ -4,7 +4,7 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Key, TextEdit};
 
 use super::axis::parse_time;
-use super::{Overlay, theme, window_title};
+use super::{Overlay, OverlayWindow, window_title};
 use crate::action::Action;
 
 /// What the window's field holds between frames.
@@ -56,16 +56,12 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
         Action::GoToTime.label().trim_end_matches('…'),
     );
     egui::Window::new(title)
-        .id(Overlay::GoToTime.id())
-        .title_frame(theme::title_frame(ctx))
-        .open(open)
-        .collapsible(false)
         .resizable(false)
         // Exactly as wide as the content plus the frame; egui's default width is wider.
         .default_width(width)
         .min_width(width)
         .max_width(width)
-        .show(ctx, |ui| {
+        .show_overlay(ctx, Overlay::GoToTime, open, |ui| {
             ui.set_width(WIDTH);
             ui.label("Time from the Start of the Recording:");
             let output = TextEdit::singleline(&mut field.text)
