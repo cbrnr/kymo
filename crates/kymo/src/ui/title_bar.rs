@@ -80,17 +80,15 @@ pub fn show(ui: &mut Ui, bar: TitleBar, state: &dyn MenuState, platform: Platfor
 }
 
 /// The sidebar button in `rect`: framed while hovered or pressed (not while the sidebar is
-/// shown, as macOS's isn't). Whether it was clicked.
+/// shown, as macOS's isn't). Whether it was clicked. Pressing it never drags the window.
 fn sidebar_button(ui: &mut Ui, rect: Rect, state: &dyn MenuState, platform: Platform) -> bool {
     let action = Action::ToggleSidebar;
     let name = "Sidebar";
     let enabled = state.enabled(action);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(rect, ui.scope_id().with(name), sense);
+    // Drags too, disabled as well, so that pressing it and moving doesn't drag the strip
+    // below it, and the window with it: egui hands a drag on a button that only clicks to
+    // the drag widget underneath.
+    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let visuals = ui.visuals();
     let fill = if enabled && response.is_pointer_button_down_on() {
@@ -111,9 +109,9 @@ fn sidebar_button(ui: &mut Ui, rect: Rect, state: &dyn MenuState, platform: Plat
     let shortcut = Keymap::chord(action)
         .map(|c| format!(" ({})", c.display(platform)))
         .unwrap_or_default();
-    response
-        .on_hover_text(format!("{name}{shortcut}"))
-        .clicked()
+    let clicked = response.clicked();
+    response.on_hover_text(format!("{name}{shortcut}"));
+    enabled && clicked
 }
 
 /// The sidebar icon, a window with a sidebar, 18 points wide, around `c`.

@@ -2,13 +2,12 @@
 
 ## [UNRELEASED] · 2026-12-01
 ### ✨ Added
-- Leave full screen with Esc on macOS 26 and later, as macOS's own apps do ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).
+- Unify the title bar with the window on macOS, with the sidebar reaching up to the top edge and the main area in the content color of macOS's own apps ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).
 - Hide or show the status bar with View → Show Status Bar ([#59](https://github.com/cbrnr/kymo/pull/59) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show clock times instead of times from the start with View → Show Clock Time ([#56](https://github.com/cbrnr/kymo/pull/56) by [Clemens Brunner](https://github.com/cbrnr)).
 - Choose how wide traces are drawn in Settings (Thin, Medium or Thick); traces are thicker by default ([#51](https://github.com/cbrnr/kymo/pull/51) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
-- Unify the title bar with the window on macOS, with the sidebar reaching up to the top edge and the main area in the content color of macOS's own apps ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).
 - Put the close button of windows and dialogs at the left end of their title bar on macOS ([#54](https://github.com/cbrnr/kymo/pull/54) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
