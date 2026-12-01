@@ -234,10 +234,13 @@ impl KymoApp {
     pub fn new(ctx: &egui::Context, gpu: Gpu, options: Options, path: Option<PathBuf>) -> Self {
         // ⌘+ and ⌘− zoom time, not the interface. The title bar's theme is ours: egui sets
         // it only when its theme changes, not again when the system's does (see
-        // `apply_theme`).
+        // `apply_theme`). A press held any time still clicks when released over the widget,
+        // as native buttons do; egui gives up on it after 0.8 s otherwise, and the widget
+        // loses its hover and pressed looks while held.
         ctx.options_mut(|o| {
             o.zoom_with_keyboard = false;
             o.sync_window_theme = false;
+            o.input_options.max_click_duration = f64::INFINITY;
         });
         let system_font = options.settings.system_font;
         apply_fonts(ctx, system_font);

@@ -191,8 +191,8 @@ fn arrows(ui: &mut Ui, id: Id) -> f64 {
     let mut steps = 0.0;
     for (half, direction, name) in halves {
         let half_id = id.with(name);
-        // Dragging too: egui drops a press that only clicks once it is held longer than a
-        // click (0.8 s).
+        // Dragging too: egui drops a press that only clicks once the pointer moves too far
+        // for a click, and the steps go on while it is held off the arrow.
         let response = ui.interact(half, half_id, Sense::click_and_drag());
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
