@@ -56,16 +56,3 @@ pub fn wgpu_setup() -> eframe::egui_wgpu::WgpuSetup {
     }));
     eframe::egui_wgpu::WgpuSetup::CreateNew(setup)
 }
-
-/// The adapter a window draws with, for the About window: "AMD Radeon RX 7600 (DX12)".
-pub fn adapter_label(info: &wgpu::AdapterInfo) -> String {
-    let backend = match info.backend {
-        Backend::Dx12 => "DX12",
-        Backend::Vulkan => "Vulkan",
-        Backend::Metal => "Metal",
-        Backend::Gl => "OpenGL",
-        Backend::BrowserWebGpu => "WebGPU",
-        Backend::Noop => "none",
-    };
-    format!("{} ({backend})", info.name)
-}

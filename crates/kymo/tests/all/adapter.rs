@@ -1,8 +1,6 @@
 //! Which graphics adapter draws: wgpu's order by device type, ties broken by backend.
 
 use eframe::egui_wgpu::wgpu::{Backend, DeviceType, PowerPreference};
-use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
 use kymo::render::adapter_rank;
 
 const HIGH: PowerPreference = PowerPreference::HighPerformance;
@@ -83,11 +81,4 @@ fn without_a_power_preference_only_the_backend_counts() {
         ranked(&candidates, PowerPreference::None)[0],
         (Backend::Dx12, DeviceType::Cpu)
     );
-}
-
-#[test]
-fn about_names_the_graphics_adapter() {
-    let harness = Harness::builder()
-        .build_ui(|ui| kymo::ui::menus::about_window(ui.ctx(), &mut true, Some("Test GPU (DX12)")));
-    harness.get_by_label("GPU: Test GPU (DX12)");
 }

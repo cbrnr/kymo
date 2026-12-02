@@ -266,8 +266,7 @@ pub fn shortcuts_window(ctx: &egui::Context, open: &mut bool, platform: Platform
 const COLUMN_GAP: f32 = 32.0;
 
 /// The About window (Windows and Linux; macOS uses the system's About panel).
-/// `adapter` is the graphics adapter the window draws with, for bug reports.
-pub fn about_window(ctx: &egui::Context, open: &mut bool, adapter: Option<&str>) {
+pub fn about_window(ctx: &egui::Context, open: &mut bool) {
     Overlay::About.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::About, Action::About.label()))
         .resizable(false)
@@ -280,21 +279,12 @@ pub fn about_window(ctx: &egui::Context, open: &mut bool, adapter: Option<&str>)
                 ui.add_space(6.0);
                 ui.label(COPYRIGHT);
                 ui.label(RichText::new(LICENSE).weak());
-                if let Some(adapter) = adapter {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(graphics_line(adapter)).weak());
-                }
             });
         });
 }
 
 /// The title of File → Open Recent.
 pub const RECENT_TITLE: &str = "Open Recent";
-
-/// The About line naming the graphics adapter, for bug reports.
-pub fn graphics_line(adapter: &str) -> String {
-    format!("GPU: {adapter}")
-}
 
 /// What Kymo is, for About windows and panels.
 pub const ABOUT: &str = "A viewer for large EEG and MEG recordings.";

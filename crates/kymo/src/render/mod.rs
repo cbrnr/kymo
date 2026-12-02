@@ -9,7 +9,7 @@ mod adapter;
 mod frame;
 mod gpu;
 
-pub use adapter::{adapter_label, adapter_rank, select_adapter, wgpu_setup};
+pub use adapter::{adapter_rank, select_adapter, wgpu_setup};
 pub use frame::{
     ChannelDraw, Coefficients, EDGE_TOLERANCE, Frame, Hatch, Native, Part, Row, Scene, TileDraw,
     faded,

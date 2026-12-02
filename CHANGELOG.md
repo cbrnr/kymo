@@ -2,7 +2,6 @@
 
 ## [UNRELEASED] · 2026-12-02
 ### ✨ Added
-- Show the graphics adapter Kymo draws with in the About window ([#61](https://github.com/cbrnr/kymo/pull/61) by [Clemens Brunner](https://github.com/cbrnr)).
 - Hide or show the status bar with View → Show Status Bar ([#59](https://github.com/cbrnr/kymo/pull/59) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show clock times instead of times from the start with View → Show Clock Time ([#56](https://github.com/cbrnr/kymo/pull/56) by [Clemens Brunner](https://github.com/cbrnr)).
 - Choose how wide traces are drawn in Settings (Thin, Medium or Thick); traces are thicker by default ([#51](https://github.com/cbrnr/kymo/pull/51) by [Clemens Brunner](https://github.com/cbrnr)).

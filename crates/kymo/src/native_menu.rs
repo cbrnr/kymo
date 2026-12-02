@@ -21,9 +21,8 @@ use crate::action::Action;
 use crate::keymap::{Chord, Platform};
 use crate::menu::{Item, Role, SystemItem, menu_bar};
 use crate::recent::Recent;
-use crate::render::adapter_label;
 use crate::settings::Theme;
-use crate::ui::menus::{ABOUT, COPYRIGHT, LICENSE, MenuState, RECENT_TITLE, graphics_line};
+use crate::ui::menus::{ABOUT, COPYRIGHT, LICENSE, MenuState, RECENT_TITLE};
 
 /// The menu bar and its action items.
 pub struct NativeMenu {
@@ -100,21 +99,13 @@ impl NativeMenu {
     /// application's on macOS, replacing winit's default one, on the window on Windows.
     /// Menu events wake the window. Call on the main thread.
     pub fn attach(cc: &eframe::CreationContext<'_>) -> anyhow::Result<NativeMenu> {
-        let adapter = cc
-            .wgpu_render_state
-            .as_ref()
-            .map(|state| adapter_label(&state.adapter.get_info()));
-        let mut menu = NativeMenu::new(Platform::current(), &cc.egui_ctx, adapter.as_deref())?;
+        let mut menu = NativeMenu::new(Platform::current(), &cc.egui_ctx)?;
         menu.install(cc)?;
         Ok(menu)
     }
 
-    /// Builds the menu bar for `platform`; About names `adapter`. Menu events wake `ctx`.
-    fn new(
-        platform: Platform,
-        ctx: &egui::Context,
-        adapter: Option<&str>,
-    ) -> muda::Result<NativeMenu> {
+    /// Builds the menu bar for `platform`. Menu events wake `ctx`.
+    fn new(platform: Platform, ctx: &egui::Context) -> muda::Result<NativeMenu> {
         let (tx, events) = mpsc::channel();
         let wake = ctx.clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
@@ -122,12 +113,6 @@ impl NativeMenu {
             wake.request_repaint();
         }));
 
-        // macOS's panel shows only name, version, copyright and credits, not comments or
-        // license, so the credits carry both.
-        let mut credits = format!("{ABOUT}\n\n{LICENSE}");
-        if let Some(adapter) = adapter {
-            credits += &format!("\n\n{}", graphics_line(adapter));
-        }
         let menu = Menu::new();
         let mut items = Vec::new();
         let mut recent = None;
@@ -139,7 +124,6 @@ impl NativeMenu {
                 platform,
                 &mut items,
                 &mut recent,
-                &credits,
             )?;
             menu.append(&submenu)?;
             #[cfg(target_os = "macos")]
@@ -301,7 +285,6 @@ fn append(
     platform: Platform,
     entries: &mut Vec<(Action, Entry)>,
     recent: &mut Option<Submenu>,
-    credits: &str,
 ) -> muda::Result<()> {
     for item in items {
         match item {
@@ -332,11 +315,11 @@ fn append(
                 };
                 entries.push((*action, entry));
             }
-            Item::System(system) => submenu.append(&system_item(*system, credits))?,
+            Item::System(system) => submenu.append(&system_item(*system))?,
             Item::Separator => submenu.append(&PredefinedMenuItem::separator())?,
             Item::Submenu { title, items } => {
                 let inner = Submenu::new(*title, true);
-                append(&inner, items, platform, entries, recent, credits)?;
+                append(&inner, items, platform, entries, recent)?;
                 submenu.append(&inner)?;
             }
             Item::Recent => {
@@ -349,8 +332,7 @@ fn append(
     Ok(())
 }
 
-/// `credits` is the About panel's text below the copyright.
-fn system_item(item: SystemItem, credits: &str) -> PredefinedMenuItem {
+fn system_item(item: SystemItem) -> PredefinedMenuItem {
     let label = Some(item.label());
     match item {
         SystemItem::About => PredefinedMenuItem::about(
@@ -358,8 +340,10 @@ fn system_item(item: SystemItem, credits: &str) -> PredefinedMenuItem {
             Some(AboutMetadata {
                 name: Some("Kymo".into()),
                 version: Some(kymo_core::version().into()),
+                // macOS's panel shows only name, version, copyright and credits, not
+                // comments or license, so the credits carry both.
                 copyright: Some(COPYRIGHT.into()),
-                credits: Some(credits.into()),
+                credits: Some(format!("{ABOUT}\n{LICENSE}")),
                 ..Default::default()
             }),
         ),
