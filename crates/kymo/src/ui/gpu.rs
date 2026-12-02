@@ -60,7 +60,7 @@ impl Gpu {
         }
     }
 
-    /// The adapter the window draws with: "AMD Radeon RX 7600 (Dx12)".
+    /// The adapter the window draws with: "AMD Radeon RX 7600 (DX12)".
     pub fn adapter(&self) -> Option<&str> {
         self.adapter.as_deref()
     }

@@ -102,7 +102,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 
 ## Installation
 
-Download Kymo for your platform from the [Releases](https://github.com/cbrnr/kymo/releases) page. Kymo needs a graphics driver that supports Metal (macOS), DirectX 12 (Windows, or Vulkan if DirectX 12 is missing), or Vulkan (Linux). Help → About shows which graphics adapter Kymo uses (Windows and Linux).
+Download Kymo for your platform from the [Releases](https://github.com/cbrnr/kymo/releases) page. Kymo needs a graphics driver that supports Metal (macOS), DirectX 12 (Windows, or Vulkan if DirectX 12 is missing), or Vulkan (Linux). The About window shows which graphics adapter Kymo uses.
 
 ### macOS
 

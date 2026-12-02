@@ -282,7 +282,7 @@ pub fn about_window(ctx: &egui::Context, open: &mut bool, adapter: Option<&str>)
                 ui.label(RichText::new(LICENSE).weak());
                 if let Some(adapter) = adapter {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(format!("Graphics: {adapter}")).weak());
+                    ui.label(RichText::new(graphics_line(adapter)).weak());
                 }
             });
         });
@@ -290,6 +290,11 @@ pub fn about_window(ctx: &egui::Context, open: &mut bool, adapter: Option<&str>)
 
 /// The title of File → Open Recent.
 pub const RECENT_TITLE: &str = "Open Recent";
+
+/// The About line naming the graphics adapter, for bug reports.
+pub fn graphics_line(adapter: &str) -> String {
+    format!("Graphics: {adapter}")
+}
 
 /// What Kymo is, for About windows and panels.
 pub const ABOUT: &str = "A viewer for large EEG and MEG recordings.";
