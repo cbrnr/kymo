@@ -819,7 +819,7 @@ impl KymoApp {
         }
         self.take_dropped(&ctx);
         shortcuts_window(&ctx, &mut self.shortcuts_open, self.keymap.platform());
-        about_window(&ctx, &mut self.about_open);
+        about_window(&ctx, &mut self.about_open, self.gpu.adapter());
         if self.viewer().is_none() {
             self.go_to_open = false;
             self.info_open = false;
