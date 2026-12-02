@@ -14,7 +14,7 @@ Kymo is named after the kymograph, a rotating drum used to record physiological 
 - **Scrolling and zooming stay smooth.** Kymo maintains 60 frames per second or more, whether displaying just a few samples or an entire recording. If some data is not ready yet, it shows a coarser version until the detail is available.
 - **Memory use stays low.** Kymo reads only the data needed for the current view, keeping memory use low even for recordings with tens of gigabytes of data.
 - **Every peak remains visible.** Each pixel represents the minimum and maximum of all samples it covers, ensuring that spikes and artifacts remain visible even when zoomed out.
-- **Rendering uses the GPU.** Kymo uses Metal, Vulkan, or DirectX 12 to accelerate rendering, keeping the interface responsive even with large recordings and many channels.
+- **Rendering uses the GPU.** Kymo uses Metal, DirectX 12, or Vulkan to accelerate rendering, keeping the interface responsive even with large recordings and many channels.
 
 ### Benchmarks
 
@@ -102,7 +102,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 
 ## Installation
 
-Download Kymo for your platform from the [Releases](https://github.com/cbrnr/kymo/releases) page. Kymo needs a graphics driver that supports Metal (macOS), DirectX 12 or Vulkan (Windows), or Vulkan (Linux).
+Download Kymo for your platform from the [Releases](https://github.com/cbrnr/kymo/releases) page. Kymo needs a graphics driver that supports Metal (macOS), DirectX 12 (Windows, or Vulkan if DirectX 12 is missing), or Vulkan (Linux). Help → About shows which graphics adapter Kymo uses (Windows and Linux).
 
 ### macOS
 

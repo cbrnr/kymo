@@ -8929,7 +8929,7 @@ fn the_shortcut_overview_shrinks_back_to_its_rows() {
     let about_close = {
         let harness = Harness::builder()
             .with_size(SIZE)
-            .build_ui(|ui| kymo::ui::menus::about_window(ui.ctx(), &mut true));
+            .build_ui(|ui| kymo::ui::menus::about_window(ui.ctx(), &mut true, None));
         let window = harness
             .ctx
             .memory(|m| m.area_rect(kymo::ui::Overlay::About.id()))

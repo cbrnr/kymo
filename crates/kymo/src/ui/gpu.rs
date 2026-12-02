@@ -4,13 +4,15 @@
 use eframe::egui::{Painter, Rect};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState, wgpu};
 
-use crate::render::{Frame, TraceRenderer};
+use crate::render::{Frame, TraceRenderer, adapter_label};
 
 /// The window's GPU, if it can draw traces.
 pub struct Gpu {
     state: Option<RenderState>,
     /// Why traces can't be drawn.
     error: Option<String>,
+    /// The adapter the window draws with, for the About window.
+    adapter: Option<String>,
 }
 
 /// What egui-wgpu keeps for us between frames.
@@ -36,14 +38,15 @@ impl Gpu {
                 Gpu {
                     state: Some(state.clone()),
                     error: None,
+                    adapter: Some(adapter_label(&state.adapter.get_info())),
                 }
             }
             Err(error) => {
-                let info = state.adapter.get_info();
-                Gpu::none(&format!(
-                    "Cannot draw traces on {} ({:?}): {error}.",
-                    info.name, info.backend
-                ))
+                let adapter = adapter_label(&state.adapter.get_info());
+                Gpu {
+                    adapter: Some(adapter.clone()),
+                    ..Gpu::none(&format!("Cannot draw traces on {adapter}: {error}."))
+                }
             }
         }
     }
@@ -53,7 +56,13 @@ impl Gpu {
         Gpu {
             state: None,
             error: Some(reason.to_owned()),
+            adapter: None,
         }
+    }
+
+    /// The adapter the window draws with: "AMD Radeon RX 7600 (Dx12)".
+    pub fn adapter(&self) -> Option<&str> {
+        self.adapter.as_deref()
     }
 
     /// Why traces can't be drawn, if they can't.
