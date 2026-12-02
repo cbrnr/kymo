@@ -293,7 +293,7 @@ pub const RECENT_TITLE: &str = "Open Recent";
 
 /// The About line naming the graphics adapter, for bug reports.
 pub fn graphics_line(adapter: &str) -> String {
-    format!("Graphics: {adapter}")
+    format!("GPU: {adapter}")
 }
 
 /// What Kymo is, for About windows and panels.

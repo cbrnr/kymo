@@ -89,5 +89,5 @@ fn without_a_power_preference_only_the_backend_counts() {
 fn about_names_the_graphics_adapter() {
     let harness = Harness::builder()
         .build_ui(|ui| kymo::ui::menus::about_window(ui.ctx(), &mut true, Some("Test GPU (DX12)")));
-    harness.get_by_label("Graphics: Test GPU (DX12)");
+    harness.get_by_label("GPU: Test GPU (DX12)");
 }

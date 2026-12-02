@@ -124,7 +124,7 @@ impl NativeMenu {
 
         // macOS's panel shows only name, version, copyright and credits, not comments or
         // license, so the credits carry both.
-        let mut credits = format!("{ABOUT}\n{LICENSE}");
+        let mut credits = format!("{ABOUT}\n\n{LICENSE}");
         if let Some(adapter) = adapter {
             credits += &format!("\n\n{}", graphics_line(adapter));
         }
