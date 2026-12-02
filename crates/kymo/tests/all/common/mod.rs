@@ -5,16 +5,16 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui_wgpu::{WgpuSetupCreateNew, WgpuSetupExisting, wgpu};
-use kymo::render::{Row, Scene};
+use kymo::render::{Row, Scene, select_adapter};
 use kymo_core::pyramid::Pyramid;
 use kymo_core::testing::{MemData, opened};
 use kymo_core::tile::{Level, SignalVersion, Tile, TileCache, TileKey, View, compute_raw};
 use kymo_core::{Channel, ChannelId, Grid, GridId, Recording, SampleType, Timebase};
 
-/// The wgpu device on Metal, Vulkan or DX12 (traces need storage buffers in vertex shaders,
-/// which OpenGL lacks; `WGPU_BACKEND` picks another), as eframe would ask for it, created
-/// once and shared by every test that renders, the renderer's and the windows'; `None`
-/// without such an adapter.
+/// The wgpu device on Metal, DX12 or Vulkan (traces need storage buffers in vertex shaders,
+/// which OpenGL lacks; `WGPU_BACKEND` picks another), on the adapter and as the viewer would
+/// ask for it, created once and shared by every test that renders, the renderer's and the
+/// windows'; `None` without such an adapter.
 ///
 /// More than one instance and device at a time, as several tests running at once made,
 /// crashed lavapipe (Mesa's software Vulkan driver, which CI uses on Linux) now and then
@@ -26,10 +26,15 @@ pub fn shared_gpu() -> Option<&'static WgpuSetupExisting> {
         if wgpu::Backends::from_env().is_none() {
             desc.backends = wgpu::Backends::PRIMARY;
         }
+        let backends = desc.backends;
         let instance = wgpu::Instance::new(desc);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()?;
+        let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+        let adapter = select_adapter(
+            &adapters,
+            None,
+            WgpuSetupCreateNew::without_display_handle().power_preference,
+        )
+        .ok()?;
         eprintln!("GPU tests on {:?}", adapter.get_info());
         let device_descriptor = WgpuSetupCreateNew::without_display_handle().device_descriptor;
         let (device, queue) =

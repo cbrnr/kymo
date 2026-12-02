@@ -8,6 +8,7 @@
 mod common;
 mod kinds;
 
+mod adapter;
 mod annotations;
 mod app_mode;
 mod axis;

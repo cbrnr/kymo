@@ -44,6 +44,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers
           echo "KYMO_REQUIRE_GPU=1" >> "$GITHUB_ENV"
+      # Windows's software DirectX 12 driver (WARP) comes with the system.
+      - name: Require a GPU
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "KYMO_REQUIRE_GPU=1" >> "$GITHUB_ENV"
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Every crate's tests, also after one fails, so a failure can't hide another.
       - run: cargo test --workspace --no-fail-fast

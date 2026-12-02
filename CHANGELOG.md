@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-01
+## [UNRELEASED] · 2026-12-02
 ### ✨ Added
 - Hide or show the status bar with View → Show Status Bar ([#59](https://github.com/cbrnr/kymo/pull/59) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show clock times instead of times from the start with View → Show Clock Time ([#56](https://github.com/cbrnr/kymo/pull/56) by [Clemens Brunner](https://github.com/cbrnr)).
@@ -10,6 +10,7 @@
 - Put the close button of windows and dialogs at the left end of their title bar on macOS ([#54](https://github.com/cbrnr/kymo/pull/54) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Fix a crash at start on Windows with some older Intel GPUs by drawing with DirectX 12 instead of Vulkan ([#61](https://github.com/cbrnr/kymo/pull/61) by [Clemens Brunner](https://github.com/cbrnr)).
 - Fix the rightmost pixel column of traces sometimes being drawn twice, slightly darker ([#58](https://github.com/cbrnr/kymo/pull/58) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep buttons highlighted while held down and click them when released, however long they were held ([#55](https://github.com/cbrnr/kymo/pull/55) by [Clemens Brunner](https://github.com/cbrnr)).
 - Fix a crash on macOS when resizing or clicking in a file dialog ([#50](https://github.com/cbrnr/kymo/pull/50) by [Clemens Brunner](https://github.com/cbrnr)).
