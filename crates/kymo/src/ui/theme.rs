@@ -157,14 +157,14 @@ pub fn button_row(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(row, layout, add_buttons);
 }
 
-/// The main area's color in dark mode, where the window's title bar is unified with it
-/// (macOS): darker than the sidebar ([`Visuals::panel_fill`]), as macOS's content areas are
-/// darker than their sidebars.
+/// The main area's color in dark mode: darker than the sidebar ([`Visuals::panel_fill`]), as
+/// the content areas of the systems' own apps are darker than their sidebars.
 pub const CONTENT_DARK: Color32 = Color32::from_gray(20);
 
-/// The color of the main area beside the sidebar where the window's title bar is unified
-/// with it (macOS): white in light mode, as the content areas of macOS's own apps are,
-/// [`CONTENT_DARK`] in dark mode. The sidebar keeps the panels' color.
+/// The color of the main area beside the sidebar (the traces, the status line under them,
+/// the start screen, and the header bar unified with macOS's title bar): white in light
+/// mode, as the content areas of the systems' own apps are, [`CONTENT_DARK`] in dark mode.
+/// The sidebar and the menu bar egui draws keep the panels' color.
 pub fn content_fill(visuals: &Visuals) -> Color32 {
     if visuals.dark_mode {
         CONTENT_DARK
