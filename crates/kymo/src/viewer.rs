@@ -44,7 +44,7 @@ use crate::ui::header::{
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
 use crate::ui::types::channel_menu_items;
-use crate::ui::{elide_middle, readout, scrollbar, status};
+use crate::ui::{elide_middle, readout, scrollbar, status, theme};
 use crate::view::{Area, ScaleGroup, ViewState};
 
 /// Narrowest the sidebar can be dragged.
@@ -290,6 +290,15 @@ fn draw_edge_marker(
 /// What a row's values come from: its baseline, amplitude and label room (as bits) and
 /// the channel types' revision, as the unit follows the type.
 type RowValuesKey = (u64, u64, u64, u64);
+
+/// The toolbar at the window's top, unified with its title bar (macOS): [`Viewer::show`]
+/// draws it after the sidebar, which then reaches up to the window's top edge, its top
+/// `height` left free for the window buttons, and puts the status line under the traces
+/// only, as macOS apps do.
+pub struct TopBar<'a> {
+    pub height: f32,
+    pub draw: &'a mut dyn FnMut(&mut Ui),
+}
 
 /// What [`Viewer::show`]'s controls asked of the app.
 #[derive(Debug, Default)]
@@ -1145,6 +1154,7 @@ impl Viewer {
         keymap: &Keymap,
         sidebar: bool,
         annotation_colors: &mut AnnotationColors,
+        mut top_bar: Option<TopBar>,
     ) -> Shown {
         self.sync_stim(ui.ctx());
         self.legend.apply_colors(annotation_colors);
@@ -1159,22 +1169,8 @@ impl Viewer {
         let mut channel_types = false;
         let mut marks = None;
         let types_before = self.types.clone();
-        if self.show_status_bar {
-            egui::Panel::bottom("status").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(color) = self.status.swatch {
-                        let side = ui.text_style_height(&TextStyle::Body) * 0.7;
-                        let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                        ui.painter()
-                            .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
-                    }
-                    ui.label(&self.status.left);
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        go_to = self.range_button(ui, keymap).clicked();
-                        ui.label(&self.status.right);
-                    });
-                });
-            });
+        if top_bar.is_none() {
+            go_to = self.status_line_panel(ui, keymap, None);
         }
         // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
         // it; back out again while dragging, it shows again; released, it stays hidden.
@@ -1200,6 +1196,10 @@ impl Viewer {
                 .min_size(SIDEBAR_MIN_WIDTH)
                 .max_size((ui.available_width() * SIDEBAR_MAX_FRACTION).max(SIDEBAR_MIN_WIDTH))
                 .show(ui, |ui| {
+                    // Clear of the window buttons, level with the traces below the bar.
+                    if let Some(bar) = &top_bar {
+                        ui.add_space(bar.height);
+                    }
                     let header = within_width(ui, |ui| {
                         header_panel(
                             ui,
@@ -1241,7 +1241,17 @@ impl Viewer {
                 self.relabel(id, description);
             }
         }
-        let minimap = egui::CentralPanel::default()
+        // Beside the sidebar, the main area's color, as macOS's content areas have.
+        let content = top_bar.is_some().then(|| theme::content_fill(ui.visuals()));
+        if let Some(bar) = &mut top_bar {
+            (bar.draw)(ui);
+            go_to = self.status_line_panel(ui, keymap, content);
+        }
+        let mut central = egui::CentralPanel::default();
+        if let Some(fill) = content {
+            central = central.frame(egui::Frame::central_panel(ui.style()).fill(fill));
+        }
+        let minimap = central
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
             .inner;
         channel_types |= std::mem::take(&mut self.menu_all_types);
@@ -1276,6 +1286,36 @@ impl Viewer {
             minimap_height: minimap.height,
             minimap_signals: minimap.signals,
         }
+    }
+
+    /// The status line at the bottom of what is left of `ui`, in `fill` rather than the
+    /// panels' color if given, unless it is hidden; whether its range was clicked, for Go
+    /// to Time.
+    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Option<Color32>) -> bool {
+        let mut go_to = false;
+        if !self.show_status_bar {
+            return go_to;
+        }
+        let mut panel = egui::Panel::bottom("status");
+        if let Some(fill) = fill {
+            panel = panel.frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
+        }
+        panel.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(color) = self.status.swatch {
+                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
+                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
+                }
+                ui.label(&self.status.left);
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    go_to = self.range_button(ui, keymap).clicked();
+                    ui.label(&self.status.right);
+                });
+            });
+        });
+        go_to
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a

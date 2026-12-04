@@ -35,3 +35,4 @@ pub mod ui;
 pub mod update;
 pub mod view;
 pub mod viewer;
+pub mod window_chrome;

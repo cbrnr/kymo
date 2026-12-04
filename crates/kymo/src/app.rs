@@ -37,9 +37,11 @@ use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window}
 use crate::ui::settings::settings_window;
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
+use crate::ui::title_bar::{self, TitleBar};
 use crate::ui::types::channel_types_window;
 use crate::update::{self, Check, Release, Source, UpdateState};
-use crate::viewer::Viewer;
+use crate::viewer::{TopBar, Viewer};
+use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "Kymo";
 
@@ -134,6 +136,8 @@ pub struct KymoApp {
     keymap: Keymap,
     options: Options,
     native_menu: Option<NativeMenu>,
+    /// The window's title bar, unified with the header bar egui draws (macOS).
+    chrome: Option<Chrome>,
     show_sidebar: bool,
     /// How stim codes are annotated, for this recording and the ones opened after it.
     stim_options: EventOptions,
@@ -252,6 +256,7 @@ impl KymoApp {
             keymap: Keymap::new(Platform::current()),
             options,
             native_menu: None,
+            chrome: None,
             show_sidebar: true,
             stim_options: EventOptions::default(),
             shortcuts_open: false,
@@ -293,6 +298,12 @@ impl KymoApp {
     /// with egui.
     pub fn set_native_menu(&mut self, menu: NativeMenu) {
         self.native_menu = Some(menu);
+    }
+
+    /// Takes over the window's title bar, made transparent over the window's content: egui
+    /// draws the header bar there from now on.
+    pub fn set_chrome(&mut self, chrome: Chrome) {
+        self.chrome = Some(chrome);
     }
 
     /// Whether the native menu bar takes its shortcuts before egui sees them.
@@ -808,6 +819,16 @@ impl KymoApp {
             .map(NativeMenu::poll)
             .unwrap_or_default();
         actions.extend(self.key_actions(&ctx));
+        // AppKit's points are egui's at a zoom factor of 1.
+        let insets = self.chrome.as_ref().map(|chrome| {
+            chrome.follow_full_screen();
+            chrome.insets().scaled(1.0 / ctx.zoom_factor())
+        });
+        if let (Some(chrome), Some(insets)) = (&self.chrome, insets)
+            && title_bar::drag_strip(ui, insets.top)
+        {
+            chrome.double_click();
+        }
         if let Some(platform) = self.egui_menus() {
             let state = self.menu_state(&ctx);
             egui::Panel::top("menu bar").show(ui, |ui| {
@@ -898,14 +919,47 @@ impl KymoApp {
         if !matches!(self.state, State::Empty | State::Failed { .. }) {
             self.start.deselect();
         }
+        // The toolbar unified with the title bar, its buttons as the menus have them now.
+        let toolbar = insets.map(|insets| {
+            let bar = TitleBar {
+                height: insets.top,
+                left: insets.left,
+            };
+            (bar, self.menu_state(&ctx))
+        });
+        if let Some(chrome) = &self.chrome {
+            chrome.set_edited(self.viewer().is_some_and(Viewer::edited));
+        }
+        let platform = self.keymap.platform();
+        let mut toolbar_action = None;
+        let mut draw_toolbar = |ui: &mut Ui| {
+            if let Some((bar, state)) = &toolbar
+                && title_bar::show(ui, *bar, state, platform)
+            {
+                toolbar_action = Some(Action::ToggleSidebar);
+            }
+        };
+        // Without a sidebar, the whole window is the main area, in its color under a unified
+        // title bar (macOS).
+        let central = match &self.chrome {
+            Some(_) => egui::CentralPanel::default().frame(
+                egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())),
+            ),
+            None => egui::CentralPanel::default(),
+        };
         match &mut self.state {
             State::Ready(viewer) => {
+                let top_bar = insets.map(|insets| TopBar {
+                    height: insets.top,
+                    draw: &mut draw_toolbar,
+                });
                 let shown = viewer.show(
                     ui,
                     &self.gpu,
                     &self.keymap,
                     self.show_sidebar,
                     &mut self.options.annotation_colors,
+                    top_bar,
                 );
                 asked = shown.action;
                 if shown.channel_types {
@@ -922,13 +976,15 @@ impl KymoApp {
                 }
             }
             State::Empty => {
-                egui::CentralPanel::default().show(ui, |ui| {
+                draw_toolbar(ui);
+                central.show(ui, |ui| {
                     picked = self.start.show(ui, &self.options.recent, None, start_keys);
                 });
             }
             State::Loading(loading) => {
                 let text = format!("Opening {}…", loading.path().display());
-                egui::CentralPanel::default().show(ui, |ui| {
+                draw_toolbar(ui);
+                central.show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.horizontal_centered(|ui| {
                             ui.spinner();
@@ -938,7 +994,8 @@ impl KymoApp {
                 });
             }
             State::Failed { error, .. } => {
-                egui::CentralPanel::default().show(ui, |ui| {
+                draw_toolbar(ui);
+                central.show(ui, |ui| {
                     picked = self
                         .start
                         .show(ui, &self.options.recent, Some(error), start_keys);
@@ -956,7 +1013,7 @@ impl KymoApp {
             Some(Picked::Clear) => self.perform(&ctx, Action::ClearRecent),
             None => {}
         }
-        if let Some(action) = asked {
+        for action in asked.into_iter().chain(toolbar_action) {
             self.perform(&ctx, action);
         }
         self.drop_hint(&ctx);
@@ -981,6 +1038,12 @@ impl KymoApp {
         }
         let state = self.menu_state(ctx);
         if !state.enabled(action) {
+            // Esc with nothing to take back or deselect.
+            if action == Action::Deselect
+                && let Some(chrome) = &self.chrome
+            {
+                chrome.escape();
+            }
             return;
         }
         match action {
@@ -1941,7 +2004,11 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             .with_app_id("kymo")
             .with_icon(window_icon())
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([480.0, 320.0]),
+            .with_min_inner_size([480.0, 320.0])
+            // macOS: the title bar unified with the header bar egui draws.
+            .with_fullsize_content_view(cfg!(target_os = "macos"))
+            .with_titlebar_shown(!cfg!(target_os = "macos"))
+            .with_title_shown(!cfg!(target_os = "macos")),
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = crate::render::wgpu_setup();
@@ -1966,6 +2033,9 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
                 Ok(menu) => app.set_native_menu(menu),
                 Err(error) => eprintln!("kymo: no native menu bar: {error}"),
             }
+        }
+        if let Some(chrome) = Chrome::attach() {
+            app.set_chrome(chrome);
         }
         app.receive_opened(&cc.egui_ctx, receiving);
         app.start(&cc.egui_ctx);

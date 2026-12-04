@@ -30,7 +30,8 @@ use crate::view::ViewState;
 /// (black), so panel contents must never be wider than the panel. Text that should shorten
 /// with "…" instead opts in with `Label::truncate`.
 pub fn within_width<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let rect = ui.max_rect();
+    // From where `ui` has got to: the sidebar leaves the window buttons' room above it.
+    let rect = ui.available_rect_before_wrap();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.shrink_clip_rect(rect);
     let inner = add_contents(&mut child);
