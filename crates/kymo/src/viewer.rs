@@ -293,8 +293,7 @@ type RowValuesKey = (u64, u64, u64, u64);
 
 /// The toolbar at the window's top, unified with its title bar (macOS): [`Viewer::show`]
 /// draws it after the sidebar, which then reaches up to the window's top edge, its top
-/// `height` left free for the window buttons, and puts the status line under the traces
-/// only, as macOS apps do.
+/// `height` left free for the window buttons.
 pub struct TopBar<'a> {
     pub height: f32,
     pub draw: &'a mut dyn FnMut(&mut Ui),
@@ -1144,8 +1143,10 @@ impl Viewer {
     }
 
     /// Shows the recording in `ui`, with the sidebar if `sidebar`, its annotations in the
-    /// colors picked in `annotation_colors` (which the legend changes). Returns what its
-    /// controls asked of the app (see [`Shown`]).
+    /// colors picked in `annotation_colors` (which the legend changes). The sidebar spans
+    /// the window's height; the traces and the status line under them are in the main
+    /// area's color ([`theme::content_fill`]). Returns what its controls asked of the app
+    /// (see [`Shown`]).
     #[must_use]
     pub fn show(
         &mut self,
@@ -1164,14 +1165,10 @@ impl Viewer {
             self.selected = None;
         }
         let mut relabel = None;
-        let mut go_to = false;
         let mut info = false;
         let mut channel_types = false;
         let mut marks = None;
         let types_before = self.types.clone();
-        if top_bar.is_none() {
-            go_to = self.status_line_panel(ui, keymap, None);
-        }
         // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
         // it; back out again while dragging, it shows again; released, it stays hidden.
         // The drag goes on while the panel (its edge) is hidden, as egui keeps a drag whose
@@ -1241,17 +1238,15 @@ impl Viewer {
                 self.relabel(id, description);
             }
         }
-        // Beside the sidebar, the main area's color, as macOS's content areas have.
-        let content = top_bar.is_some().then(|| theme::content_fill(ui.visuals()));
+        // Beside the sidebar, the main area, in its own color, as the content areas of the
+        // systems' own apps are.
+        let content = theme::content_fill(ui.visuals());
         if let Some(bar) = &mut top_bar {
             (bar.draw)(ui);
-            go_to = self.status_line_panel(ui, keymap, content);
         }
-        let mut central = egui::CentralPanel::default();
-        if let Some(fill) = content {
-            central = central.frame(egui::Frame::central_panel(ui.style()).fill(fill));
-        }
-        let minimap = central
+        let go_to = self.status_line_panel(ui, keymap, content);
+        let minimap = egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).fill(content))
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
             .inner;
         channel_types |= std::mem::take(&mut self.menu_all_types);
@@ -1288,18 +1283,15 @@ impl Viewer {
         }
     }
 
-    /// The status line at the bottom of what is left of `ui`, in `fill` rather than the
-    /// panels' color if given, unless it is hidden; whether its range was clicked, for Go
-    /// to Time.
-    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Option<Color32>) -> bool {
+    /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
+    /// hidden; whether its range was clicked, for Go to Time.
+    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> bool {
         let mut go_to = false;
         if !self.show_status_bar {
             return go_to;
         }
-        let mut panel = egui::Panel::bottom("status");
-        if let Some(fill) = fill {
-            panel = panel.frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
-        }
+        let panel =
+            egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
         panel.show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(color) = self.status.swatch {

@@ -939,14 +939,9 @@ impl KymoApp {
                 toolbar_action = Some(Action::ToggleSidebar);
             }
         };
-        // Without a sidebar, the whole window is the main area, in its color under a unified
-        // title bar (macOS).
-        let central = match &self.chrome {
-            Some(_) => egui::CentralPanel::default().frame(
-                egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())),
-            ),
-            None => egui::CentralPanel::default(),
-        };
+        // Without a sidebar, the whole window is the main area, in its color.
+        let central = egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())));
         match &mut self.state {
             State::Ready(viewer) => {
                 let top_bar = insets.map(|insets| TopBar {
