@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-02
+## [UNRELEASED] · 2026-12-04
 ### ✨ Added
 - Unify the title bar with the window on macOS, with the sidebar reaching up to the top edge and the main area in the content color of macOS's own apps ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).
 - Hide or show the status bar with View → Show Status Bar ([#59](https://github.com/cbrnr/kymo/pull/59) by [Clemens Brunner](https://github.com/cbrnr)).

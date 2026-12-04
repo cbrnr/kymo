@@ -66,7 +66,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 
 ### Channels and scaling
 
-- The sidebar lists channels grouped by type (and by stream or participant for XDF and BVRF). It supports collapsing groups (<kbd>⌥</kbd>-click an arrow to collapse or expand all of them) and showing or hiding individual channels or entire groups. Click a channel's name to scroll the traces to it. Drag the sidebar's edge to the window's edge to hide it, and bring it back with **View → Show Sidebar**.
+- The sidebar lists channels grouped by type (and by stream or participant for XDF and BVRF). It supports collapsing groups (<kbd>⌥</kbd>-click an arrow to collapse or expand all of them) and showing or hiding individual channels or entire groups. Click a channel's name to scroll the traces to it. Drag the sidebar's edge to the window's edge to hide it, and bring it back with **View → Show Sidebar** or, on macOS, the sidebar button at the window's top.
 - Select channels as in any list (click, <kbd>⌘</kbd>-click, or <kbd>⇧</kbd>-click), all of them with <kbd>⌘A</kbd>, or a type's channels from its menu. While channels are selected, a bar below the list marks, retypes, or scales them at once.
 - Each channel has a menu: right-click its name or trace, or click **⋯** at the end of its row in the sidebar. It marks the channel as bad (or good again), changes its type, or returns it to its type's scale. Bad channels say **Bad** in the sidebar, and bad marks can be undone. Channels the recording already marks as bad are recognized.
 - Channel types are names, not a fixed list. Kymo recognizes common types (including those of MNE-Python, BIDS, and EDF+) and keeps any other type names found in the recording.
@@ -211,7 +211,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile   # then open a new t
 | Undo | <kbd>⌘Z</kbd> | <kbd>Ctrl+Z</kbd> |
 | Redo | <kbd>⇧⌘Z</kbd> or <kbd>⌘Y</kbd> | <kbd>Ctrl+Shift+Z</kbd> or <kbd>Ctrl+Y</kbd> |
 | Save annotations | <kbd>⌘S</kbd> | <kbd>Ctrl+S</kbd> |
-| Cancel a drag, or clear the measurement or selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+| Cancel a drag, clear the measurement or selection, or leave full screen (macOS 26 and later) | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 ### Files and windows
 
