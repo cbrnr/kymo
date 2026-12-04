@@ -782,11 +782,6 @@ struct Columns {
     unit: f32,
 }
 
-/// Has the channel list's column widths measured again, as the fonts changed.
-pub fn forget_text_widths(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove_by_type::<Measured>());
-}
-
 /// Column widths with the font and scale they were measured for.
 #[derive(Clone, Debug, PartialEq)]
 struct Measured {
@@ -798,8 +793,8 @@ struct Measured {
 impl Columns {
     /// The widths for `document`'s channels in `ui`'s body font, measured once per document,
     /// font, scale, set of units shown and of channels scaled on their own (whose names the
-    /// mark follows, see [`alone_mark`]), and again after [`forget_text_widths`]; `grouped`,
-    /// the names within their streams (see [`list_name`]). Only channels of a type row whose
+    /// mark follows, see [`alone_mark`]); `grouped`, the names within their streams (see
+    /// [`list_name`]). Only channels of a type row whose
     /// channels differ in unit show theirs (see [`shared_units`]); without any, the unit
     /// column is 0 wide.
     fn of(

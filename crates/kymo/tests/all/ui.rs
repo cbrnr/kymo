@@ -44,15 +44,14 @@ fn without_triggers(name: &str) -> TempFile {
     TempFile::written(&spec)
 }
 
-/// Pyramids in memory, the menu bar drawn by egui as on Linux, on every platform, and
-/// default settings but for egui's fonts, the same on every platform, and the minimap, off
-/// so the tests start with the time scrollbar (those that need it turn it on).
+/// Pyramids in memory, the menu bar drawn by egui as on Linux, on every platform, egui's
+/// fonts, the same on every platform, and default settings but for the minimap, off so the
+/// tests start with the time scrollbar (those that need it turn it on).
 fn options() -> Options {
     Options {
         sidecar_dir: None,
         menus: Menus::Egui(Platform::Linux),
         settings: Settings {
-            system_font: false,
             minimap: false,
             ..Settings::default()
         },
@@ -60,6 +59,7 @@ fn options() -> Options {
         recent: Default::default(),
         updates: None,
         update_state: Default::default(),
+        system_font: false,
     }
 }
 
@@ -4426,15 +4426,29 @@ fn cache_window(path: &Path, dir: &Path, settings: Settings) -> Harness<'static,
     })
 }
 
-/// Settings → Font puts the system's font in front of egui's for text, where the platform
-/// has one (macOS, Windows), and takes it out again; off by default. Elsewhere there is no
-/// such setting. Widths measured once (the names column's, the channel list's columns) are
-/// measured again in the new font, as a recording opened in it has them.
+/// Text is in the system's font, in front of egui's, where Kymo has one (macOS, Windows),
+/// and widths measured once (the names column's, the channel list's columns) are measured
+/// in it; elsewhere, or with it off, in egui's.
 #[test]
-fn the_system_font_setting_switches_the_fonts() {
+fn text_is_in_the_system_font_where_there_is_one() {
     let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
-    ready(&mut harness);
+    let open = |system_font| {
+        let path = file.path().to_owned();
+        let mut harness = Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+            system_fonts(&cc.egui_ctx);
+            KymoApp::new(
+                &cc.egui_ctx,
+                Gpu::none("no GPU in this test"),
+                Options {
+                    system_font,
+                    ..options()
+                },
+                Some(path),
+            )
+        });
+        ready(&mut harness);
+        harness
+    };
     // The first font of text.
     let first = |h: &Harness<'_, KymoApp>| {
         h.ctx
@@ -4451,40 +4465,19 @@ fn the_system_font_setting_switches_the_fonts() {
             .left();
         (names, unit)
     };
-    let builtin = first(&harness);
-    assert_ne!(builtin, "System");
-    let builtin_widths = widths(&harness);
-    harness.key_press_modifiers(command(), Key::Comma);
-    harness.step();
-    let Some(_) = kymo::ui::fonts::SYSTEM_FONT_NAME else {
-        assert!(harness.query_by_label("System Font").is_none());
-        return;
-    };
-    harness.get_by_label("System Font").click();
-    harness.run_steps(3);
-    assert!(harness.state().settings().system_font);
+    let builtin = open(false);
+    let system = open(true);
+    assert_ne!(first(&builtin), "System");
     // Where the system's fonts are where Kymo looks for them, as on every Mac.
     if cfg!(target_os = "macos") {
-        assert_eq!(first(&harness), "System");
+        assert_eq!(first(&system), "System");
     }
-    if first(&harness) == "System" {
-        let mut fresh = window_with(
-            file.path(),
-            Settings {
-                system_font: true,
-                ..Settings::default()
-            },
-        );
-        ready(&mut fresh);
-        let system_widths = widths(&fresh);
-        assert_ne!(system_widths, builtin_widths);
-        assert_eq!(widths(&harness), system_widths);
+    if first(&system) == "System" {
+        assert_ne!(widths(&system), widths(&builtin));
+    } else {
+        assert_eq!(first(&system), first(&builtin));
+        assert_eq!(widths(&system), widths(&builtin));
     }
-    harness.get_by_label("System Font").click();
-    harness.run_steps(3);
-    assert!(!harness.state().settings().system_font);
-    assert_eq!(first(&harness), builtin);
-    assert_eq!(widths(&harness), builtin_widths);
 }
 
 #[test]

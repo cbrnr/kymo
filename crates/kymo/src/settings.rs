@@ -47,7 +47,9 @@ const CLOCK_TIME_KEY: &str = "kymo.clock_time";
 const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
 const AUTO_SCALE_KEY: &str = "kymo.auto_scale_on_open";
 const THEME_KEY: &str = "kymo.theme";
-const SYSTEM_FONT_KEY: &str = "kymo.system_font";
+/// Where the System Font setting was kept, before Kymo always used the system's font where
+/// it has one; removed on save.
+const OLD_SYSTEM_FONT_KEY: &str = "kymo.system_font";
 const ANIMATIONS_KEY: &str = "kymo.animations";
 const ANNOTATION_COLORS_KEY: &str = "kymo.annotation_colors";
 const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
@@ -199,10 +201,6 @@ pub struct Settings {
     /// Whether a recording opens with Auto Scale instead of the default amplitudes.
     pub auto_scale_on_open: bool,
     pub theme: Theme,
-    /// Whether text is in the system's interface font rather than egui's (see
-    /// [`crate::ui::fonts`]); by default wherever there is one (macOS, Windows), as egui's,
-    /// Ubuntu Light, is thin and looks foreign there.
-    pub system_font: bool,
     /// Whether Kymo's own animations play (for now, rows moving to their new places when
     /// channels are shown, hidden or scrolled to from the sidebar) instead of changes
     /// showing at once; egui's (fades, scrollbars) don't follow it.
@@ -230,7 +228,6 @@ impl Default for Settings {
             types: TypeSettings::default(),
             auto_scale_on_open: true,
             theme: Theme::System,
-            system_font: crate::ui::fonts::SYSTEM_FONT_NAME.is_some(),
             animations: true,
             check_updates: true,
         }
@@ -290,9 +287,6 @@ impl Settings {
             theme: get(THEME_KEY)
                 .and_then(|v| Theme::parse(&v))
                 .unwrap_or(defaults.theme),
-            system_font: get(SYSTEM_FONT_KEY)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(defaults.system_font),
             animations: get(ANIMATIONS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.animations),
@@ -326,7 +320,7 @@ impl Settings {
         }
         storage.set_string(AUTO_SCALE_KEY, self.auto_scale_on_open.to_string());
         storage.set_string(THEME_KEY, self.theme.key().to_owned());
-        storage.set_string(SYSTEM_FONT_KEY, self.system_font.to_string());
+        storage.remove_string(OLD_SYSTEM_FONT_KEY);
         storage.set_string(ANIMATIONS_KEY, self.animations.to_string());
         storage.set_string(CHECK_UPDATES_KEY, self.check_updates.to_string());
     }
@@ -364,7 +358,6 @@ impl Settings {
             types: self.types,
             auto_scale_on_open: self.auto_scale_on_open,
             theme: self.theme,
-            system_font: self.system_font,
             animations: self.animations,
             check_updates: self.check_updates,
         }

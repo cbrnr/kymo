@@ -1,5 +1,6 @@
-//! The interface's fonts: egui's own, or the system's (Settings → Font), with macOS's font
-//! for its shortcut symbols as the last fallback.
+//! The interface's fonts: the system's where Kymo can use it (macOS's and Windows's; Linux
+//! has no one font file for it), egui's own elsewhere, with macOS's font for its shortcut
+//! symbols as the last fallback.
 //!
 //! The system's font gets its tabular digits (see [`with_tabular_digits`]): SF Pro's own
 //! are proportional, so numbers that change, as times and values do, would shift sideways.
@@ -13,19 +14,10 @@ use skrifa::raw::TableProvider;
 use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
 use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 
-/// The system's interface font, as Settings names it, where Kymo can use it: macOS's and
-/// Windows's. Linux has no one font file for it.
-pub const SYSTEM_FONT_NAME: Option<&str> = if cfg!(target_os = "macos") {
-    Some("SF Pro")
-} else if cfg!(windows) {
-    Some("Segoe UI")
-} else {
-    None
-};
-
-/// Sets the interface's fonts: egui's own, or with `system` the system's interface font in
-/// front of them (see [`SYSTEM_FONT_NAME`]), egui's staying for glyphs it lacks, and left
-/// out if it can't be read. egui puts them in use as the next frame begins.
+/// Sets the interface's fonts: egui's own, or with `system` the system's interface font
+/// (SF Pro on macOS, Segoe UI on Windows) in front of them, egui's staying for glyphs it
+/// lacks, and left out where there is none or it can't be read. egui puts them in use as
+/// the next frame begins.
 pub fn apply_fonts(ctx: &egui::Context, system: bool) {
     let mut fonts = FontDefinitions::default();
     if let Some(bytes) = system.then(system_font).flatten().map(with_tabular_digits) {
