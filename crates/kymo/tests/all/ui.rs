@@ -10,8 +10,9 @@ use crate::common::shared_gpu;
 use crate::kinds::{KINDS, kind_index};
 use eframe::egui::{self, Key, Modifiers};
 use eframe::egui_wgpu;
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::wgpu::WgpuTestRenderer;
+use egui_kittest::{Harness, HarnessBuilder, LazyRenderer};
 use kymo::action::Action;
 use kymo::annotations::{self, AnnotationColor, AnnotationColors};
 use kymo::app::{KymoApp, Menus, Options};
@@ -72,30 +73,36 @@ fn system_fonts(ctx: &egui::Context) {
 
 const SIZE: egui::Vec2 = egui::vec2(1200.0, 700.0);
 
-/// The window opening `path`, without a GPU: egui skips the trace renderer's callback.
-fn window(path: &Path) -> Harness<'static, KymoApp> {
-    window_from(Harness::builder().with_size(SIZE), path)
+/// kittest's harness builder, its screenshots rendered on the shared GPU (see
+/// [`shared_gpu`]), created at the first screenshot as kittest's own renderer is, rather
+/// than on a device kittest creates for the harness; on kittest's where there is no shared
+/// one. Every harness here is built from it, so no test makes a second device.
+fn builder<S>() -> HarnessBuilder<S> {
+    let builder = Harness::builder();
+    match shared_gpu() {
+        Some(gpu) => builder.renderer(LazyRenderer::new(|| {
+            WgpuTestRenderer::from_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone()))
+        })),
+        None => builder,
+    }
 }
 
-/// [`window`], its screenshots rendered on the shared GPU (see [`shared_gpu`]) rather than
-/// on a device kittest creates for it; on kittest's where there is no shared one.
+/// The window opening `path`, without a GPU: egui skips the trace renderer's callback.
+fn window(path: &Path) -> Harness<'static, KymoApp> {
+    window_from(builder().with_size(SIZE), path)
+}
+
+/// [`window`], for screenshots.
 fn screenshot_window(path: &Path) -> Harness<'static, KymoApp> {
     screenshot_window_sized(path, SIZE)
 }
 
 /// [`screenshot_window`] of `size`.
 fn screenshot_window_sized(path: &Path, size: egui::Vec2) -> Harness<'static, KymoApp> {
-    let mut builder = Harness::builder();
-    if let Some(gpu) = shared_gpu() {
-        builder = builder.wgpu_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone()));
-    }
-    window_from(builder.with_size(size), path)
+    window_from(builder().with_size(size), path)
 }
 
-fn window_from(
-    builder: egui_kittest::HarnessBuilder<KymoApp>,
-    path: &Path,
-) -> Harness<'static, KymoApp> {
+fn window_from(builder: HarnessBuilder<KymoApp>, path: &Path) -> Harness<'static, KymoApp> {
     builder.build_eframe(|cc| {
         // eframe installs it before the app starts; the measurement's → needs it.
         system_fonts(&cc.egui_ctx);
@@ -261,10 +268,7 @@ fn double_click(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
 
 /// [`window`] with frames of 1/60 s rather than kittest's 1/4 s, for a double click.
 fn window_with_short_frames(path: &Path) -> Harness<'static, KymoApp> {
-    window_from(
-        Harness::builder().with_size(SIZE).with_step_dt(1.0 / 60.0),
-        path,
-    )
+    window_from(builder().with_size(SIZE).with_step_dt(1.0 / 60.0), path)
 }
 
 /// A scroll of `delta` points at the pointer with `modifiers` held, from a device the
@@ -1793,10 +1797,7 @@ fn types_rows_give_their_rates() {
     // EEG Fz to Oz at 256 Hz and EEG DC at 512 Hz, Resp at 64 Hz, a trigger at 512 Hz.
     let file = TempFile::preset("edf+d-mixed");
     // Tall enough for every row above the selection bar.
-    let mut harness = window_from(
-        Harness::builder().with_size(egui::vec2(1200.0, 900.0)),
-        file.path(),
-    );
+    let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 900.0)), file.path());
     ready(&mut harness);
     let rights: Vec<f32> = [
         "5 \u{b7} 256\u{2013}512 Hz",
@@ -3394,16 +3395,13 @@ fn recording_info_copies_what_info_prints() {
 /// content, which egui clips a margin short of the border).
 #[test]
 fn the_shortcut_overview_scroll_bar_sits_at_the_border() {
-    let mut builder = Harness::builder()
+    let mut builder = builder()
         .with_size(egui::vec2(800.0, 500.0))
         .with_context_setup(system_fonts);
     // The app draws only its own platform's shortcuts; the Mac's ⌫ may be in no font here,
     // as on Windows, and a box is as good for the bar's place.
     if Platform::current() != Platform::Mac {
         builder = builder.allow_missing_glyphs();
-    }
-    if let Some(gpu) = shared_gpu() {
-        builder = builder.wgpu_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone()));
     }
     let mut harness = builder
         .build_ui(|ui| kymo::ui::menus::shortcuts_window(ui.ctx(), &mut true, Platform::Mac));
@@ -3906,7 +3904,7 @@ fn stim_annotations_come_with_the_sidecar() {
     let open = |path: &Path| {
         let path = path.to_owned();
         let sidecars = dir.path().to_owned();
-        Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+        builder().with_size(SIZE).build_eframe(move |cc| {
             KymoApp::new(
                 &cc.egui_ctx,
                 Gpu::none("no GPU in this test"),
@@ -4021,7 +4019,7 @@ fn dragging_the_sidebar_to_the_edge_hides_it() {
 /// The window opening `path` with `settings`, without a GPU.
 fn window_with(path: &Path, settings: Settings) -> Harness<'static, KymoApp> {
     let path = path.to_owned();
-    Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+    builder().with_size(SIZE).build_eframe(move |cc| {
         KymoApp::new(
             &cc.egui_ctx,
             Gpu::none("no GPU in this test"),
@@ -4253,7 +4251,7 @@ fn settings_clear_the_disk_cache() {
     let sidecars = dir.path().to_owned();
     // Tall enough for the last row of Settings to show without scrolling.
     let size = egui::vec2(SIZE.x, 900.0);
-    let mut harness = Harness::builder().with_size(size).build_eframe(move |cc| {
+    let mut harness = builder().with_size(size).build_eframe(move |cc| {
         KymoApp::new(
             &cc.egui_ctx,
             Gpu::none("no GPU in this test"),
@@ -4412,7 +4410,7 @@ fn cache_window(path: &Path, dir: &Path, settings: Settings) -> Harness<'static,
     let path = path.to_owned();
     let sidecars = dir.to_owned();
     let size = egui::vec2(SIZE.x, 900.0);
-    Harness::builder().with_size(size).build_eframe(move |cc| {
+    builder().with_size(size).build_eframe(move |cc| {
         KymoApp::new(
             &cc.egui_ctx,
             Gpu::none("no GPU in this test"),
@@ -4434,7 +4432,7 @@ fn text_is_in_the_system_font_where_there_is_one() {
     let file = TempFile::preset("bdf+c-small");
     let open = |system_font| {
         let path = file.path().to_owned();
-        let mut harness = Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+        let mut harness = builder().with_size(SIZE).build_eframe(move |cc| {
             system_fonts(&cc.egui_ctx);
             KymoApp::new(
                 &cc.egui_ctx,
@@ -4684,7 +4682,7 @@ impl eframe::Storage for Memory {
 /// color picker draws a 📋.
 fn fonts_window(path: &Path, options: Options) -> Harness<'static, KymoApp> {
     let path = path.to_owned();
-    Harness::builder()
+    builder()
         .with_size(SIZE)
         .with_context_setup(system_fonts)
         .build_eframe(move |cc| {
@@ -5424,7 +5422,7 @@ fn gpu_setup() -> Option<egui_wgpu::WgpuSetup> {
 /// The window opening `path` on a GPU, at one pixel per point.
 fn gpu_window(path: &Path, setup: egui_wgpu::WgpuSetup) -> Harness<'static, KymoApp> {
     let path = path.to_owned();
-    Harness::builder()
+    builder()
         .with_size(SIZE)
         .with_context_setup(system_fonts)
         .wgpu_setup(setup)
@@ -5799,7 +5797,7 @@ fn the_theme_follows_the_setting_and_the_system() {
     let settings = Settings::load(Some(&storage));
     assert_eq!(settings.theme, Theme::Dark);
     let path = file.path().to_owned();
-    let mut next = Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+    let mut next = builder().with_size(SIZE).build_eframe(move |cc| {
         KymoApp::new(
             &cc.egui_ctx,
             Gpu::none("no GPU in this test"),
@@ -6148,7 +6146,7 @@ fn renders_the_window() {
     }
     let generated = typed_preset();
     let path = std::env::var_os("KYMO_UI_FILE").map_or(generated.path().to_owned(), PathBuf::from);
-    let mut harness = Harness::builder()
+    let mut harness = builder()
         .with_size(SIZE)
         .with_pixels_per_point(2.0)
         .with_context_setup(system_fonts)
@@ -7297,7 +7295,7 @@ fn files_handed_over_by_the_system_open_as_dropped_ones() {
     // started for already handed over: it opens.
     inbox.push([file.path().to_owned()]);
     let receiving = inbox.clone();
-    let mut harness = Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+    let mut harness = builder().with_size(SIZE).build_eframe(move |cc| {
         system_fonts(&cc.egui_ctx);
         let mut app = KymoApp::new(
             &cc.egui_ctx,
@@ -7424,7 +7422,7 @@ fn start_window_sized(recent: &[&Path], size: egui::Vec2) -> Harness<'static, Ky
     for path in recent.iter().rev() {
         list.add(path);
     }
-    Harness::builder().with_size(size).build_eframe(move |cc| {
+    builder().with_size(size).build_eframe(move |cc| {
         system_fonts(&cc.egui_ctx);
         let mut app = KymoApp::new(
             &cc.egui_ctx,
@@ -8920,7 +8918,7 @@ fn the_shortcut_overview_shrinks_back_to_its_rows() {
     };
     // How far About's close button is from its window's edge.
     let about_close = {
-        let harness = Harness::builder()
+        let harness = builder()
             .with_size(SIZE)
             .build_ui(|ui| kymo::ui::menus::about_window(ui.ctx(), &mut true, None));
         let window = harness
@@ -8930,12 +8928,10 @@ fn the_shortcut_overview_shrinks_back_to_its_rows() {
         gap(window, harness.get_by_label("Close window").rect())
     };
     for platform in Platform::ALL {
-        let mut builder = Harness::builder()
-            .with_size(SIZE)
-            .with_context_setup(|ctx| {
-                system_fonts(ctx);
-                kymo::ui::fonts::apply_fonts(ctx, false);
-            });
+        let mut builder = builder().with_size(SIZE).with_context_setup(|ctx| {
+            system_fonts(ctx);
+            kymo::ui::fonts::apply_fonts(ctx, false);
+        });
         // The app draws only its own platform's shortcuts; another's symbols (⌫ for the
         // Mac) may be in no font here, as on Windows, and a box is as good for the widths.
         if platform != Platform::current() {
@@ -9990,7 +9986,7 @@ fn started_window(
     settings: Settings,
 ) -> Harness<'static, KymoApp> {
     let path = path.to_owned();
-    Harness::builder().with_size(SIZE).build_eframe(move |cc| {
+    builder().with_size(SIZE).build_eframe(move |cc| {
         let mut app = KymoApp::new(
             &cc.egui_ctx,
             Gpu::none("no GPU in this test"),
@@ -10271,10 +10267,7 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
 #[test]
 fn closed_dialogs_fade_out() {
     let file = TempFile::preset("bdf+c-small");
-    let mut builder = Harness::builder().with_size(SIZE).with_step_dt(1.0 / 60.0);
-    if let Some(gpu) = shared_gpu() {
-        builder = builder.wgpu_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone()));
-    }
+    let builder = builder().with_size(SIZE).with_step_dt(1.0 / 60.0);
     let mut harness = window_from(builder, file.path());
     // egui's, which kittest turns off.
     harness
