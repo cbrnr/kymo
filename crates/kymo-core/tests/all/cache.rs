@@ -130,6 +130,24 @@ fn a_build_in_progress_survives_and_finishes() {
     assert!(dir.files().is_empty(), "{:?}", dir.files());
 }
 
+/// A sidecar kept by its path while building stays once its build has finished, as a
+/// trim or clear started during the build may list the directory after it.
+#[test]
+fn a_sidecar_kept_while_building_stays_once_complete() {
+    let (_file, rec) = generated("bdf+c-small");
+    let dir = TempDir::new();
+    let sidecar = Sidecar::open_or_create(dir.path(), &rec).unwrap();
+    let building = sidecar.path();
+    assert!(sidecar.build(&rec).unwrap());
+    let complete = sidecar.path();
+    assert_ne!(building, complete);
+
+    let keep = std::slice::from_ref(&building);
+    assert_eq!(cache::trim(dir.path(), 0, keep).unwrap().removed.files, 0);
+    assert_eq!(cache::clear(dir.path(), keep).unwrap().removed.files, 0);
+    assert!(complete.exists());
+}
+
 /// A file of `len` bytes named `name`, last modified `age_s` seconds ago.
 fn write_aged(dir: &TempDir, name: &str, len: usize, age_s: u64) -> std::path::PathBuf {
     write(dir, name, len);

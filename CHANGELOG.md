@@ -1,5 +1,9 @@
 # Changelog
 
+## [UNRELEASED] · 2026-12-04
+### 🔧 Fixed
+- Keep a recording's newly built overview in the disk cache when the cache is trimmed while the recording opens ([#68](https://github.com/cbrnr/kymo/pull/68) by [Clemens Brunner](https://github.com/cbrnr)).
+
 ## [0.4.0] · 2026-12-04
 ### ✨ Added
 - Unify the title bar with the window on macOS, with the sidebar reaching up to the top edge ([#57](https://github.com/cbrnr/kymo/pull/57) by [Clemens Brunner](https://github.com/cbrnr)).

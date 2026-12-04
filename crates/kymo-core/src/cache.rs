@@ -127,7 +127,7 @@ pub fn usage(dir: &Path) -> io::Result<Usage> {
 /// it: macOS and Linux keep a removed file's mapping, and Windows removes such a file only
 /// once it is closed, or refuses to.
 pub fn clear(dir: &Path, keep: &[PathBuf]) -> io::Result<Cleared> {
-    let keep: Vec<PathBuf> = keep.iter().map(|p| canonical(p)).collect();
+    let keep = kept(keep);
     let mut cleared = Cleared::default();
     for entry in files(dir)? {
         if keep.contains(&canonical(&entry.path)) {
@@ -151,7 +151,7 @@ pub fn clear(dir: &Path, keep: &[PathBuf]) -> io::Result<Cleared> {
 /// limit; [`Cleared::kept`] counts the files that would have gone but could not be removed.
 /// A limit of 0 removes every sidecar of a recording not open.
 pub fn trim(dir: &Path, limit: u64, keep: &[PathBuf]) -> io::Result<Cleared> {
-    let keep: Vec<PathBuf> = keep.iter().map(|p| canonical(p)).collect();
+    let keep = kept(keep);
     let files = files(dir)?;
     let mut bytes: u64 = files.iter().map(|e| e.len).sum();
     let mut candidates: Vec<&Entry> = files
@@ -207,6 +207,24 @@ fn remove_unlocked(path: &Path) -> bool {
     let removed = fs::remove_file(path).is_ok();
     drop(file);
     removed
+}
+
+/// The files `keep` stands for: each path, and for a sidecar being built also the
+/// complete sidecar it becomes, which a build finishing renames it to at any moment.
+fn kept(keep: &[PathBuf]) -> Vec<PathBuf> {
+    let mut kept = Vec::new();
+    for path in keep {
+        kept.push(canonical(path));
+        let name = path.file_name().and_then(|n| n.to_str());
+        if name.and_then(kind) == Some(Kind::Building)
+            && let Some((hash, _)) = name.and_then(|n| n.split_once('.'))
+        {
+            kept.push(canonical(
+                &path.with_file_name(format!("{hash}.kymo-pyramid")),
+            ));
+        }
+    }
+    kept
 }
 
 fn canonical(path: &Path) -> PathBuf {
