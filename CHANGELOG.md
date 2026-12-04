@@ -8,6 +8,7 @@
 - Choose how wide traces are drawn in Settings (Thin, Medium or Thick); traces are thicker by default ([#51](https://github.com/cbrnr/kymo/pull/51) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
+- Always use the system font on macOS and Windows, without a setting for it ([#63](https://github.com/cbrnr/kymo/pull/63) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show the traces and the status line in the content color on Windows and Linux too, with the status line under the traces only ([#62](https://github.com/cbrnr/kymo/pull/62) by [Clemens Brunner](https://github.com/cbrnr)).
 - Put the close button of windows and dialogs at the left end of their title bar on macOS ([#54](https://github.com/cbrnr/kymo/pull/54) by [Clemens Brunner](https://github.com/cbrnr)).
 

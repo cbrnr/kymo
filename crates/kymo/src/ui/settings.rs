@@ -7,7 +7,6 @@ use crate::settings::{
     DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings, TILE_CACHE_MB, Theme,
     TraceWidth, UNLIMITED,
 };
-use crate::ui::fonts::SYSTEM_FONT_NAME;
 use crate::ui::minimap;
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
@@ -67,12 +66,6 @@ pub fn settings_window(
                             });
                             ui.end_row();
                             hint(ui, "System follows the system's light or dark mode.");
-                            if let Some(name) = SYSTEM_FONT_NAME {
-                                ui.label("Font");
-                                ui.checkbox(&mut settings.system_font, "System Font");
-                                ui.end_row();
-                                hint(ui, &format!("Use the system font ({name}) for all text."));
-                            }
                             ui.label("Traces");
                             ui.horizontal(|ui| {
                                 for width in TraceWidth::ALL {
@@ -188,9 +181,8 @@ pub fn settings_window(
 const GAP: f32 = 12.0;
 
 /// The settings' row labels, in the first column.
-const LABELS: [&str; 11] = [
+const LABELS: [&str; 10] = [
     "Theme",
-    "Font",
     "Traces",
     "Channel Types",
     "Default Window",

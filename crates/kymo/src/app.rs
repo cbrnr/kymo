@@ -31,7 +31,6 @@ use crate::ui::Overlay;
 use crate::ui::fonts::apply_fonts;
 use crate::ui::go_to::{GoToField, go_to_window};
 use crate::ui::gpu::Gpu;
-use crate::ui::header;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
 use crate::ui::settings::settings_window;
@@ -97,6 +96,10 @@ pub struct Options {
     pub updates: Option<Source>,
     /// When the startup check last ran and the version skipped, from earlier runs.
     pub update_state: UpdateState,
+    /// Whether text is in the system's interface font where Kymo has one (macOS, Windows;
+    /// see [`crate::ui::fonts`]), as egui's, Ubuntu Light, is thin and looks foreign there;
+    /// off for egui's fonts, which lay text out the same on every platform.
+    pub system_font: bool,
 }
 
 /// Where the menu bar comes from.
@@ -111,7 +114,7 @@ pub enum Menus {
 impl Default for Options {
     /// Sidecars in the user's cache directory; native menus where the platform has them;
     /// default settings, no annotation colors picked, no recent recordings; no update
-    /// checks (`run` asks GitHub).
+    /// checks (`run` asks GitHub); the system's font.
     fn default() -> Self {
         let platform = Platform::current();
         Options {
@@ -126,6 +129,7 @@ impl Default for Options {
             recent: Recent::default(),
             updates: None,
             update_state: UpdateState::default(),
+            system_font: true,
         }
     }
 }
@@ -188,10 +192,6 @@ pub struct KymoApp {
     /// Whether the window had focus in the last frame: gaining it reads the accent color
     /// again (see [`AppMode::refresh_accent`]).
     focused: bool,
-    /// The font setting the fonts were last set for, and whether that was during the last
-    /// frame.
-    fonts_applied: bool,
-    fonts_set: bool,
     /// Files the system hands over (Finder on macOS), once [`receive_opened`](Self::receive_opened)
     /// connects it.
     opened: Option<Arc<Inbox>>,
@@ -246,8 +246,7 @@ impl KymoApp {
             o.sync_window_theme = false;
             o.input_options.max_click_duration = f64::INFINITY;
         });
-        let system_font = options.settings.system_font;
-        apply_fonts(ctx, system_font);
+        apply_fonts(ctx, options.system_font);
         gpu.set_budget(options.settings.gpu_memory_bytes());
         let disk_cache = DiskCache::new(options.sidecar_dir.clone());
         let mut app = KymoApp {
@@ -283,8 +282,6 @@ impl KymoApp {
             theme_applied: None,
             accent_applied: None,
             focused: false,
-            fonts_applied: system_font,
-            fonts_set: false,
             opened: None,
         };
         if let Some(path) = path {
@@ -782,16 +779,6 @@ impl KymoApp {
     /// One frame: picks up a finished open, handles keys, and draws the window.
     pub fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        // Fonts set during the last frame are in use now: widths measured once in the old
-        // ones are measured again. Not in that frame, which had laid out text in them, so
-        // egui kept them until this one began.
-        if self.fonts_set {
-            self.fonts_set = false;
-            header::forget_text_widths(&ctx);
-            if let State::Ready(viewer) = &mut self.state {
-                viewer.forget_text_widths();
-            }
-        }
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if focused && !self.focused {
             self.app_mode.refresh_accent();
@@ -893,12 +880,6 @@ impl KymoApp {
             &mut self.channel_types_filter,
         ) {
             self.set_settings(settings);
-        }
-        let system_font = self.options.settings.system_font;
-        if system_font != self.fonts_applied {
-            self.fonts_applied = system_font;
-            self.fonts_set = true;
-            apply_fonts(&ctx, system_font);
         }
         if self.native_menu.is_some() {
             let state = self.menu_state(&ctx);

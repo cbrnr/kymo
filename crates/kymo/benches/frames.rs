@@ -238,6 +238,7 @@ fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, edit: bool, measur
                 recent: Default::default(),
                 updates: None,
                 update_state: Default::default(),
+                system_font: true,
             };
             let app = KymoApp::new(&cc.egui_ctx, gpu, options, Some(path));
             Ok(Box::new(Bench::new(app, out, edit, measure)))

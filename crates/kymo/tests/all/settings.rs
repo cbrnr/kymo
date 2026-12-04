@@ -51,11 +51,6 @@ fn defaults_without_storage_or_values() {
     assert!(!defaults.clock_time);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
-    // On where Kymo has a system font to use.
-    assert_eq!(
-        defaults.system_font,
-        kymo::ui::fonts::SYSTEM_FONT_NAME.is_some()
-    );
     assert_eq!(Settings::load(None), defaults);
     assert_eq!(Settings::load(Some(&Memory::default())), defaults);
 }
@@ -119,7 +114,6 @@ fn saved_settings_read_back() {
         ),
         auto_scale_on_open: true,
         theme: Theme::Dark,
-        system_font: true,
         animations: false,
         check_updates: false,
     };
@@ -186,7 +180,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
         ),
         auto_scale_on_open: true,
         theme: Theme::Light,
-        system_font: true,
         animations: false,
         check_updates: false,
     };
@@ -291,13 +284,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
-            "kymo.system_font",
-            Settings {
-                system_font: defaults.system_font,
-                ..saved.clone()
-            },
-        ),
-        (
             "kymo.animations",
             Settings {
                 animations: defaults.animations,
@@ -343,7 +329,6 @@ fn values_out_of_range_are_clamped() {
         types: TypeSettings::default(),
         auto_scale_on_open: false,
         theme: Theme::System,
-        system_font: false,
         animations: false,
         check_updates: true,
     }
@@ -661,6 +646,18 @@ fn the_old_global_remove_dc_is_ignored_and_removed() {
     assert!(loaded.types.remove_drift(&ChannelKind::EEG));
     loaded.save(&mut storage);
     assert!(!storage.0.contains_key("kymo.remove_dc"));
+}
+
+/// The System Font setting, gone since Kymo always uses the system's font where it has
+/// one: a stored one changes nothing, and saving removes it.
+#[test]
+fn the_old_system_font_setting_is_ignored_and_removed() {
+    let mut storage = Memory::default();
+    storage.set_string("kymo.system_font", "false".into());
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded, Settings::default());
+    loaded.save(&mut storage);
+    assert!(!storage.0.contains_key("kymo.system_font"));
 }
 
 #[test]
