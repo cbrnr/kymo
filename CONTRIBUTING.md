@@ -19,7 +19,7 @@ The viewer draws with Metal, which every supported Mac has.
 1. Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload, which provides the MSVC compiler and linker. The rustup installer in step 2 offers to install them if they're missing.
 2. Install rustup and the stable toolchain with [rustup-init.exe](https://rustup.rs), using the default `x86_64-pc-windows-msvc` host.
 
-The viewer draws with DX12 or Vulkan, so a current graphics driver is enough.
+The viewer draws with DX12 (Vulkan if no adapter has DX12; `WGPU_BACKEND=vulkan` forces it), so a current graphics driver is enough.
 
 ### Linux
 

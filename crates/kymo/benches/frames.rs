@@ -223,6 +223,7 @@ fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, edit: bool, measur
         persist_window: false,
         ..Default::default()
     };
+    native.wgpu_options.wgpu_setup = kymo::render::wgpu_setup();
     native.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     eframe::run_native(
         "kymo-bench",

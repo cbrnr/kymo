@@ -840,7 +840,7 @@ impl KymoApp {
         }
         self.take_dropped(&ctx);
         shortcuts_window(&ctx, &mut self.shortcuts_open, self.keymap.platform());
-        about_window(&ctx, &mut self.about_open);
+        about_window(&ctx, &mut self.about_open, self.gpu.adapter());
         if self.viewer().is_none() {
             self.go_to_open = false;
             self.info_open = false;
@@ -1998,7 +1998,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
     #[cfg(target_os = "macos")]
     objc2_foundation::NSProcessInfo::processInfo()
         .setProcessName(objc2_foundation::ns_string!(APP_NAME));
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_app_id("kymo")
@@ -2011,6 +2011,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             .with_title_shown(!cfg!(target_os = "macos")),
         ..Default::default()
     };
+    options.wgpu_options.wgpu_setup = crate::render::wgpu_setup();
     let inbox = Arc::new(Inbox::new());
     let receiving = inbox.clone();
     let creator: eframe::AppCreator<'static> = Box::new(move |cc| {
