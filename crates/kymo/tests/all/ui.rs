@@ -77,14 +77,14 @@ const SIZE: egui::Vec2 = egui::vec2(1200.0, 700.0);
 /// [`shared_gpu`]), created at the first screenshot as kittest's own renderer is, rather
 /// than on a device kittest creates for the harness; on kittest's where there is no shared
 /// one. Every harness here is built from it, so no test makes a second device.
+///
+/// The shared GPU is looked up at the first screenshot too: a test that takes none never
+/// waits for it to be created.
 fn builder<S>() -> HarnessBuilder<S> {
-    let builder = Harness::builder();
-    match shared_gpu() {
-        Some(gpu) => builder.renderer(LazyRenderer::new(|| {
-            WgpuTestRenderer::from_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone()))
-        })),
-        None => builder,
-    }
+    Harness::builder().renderer(LazyRenderer::new(|| match shared_gpu() {
+        Some(gpu) => WgpuTestRenderer::from_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone())),
+        None => WgpuTestRenderer::new(),
+    }))
 }
 
 /// The window opening `path`, without a GPU: egui skips the trace renderer's callback.
@@ -1927,6 +1927,20 @@ fn tooltip_count(harness: &mut Harness<'_, KymoApp>, label: &str, count: usize) 
     harness.query_all_by_label(label).count() == count
 }
 
+/// Whether no more than `count` widgets stay labeled `label` while the pointer rests twice
+/// as long as a tooltip waits (in the harness's time, as egui counts it): no tooltip shows.
+fn no_tooltip(harness: &mut Harness<'_, KymoApp>, label: &str, count: usize) -> bool {
+    let delay = harness.ctx.global_style().interaction.tooltip_delay;
+    let end = harness.ctx.input(|i| i.time) + 2.0 * f64::from(delay);
+    while harness.ctx.input(|i| i.time) < end {
+        harness.step();
+        if harness.query_all_by_label(label).count() > count {
+            return false;
+        }
+    }
+    true
+}
+
 /// Steps until a tooltip containing `text` shows (tooltips wait for the pointer to rest).
 fn tooltip(harness: &mut Harness<'_, KymoApp>, text: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(2);
@@ -2161,7 +2175,7 @@ fn long_names_shorten_and_the_names_column_resizes() {
         &mut harness,
         egui::pos2(layout.names.center().x, row_y(layout.names, 0.0)),
     );
-    assert!(!tooltip_count(&mut harness, "Fz", fz_listed + 1));
+    assert!(no_tooltip(&mut harness, "Fz", fz_listed));
 
     let time = viewer(&harness).view().time();
     let edge = |h: &Harness<'_, KymoApp>| {
@@ -2204,7 +2218,7 @@ fn long_names_shorten_and_the_names_column_resizes() {
     );
     let ipd = "IPD - Interpupillary distance, both eyes";
     let ipd_listed = listed(&harness, ipd);
-    assert!(!tooltip_count(&mut harness, ipd, ipd_listed + 1));
+    assert!(no_tooltip(&mut harness, ipd, ipd_listed));
     let from = edge(&harness);
     drag(&mut harness, from, from + egui::vec2(40.0, 0.0));
     harness.run_steps(2);
