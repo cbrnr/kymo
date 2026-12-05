@@ -11036,6 +11036,60 @@ fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
     }
 }
 
+/// The title bar's sidebar button sits at the sidebar's right edge, and while the sidebar
+/// slides out, goes with its edge until it reaches the window buttons, where it stays (and
+/// where it is without a sidebar); it never goes under them.
+#[test]
+fn the_sidebar_button_stops_at_the_window_buttons() {
+    use kymo::ui::menus::MenuState;
+    use kymo::ui::title_bar::{self, TitleBar};
+    struct Enabled;
+    impl MenuState for Enabled {
+        fn enabled(&self, _: Action) -> bool {
+            true
+        }
+        fn checked(&self, _: Action) -> Option<bool> {
+            None
+        }
+        fn recent(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+    let bar = TitleBar {
+        height: 38.0,
+        left: 70.0,
+    };
+    // The sidebar's width, as it slides: 0 without one.
+    let mut harness = builder().with_size(SIZE).build_ui_state(
+        |ui, width: &mut f32| {
+            if *width > 0.0 {
+                egui::Panel::left("sidebar")
+                    .exact_size(*width)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |_| {});
+            }
+            title_bar::show(ui, bar, &Enabled, Platform::Mac);
+        },
+        300.0,
+    );
+    let mut button = |width: f32| {
+        *harness.state_mut() = width;
+        harness.run_steps(2);
+        harness.get_by_label("Sidebar").rect()
+    };
+    let shown = button(300.0);
+    assert!(shown.right() < 300.0 && shown.right() > 280.0, "{shown:?}");
+    let hidden = button(0.0);
+    assert!(hidden.left() > bar.left, "{hidden:?}");
+    let mut last = shown.left();
+    for width in (0..300).rev().step_by(10) {
+        let left = button(width as f32).left();
+        assert!(left <= last && left >= hidden.left(), "{width}: {left}");
+        last = left;
+    }
+    assert_eq!(last, hidden.left());
+}
+
 /// Turns Animate Changes on or off.
 fn set_animations(harness: &mut Harness<'_, KymoApp>, on: bool) {
     let mut settings = harness.state().settings().clone();

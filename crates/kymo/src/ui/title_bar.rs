@@ -1,8 +1,8 @@
 //! The header bar on macOS, where the window's title bar is unified with it
 //! ([`crate::window_chrome`]): the sidebar button, at the sidebar's right edge (the sidebar
-//! reaches up to the window's top edge), or after the window buttons while it is hidden. No
-//! title: the sidebar names the recording. Dragging the empty space of the window's top
-//! strip moves the window, as the title bar's would.
+//! reaches up to the window's top edge), but never under the window buttons: after them
+//! while it is hidden. No title: the sidebar names the recording. Dragging the empty space
+//! of the window's top strip moves the window, as the title bar's would.
 
 use eframe::egui::{
     self, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
@@ -63,16 +63,13 @@ pub fn show(ui: &mut Ui, bar: TitleBar, state: &dyn MenuState, platform: Platfor
             let size = vec2(BUTTON.x, BUTTON.y.min(bar.height - 2.0 * BUTTON_MARGIN));
             // On the window buttons' middle, which is the bar's.
             let y = rect.top() + bar.height / 2.0 - size.y / 2.0;
-            // At the sidebar's right edge, in its top strip, or after the window buttons
-            // without a sidebar (when the bar starts at the window's left edge).
+            // At the sidebar's right edge, in its top strip, but never under the window
+            // buttons: after them without a sidebar (the bar starting at the window's left
+            // edge), and once a sliding sidebar's edge comes too close to them.
             let window_left = ui.ctx().content_rect().left();
-            let x = if rect.left() > window_left + 0.5 {
-                // Outside the bar, so it may draw there.
-                ui.set_clip_rect(ui.ctx().content_rect());
-                rect.left() - GAP - size.x
-            } else {
-                window_left + bar.left + GAP
-            };
+            let x = (rect.left() - GAP - size.x).max(window_left + bar.left + GAP);
+            // Outside the bar, so it may draw there.
+            ui.set_clip_rect(ui.ctx().content_rect());
             let button = Rect::from_min_size(pos2(x, y), size);
             clicked = sidebar_button(ui, button, state, platform);
         });
