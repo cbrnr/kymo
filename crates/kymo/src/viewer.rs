@@ -1282,33 +1282,29 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
-    /// hidden (sliding in and out); whether its range was clicked, for Go to Time.
+    /// hidden; whether its range was clicked, for Go to Time.
     fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> bool {
         let mut go_to = false;
+        if !self.show_status_bar {
+            return go_to;
+        }
         let panel =
             egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
-        show_sliding(
-            ui,
-            panel,
-            "status",
-            self.show_status_bar,
-            self.animations,
-            |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(color) = self.status.swatch {
-                        let side = ui.text_style_height(&TextStyle::Body) * 0.7;
-                        let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                        ui.painter()
-                            .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
-                    }
-                    ui.label(&self.status.left);
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        go_to = self.range_button(ui, keymap).clicked();
-                        ui.label(&self.status.right);
-                    });
+        panel.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(color) = self.status.swatch {
+                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
+                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
+                }
+                ui.label(&self.status.left);
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    go_to = self.range_button(ui, keymap).clicked();
+                    ui.label(&self.status.right);
                 });
-            },
-        );
+            });
+        });
         go_to
     }
 

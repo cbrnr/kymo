@@ -10988,10 +10988,10 @@ fn hidden_rows_fold_shut_unless_animations_are_off() {
     assert_eq!(eeg_bar(&harness), before);
 }
 
-/// Hiding and showing the sidebar and the status bar slides them out and in as rows move,
-/// the traces following their edge; without animations, they go and come at once.
+/// Hiding and showing the sidebar slides it out and in as rows move, the traces following
+/// its edge; without animations, it goes and comes at once.
 #[test]
-fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
+fn the_sidebar_slides_unless_animations_are_off() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_with_short_frames(file.path());
     // egui's, which kittest turns off (and with it, every panel's slide).
@@ -11000,23 +11000,17 @@ fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
         .all_styles_mut(|s| s.animation_time = 1.0 / 12.0);
     ready(&mut harness);
     let ctx = harness.ctx.clone();
-    // The traces' edge beside each.
-    type Edge = fn(egui::Rect) -> f32;
-    let edges: [(Action, Edge); 2] = [
-        (Action::ToggleSidebar, |r| r.left()),
-        (Action::ToggleStatusBar, |r| r.bottom()),
-    ];
-    let edge = |h: &Harness<'_, KymoApp>, at: Edge| at(viewer(h).layout().unwrap().traces);
+    let edge = |h: &Harness<'_, KymoApp>| viewer(h).layout().unwrap().traces.left();
+    // The traces' edge midway (two frames in) and at the end of hiding or showing.
+    let toggle = |h: &mut Harness<'_, KymoApp>| {
+        h.state_mut().perform(&ctx, Action::ToggleSidebar);
+        h.run_steps(2);
+        let midway = edge(h);
+        h.run_steps(30);
+        (midway, edge(h))
+    };
     for animations in [true, false] {
         set_animations(&mut harness, animations);
-        // The edge midway (two frames in) and at the end of hiding or showing.
-        let toggle = |h: &mut Harness<'_, KymoApp>, action, at| {
-            h.state_mut().perform(&ctx, action);
-            h.run_steps(2);
-            let midway = edge(h, at);
-            h.run_steps(30);
-            (midway, edge(h, at))
-        };
         let moved = |from: f32, midway: f32, to: f32| {
             if animations {
                 midway > from.min(to) && midway < from.max(to)
@@ -11024,15 +11018,13 @@ fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
                 midway == to
             }
         };
-        for (action, at) in edges {
-            let shown = edge(&harness, at);
-            let (midway, hidden) = toggle(&mut harness, action, at);
-            assert_ne!(hidden, shown, "{action:?}");
-            assert!(moved(shown, midway, hidden), "{action:?}: {midway}");
-            let (midway, back) = toggle(&mut harness, action, at);
-            assert_eq!(back, shown, "{action:?}");
-            assert!(moved(hidden, midway, shown), "{action:?}: {midway}");
-        }
+        let shown = edge(&harness);
+        let (midway, hidden) = toggle(&mut harness);
+        assert!(hidden < shown);
+        assert!(moved(shown, midway, hidden), "{animations}: {midway}");
+        let (midway, back) = toggle(&mut harness);
+        assert_eq!(back, shown);
+        assert!(moved(hidden, midway, shown), "{animations}: {midway}");
     }
 }
 
