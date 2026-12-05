@@ -14,6 +14,8 @@ Kymo builds with stable Rust, 1.95 or newer, installed through [rustup](https://
 
 The viewer draws with Metal, which every supported Mac has.
 
+macOS checks every new executable the first time it runs, which can hold up each freshly built test binary for many seconds. To skip that for programs started from your terminal or editor, add them under System Settings → Privacy & Security → Developer Tools. If that list isn't there, `spctl developer-mode enable-terminal` makes it appear.
+
 ### Windows
 
 1. Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload, which provides the MSVC compiler and linker. The rustup installer in step 2 offers to install them if they're missing.
@@ -43,6 +45,8 @@ cargo run -p kymo --release -- file.bdf
 ```
 
 `cargo run -p kymo-testgen -- --help` lists the synthetic EDF/BDF, BrainVision, EEGLAB, GDF, FIFF, XDF and BVRF files the generator can write, if you need a recording to open.
+
+Builds leave out debug info, which keeps them fast and `target/` small; panics still name their file and line. To use a debugger, build with `CARGO_PROFILE_DEV_DEBUG=true`.
 
 Without a GPU, the renderer's tests pass and print that they were skipped. Set `KYMO_REQUIRE_GPU=1` to make them fail instead, as CI does on Linux.
 

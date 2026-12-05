@@ -82,6 +82,13 @@ single_range_in_vec_init = "allow"
 [profile.release]
 debug = "line-tables-only"
 
+# No debug info: builds and links faster (Windows's PDBs most of all), panics still name
+# their file and line, and on macOS no object files are kept beside every binary for a
+# debugger, where each rebuild adds a new set to target/. For a debugger, build with
+# CARGO_PROFILE_DEV_DEBUG=true.
+[profile.dev]
+debug = false
+
 # Tests and debug runs: optimized dependencies (egui, wgpu) draw and link much faster, and
 # the tests' builds and brute-force checks run several times faster at level 1, which
 # leaves incremental builds of kymo-core and kymo as quick as at level 0.
