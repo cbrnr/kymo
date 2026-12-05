@@ -10990,6 +10990,54 @@ fn hidden_rows_fold_shut_unless_animations_are_off() {
     assert_eq!(eeg_bar(&harness), before);
 }
 
+/// Hiding and showing the sidebar and the status bar slides them out and in, the traces
+/// following their edge; without animations, they go and come at once.
+#[test]
+fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    let ctx = harness.ctx.clone();
+    // egui's own time for them, which kittest sets to 0.
+    ctx.all_styles_mut(|style| style.animation_time = 1.0 / 12.0);
+    // The traces' edge beside each.
+    type Edge = fn(egui::Rect) -> f32;
+    let edges: [(Action, Edge); 2] = [
+        (Action::ToggleSidebar, |r| r.left()),
+        (Action::ToggleStatusBar, |r| r.bottom()),
+    ];
+    let edge = |h: &Harness<'_, KymoApp>, at: Edge| at(viewer(h).layout().unwrap().traces);
+    for animations in [true, false] {
+        let mut settings = harness.state().settings().clone();
+        settings.animations = animations;
+        harness.state_mut().set_settings(settings);
+        // The edge midway (two frames in) and at the end of hiding or showing.
+        let toggle = |h: &mut Harness<'_, KymoApp>, action, at| {
+            h.state_mut().perform(&ctx, action);
+            h.run_steps(2);
+            let midway = edge(h, at);
+            h.run_steps(30);
+            (midway, edge(h, at))
+        };
+        let moved = |from: f32, midway: f32, to: f32| {
+            if animations {
+                midway > from.min(to) && midway < from.max(to)
+            } else {
+                midway == to
+            }
+        };
+        for (action, at) in edges {
+            let shown = edge(&harness, at);
+            let (midway, hidden) = toggle(&mut harness, action, at);
+            assert_ne!(hidden, shown, "{action:?}");
+            assert!(moved(shown, midway, hidden), "{action:?}: {midway}");
+            let (midway, back) = toggle(&mut harness, action, at);
+            assert_eq!(back, shown, "{action:?}");
+            assert!(moved(hidden, midway, shown), "{action:?}: {midway}");
+        }
+    }
+}
+
 /// Paths in the home folder show it as ~, as the start screen and the sidebar do.
 #[test]
 fn home_shortened_paths_start_with_a_tilde() {

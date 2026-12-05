@@ -1185,57 +1185,56 @@ impl Viewer {
         if self.sidebar_hiding {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeEast);
         }
-        if sidebar && !self.sidebar_hiding && !hide {
-            egui::Panel::left("header")
-                .resizable(true)
-                .default_size(300.0)
-                .min_size(SIDEBAR_MIN_WIDTH)
-                .max_size((ui.available_width() * SIDEBAR_MAX_FRACTION).max(SIDEBAR_MIN_WIDTH))
-                .show(ui, |ui| {
-                    // Clear of the window buttons, level with the traces below the bar.
-                    if let Some(bar) = &top_bar {
-                        ui.add_space(bar.height);
-                    }
-                    let header = within_width(ui, |ui| {
-                        header_panel(
-                            ui,
-                            HeaderSource {
-                                recording: self.serial,
-                                document: &self.document,
-                                summary: &self.summary,
-                                platform: keymap.platform(),
-                            },
-                            &mut self.view,
-                            &mut self.types,
-                            AnnotationPanel {
-                                legend: &mut self.legend,
-                                colors: annotation_colors,
-                                field: self.editing.then(|| match &mut self.draft {
-                                    Some(draft) => DescriptionField::Selected {
-                                        current: self
-                                            .selected
-                                            .and_then(|id| self.document.annotations.get(id))
-                                            .map_or("", |a| &a.data.description),
-                                        draft,
-                                    },
-                                    None => DescriptionField::New(&mut self.description),
-                                }),
-                            },
-                        )
-                    });
-                    relabel = header.relabel;
-                    info = header.info;
-                    channel_types = header.all_types;
-                    marks = header.marks;
-                });
-            if let Some((channels, bad)) = marks {
-                self.mark_bad(&channels, bad);
+        let panel = egui::Panel::left("header")
+            .resizable(true)
+            .default_size(300.0)
+            .min_size(SIDEBAR_MIN_WIDTH)
+            .max_size((ui.available_width() * SIDEBAR_MAX_FRACTION).max(SIDEBAR_MIN_WIDTH));
+        let open = sidebar && !self.sidebar_hiding && !hide;
+        show_sliding(ui, panel, "header", open, self.animations, |ui| {
+            // Clear of the window buttons, level with the traces below the bar.
+            if let Some(bar) = &top_bar {
+                ui.add_space(bar.height);
             }
-            if let Some(description) = relabel
-                && let Some(id) = self.selected
-            {
-                self.relabel(id, description);
-            }
+            let header = within_width(ui, |ui| {
+                header_panel(
+                    ui,
+                    HeaderSource {
+                        recording: self.serial,
+                        document: &self.document,
+                        summary: &self.summary,
+                        platform: keymap.platform(),
+                    },
+                    &mut self.view,
+                    &mut self.types,
+                    AnnotationPanel {
+                        legend: &mut self.legend,
+                        colors: annotation_colors,
+                        field: self.editing.then(|| match &mut self.draft {
+                            Some(draft) => DescriptionField::Selected {
+                                current: self
+                                    .selected
+                                    .and_then(|id| self.document.annotations.get(id))
+                                    .map_or("", |a| &a.data.description),
+                                draft,
+                            },
+                            None => DescriptionField::New(&mut self.description),
+                        }),
+                    },
+                )
+            });
+            relabel = header.relabel;
+            info = header.info;
+            channel_types = header.all_types;
+            marks = header.marks;
+        });
+        if let Some((channels, bad)) = marks {
+            self.mark_bad(&channels, bad);
+        }
+        if let Some(description) = relabel
+            && let Some(id) = self.selected
+        {
+            self.relabel(id, description);
         }
         // Beside the sidebar, the main area, in its own color, as the content areas of the
         // systems' own apps are.
@@ -1283,29 +1282,33 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
-    /// hidden; whether its range was clicked, for Go to Time.
+    /// hidden (sliding in and out); whether its range was clicked, for Go to Time.
     fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> bool {
         let mut go_to = false;
-        if !self.show_status_bar {
-            return go_to;
-        }
         let panel =
             egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
-        panel.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(color) = self.status.swatch {
-                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
-                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
-                }
-                ui.label(&self.status.left);
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    go_to = self.range_button(ui, keymap).clicked();
-                    ui.label(&self.status.right);
+        show_sliding(
+            ui,
+            panel,
+            "status",
+            self.show_status_bar,
+            self.animations,
+            |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(color) = self.status.swatch {
+                        let side = ui.text_style_height(&TextStyle::Body) * 0.7;
+                        let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                        ui.painter()
+                            .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
+                    }
+                    ui.label(&self.status.left);
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        go_to = self.range_button(ui, keymap).clicked();
+                        ui.label(&self.status.right);
+                    });
                 });
-            });
-        });
+            },
+        );
         go_to
     }
 
@@ -2887,6 +2890,31 @@ impl Drop for Viewer {
                 .spawn(move || drop(service));
         }
     }
+}
+
+/// Shows `panel` (made with `id_salt`) if `open`, sliding it in and out when `animate`,
+/// at once otherwise; what is beside it follows. Only `open` decides: egui's own toggles
+/// (dragging the edge past the narrowest, double-clicking it) are left out, as the
+/// sidebar hides only when dragged close to the window's edge.
+fn show_sliding<R>(
+    ui: &mut Ui,
+    panel: egui::Panel,
+    id_salt: &str,
+    open: bool,
+    animate: bool,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    if !animate {
+        // egui slides panels for the style's animation time; settled here without one,
+        // the panel has arrived when egui looks.
+        let id = ui.scope_id().with(id_salt).with("animation");
+        ui.ctx().animate_bool_with_time(id, open, 0.0);
+    }
+    let mut expanded = open;
+    panel
+        .drag_to_open(false)
+        .show_collapsible(ui, &mut expanded, add_contents)
+        .map(|shown| shown.inner)
 }
 
 /// The viewer's tile service, borrowed on its own so other fields can be borrowed mutably
