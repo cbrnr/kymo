@@ -2892,10 +2892,11 @@ impl Drop for Viewer {
     }
 }
 
-/// Shows `panel` (made with `id_salt`) if `open`, sliding it in and out when `animate`,
-/// at once otherwise; what is beside it follows. Only `open` decides: egui's own toggles
-/// (dragging the edge past the narrowest, double-clicking it) are left out, as the
-/// sidebar hides only when dragged close to the window's edge.
+/// Shows `panel` (made with `id_salt`) if `open`, sliding it in and out as rows move
+/// ([`motion::SECONDS`], eased the same way) when `animate`, at once otherwise; what is
+/// beside it follows. Only `open` decides: egui's own toggles (dragging the edge past the
+/// narrowest, double-clicking it) are left out, as the sidebar hides only when dragged
+/// close to the window's edge.
 fn show_sliding<R>(
     ui: &mut Ui,
     panel: egui::Panel,
@@ -2904,12 +2905,12 @@ fn show_sliding<R>(
     animate: bool,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    if !animate {
-        // egui slides panels for the style's animation time; settled here without one,
-        // the panel has arrived when egui looks.
-        let id = ui.scope_id().with(id_salt).with("animation");
-        ui.ctx().animate_bool_with_time(id, open, 0.0);
-    }
+    // egui slides the panel for the style's animation time, from where it was last; moved
+    // on here first, in our time, the panel is where egui looks, as no time passes in
+    // between (unless egui's time is 0, its animations off: then it is there at once).
+    let seconds = if animate { motion::SECONDS as f32 } else { 0.0 };
+    let id = ui.scope_id().with(id_salt).with("animation");
+    ui.ctx().animate_bool_with_time(id, open, seconds);
     let mut expanded = open;
     panel
         .drag_to_open(false)

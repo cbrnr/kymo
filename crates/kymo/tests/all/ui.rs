@@ -10980,9 +10980,7 @@ fn hidden_rows_fold_shut_unless_animations_are_off() {
     assert_eq!((a2.top, a2.height), (0.0, 0.25));
     assert_eq!(viewer(&harness).row_slot(ChannelId(0)).opacity, 0.0);
 
-    let mut settings = harness.state().settings().clone();
-    settings.animations = false;
-    harness.state_mut().set_settings(settings);
+    set_animations(&mut harness, false);
     harness.get_by_label("Show A1").click();
     harness.run_steps(2);
     let a2 = viewer(&harness).row_slot(ChannelId(1));
@@ -10990,16 +10988,18 @@ fn hidden_rows_fold_shut_unless_animations_are_off() {
     assert_eq!(eeg_bar(&harness), before);
 }
 
-/// Hiding and showing the sidebar and the status bar slides them out and in, the traces
-/// following their edge; without animations, they go and come at once.
+/// Hiding and showing the sidebar and the status bar slides them out and in as rows move,
+/// the traces following their edge; without animations, they go and come at once.
 #[test]
 fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_with_short_frames(file.path());
+    // egui's, which kittest turns off (and with it, every panel's slide).
+    harness
+        .ctx
+        .all_styles_mut(|s| s.animation_time = 1.0 / 12.0);
     ready(&mut harness);
     let ctx = harness.ctx.clone();
-    // egui's own time for them, which kittest sets to 0.
-    ctx.all_styles_mut(|style| style.animation_time = 1.0 / 12.0);
     // The traces' edge beside each.
     type Edge = fn(egui::Rect) -> f32;
     let edges: [(Action, Edge); 2] = [
@@ -11008,9 +11008,7 @@ fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
     ];
     let edge = |h: &Harness<'_, KymoApp>, at: Edge| at(viewer(h).layout().unwrap().traces);
     for animations in [true, false] {
-        let mut settings = harness.state().settings().clone();
-        settings.animations = animations;
-        harness.state_mut().set_settings(settings);
+        set_animations(&mut harness, animations);
         // The edge midway (two frames in) and at the end of hiding or showing.
         let toggle = |h: &mut Harness<'_, KymoApp>, action, at| {
             h.state_mut().perform(&ctx, action);
@@ -11036,6 +11034,13 @@ fn the_sidebar_and_status_bar_slide_unless_animations_are_off() {
             assert!(moved(hidden, midway, shown), "{action:?}: {midway}");
         }
     }
+}
+
+/// Turns Animate Changes on or off.
+fn set_animations(harness: &mut Harness<'_, KymoApp>, on: bool) {
+    let mut settings = harness.state().settings().clone();
+    settings.animations = on;
+    harness.state_mut().set_settings(settings);
 }
 
 /// Paths in the home folder show it as ~, as the start screen and the sidebar do.
