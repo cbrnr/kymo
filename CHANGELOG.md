@@ -1,6 +1,9 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-04
+## [UNRELEASED] · 2026-12-05
+### 🌀 Changed
+- Slide the sidebar in and out when showing or hiding it, unless animations are off ([#69](https://github.com/cbrnr/kymo/pull/69) by [Clemens Brunner](https://github.com/cbrnr)).
+
 ### 🔧 Fixed
 - Keep a recording's newly built overview in the disk cache when the cache is trimmed while the recording opens ([#68](https://github.com/cbrnr/kymo/pull/68) by [Clemens Brunner](https://github.com/cbrnr)).
 

@@ -1,12 +1,12 @@
 //! The header bar on macOS, where the window's title bar is unified with it
 //! ([`crate::window_chrome`]): the sidebar button, at the sidebar's right edge (the sidebar
-//! reaches up to the window's top edge), or after the window buttons while it is hidden. No
-//! title: the sidebar names the recording. Dragging the empty space of the window's top
-//! strip moves the window, as the title bar's would.
+//! reaches up to the window's top edge), but never under the window buttons: after them
+//! while it is hidden. No title: the sidebar names the recording. Dragging the empty space
+//! of the window's top strip moves the window, as the title bar's would.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
-    WidgetInfo, accesskit::Role, pos2, vec2,
+    self, Color32, CornerRadius, Frame, Painter, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::action::Action;
@@ -63,16 +63,13 @@ pub fn show(ui: &mut Ui, bar: TitleBar, state: &dyn MenuState, platform: Platfor
             let size = vec2(BUTTON.x, BUTTON.y.min(bar.height - 2.0 * BUTTON_MARGIN));
             // On the window buttons' middle, which is the bar's.
             let y = rect.top() + bar.height / 2.0 - size.y / 2.0;
-            // At the sidebar's right edge, in its top strip, or after the window buttons
-            // without a sidebar (when the bar starts at the window's left edge).
+            // At the sidebar's right edge, in its top strip, but never under the window
+            // buttons: after them without a sidebar (the bar starting at the window's left
+            // edge), and once a sliding sidebar's edge comes too close to them.
             let window_left = ui.ctx().content_rect().left();
-            let x = if rect.left() > window_left + 0.5 {
-                // Outside the bar, so it may draw there.
-                ui.set_clip_rect(ui.ctx().content_rect());
-                rect.left() - GAP - size.x
-            } else {
-                window_left + bar.left + GAP
-            };
+            let x = (rect.left() - GAP - size.x).max(window_left + bar.left + GAP);
+            // Outside the bar, so it may draw there.
+            ui.set_clip_rect(ui.ctx().content_rect());
             let button = Rect::from_min_size(pos2(x, y), size);
             clicked = sidebar_button(ui, button, state, platform);
         });
@@ -114,12 +111,19 @@ fn sidebar_button(ui: &mut Ui, rect: Rect, state: &dyn MenuState, platform: Plat
     enabled && clicked
 }
 
-/// The sidebar icon, a window with a sidebar, 18 points wide, around `c`.
+/// The sidebar icon, as macOS's: a window, 18 points wide, around `c`, with a sidebar
+/// holding three short lines at its top, as rows of a list.
 fn sidebar_icon(painter: &Painter, c: Pos2, stroke: Stroke) {
-    let frame = crisp_frame(painter.pixels_per_point(), c, vec2(18.0, 14.0));
+    let pixels_per_point = painter.pixels_per_point();
+    let frame = crisp_frame(pixels_per_point, c, vec2(18.0, 14.0));
     painter.rect_stroke(frame, 3.0, stroke, StrokeKind::Middle);
-    let x = frame.left() + 6.0;
+    let x = frame.left() + 7.0;
     painter.vline(x, frame.y_range().shrink(0.5), stroke);
+    let row = Rangef::new(frame.left() + 2.0, x - 2.0);
+    for i in 0..3 {
+        let y = pixel_center(pixels_per_point, frame.top() + 3.0 + 2.5 * i as f32);
+        painter.hline(row, y, stroke);
+    }
 }
 
 /// A rect about `size` around `c` whose edges lie on pixel centers, as egui puts thin
@@ -128,11 +132,15 @@ fn sidebar_icon(painter: &Painter, c: Pos2, stroke: Stroke) {
 /// icon would sit half a pixel off its button's center.
 fn crisp_frame(pixels_per_point: f32, c: Pos2, size: Vec2) -> Rect {
     let half_pixel = |v: f32| (v * pixels_per_point * 2.0).round() / (pixels_per_point * 2.0);
-    let pixel_center = |v: f32| ((v * pixels_per_point - 0.5).round() + 0.5) / pixels_per_point;
     let center = pos2(half_pixel(c.x), half_pixel(c.y));
     let min = pos2(
-        pixel_center(center.x - size.x / 2.0),
-        pixel_center(center.y - size.y / 2.0),
+        pixel_center(pixels_per_point, center.x - size.x / 2.0),
+        pixel_center(pixels_per_point, center.y - size.y / 2.0),
     );
     Rect::from_min_max(min, center + (center - min))
+}
+
+/// The pixel center nearest to `v`, in points, where egui puts a thin stroke.
+fn pixel_center(pixels_per_point: f32, v: f32) -> f32 {
+    ((v * pixels_per_point - 0.5).round() + 0.5) / pixels_per_point
 }
