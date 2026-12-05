@@ -2,7 +2,11 @@
 
 Kymo is a cross-platform, highly optimized, blazingly fast viewer for EEG and MEG recordings. It opens huge recordings almost instantly and supports smooth scrolling and zooming while using very little memory, regardless of file size.
 
-![](kymo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="kymo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="kymo-light.png">
+  <img alt="Kymo" src="kymo-light.png">
+</picture>
 
 Kymo is named after the kymograph, a rotating drum used to record physiological signals in the 19th century.
 
