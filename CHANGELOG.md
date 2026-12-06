@@ -2,6 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-06
 ### ✨ Added
+- Add a toolbar under the menu bar on Windows and Linux, with the same buttons as on macOS ([#78](https://github.com/cbrnr/kymo/pull/78) by [Clemens Brunner](https://github.com/cbrnr)).
 - Add toolbar buttons for zooming, scaling, editing annotations, the minimap and recording info to the title bar on macOS, which also shows the recording's name while the sidebar is hidden ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed

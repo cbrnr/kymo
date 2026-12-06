@@ -37,6 +37,7 @@ use crate::ui::settings::settings_window;
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
+use crate::ui::toolbar;
 use crate::ui::types::channel_types_window;
 use crate::update::{self, Check, Release, Source, UpdateState};
 use crate::viewer::{TopBar, Viewer};
@@ -831,6 +832,18 @@ impl KymoApp {
             egui::Panel::top("menu bar").show(ui, |ui| {
                 actions.extend(egui_menu_bar(ui, platform, &state));
             });
+        }
+        // Without macOS's unified title bar, the toolbar is a bar of its own under the menu
+        // bar, across the window.
+        if insets.is_none() {
+            let state = self.menu_state(&ctx);
+            let recording = matches!(self.state, State::Ready(_));
+            actions.extend(toolbar::panel(
+                ui,
+                recording,
+                &state,
+                self.keymap.platform(),
+            ));
         }
         for action in actions {
             self.perform(&ctx, action);

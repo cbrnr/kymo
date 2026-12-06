@@ -1,17 +1,30 @@
 //! Toolbar buttons: what each does, its icon, and how it looks and responds. The icons look
 //! like the SF Symbols macOS's own toolbars use, drawn here (SF Symbols may only be used on
-//! Apple's systems). [`crate::ui::title_bar`] lays the buttons out on macOS.
+//! Apple's systems). [`crate::ui::title_bar`] lays the buttons out on macOS, [`panel`]
+//! elsewhere.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use eframe::egui::{
-    Color32, CornerRadius, Painter, Pos2, Rangef, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
-    WidgetInfo, accesskit::Role, pos2, vec2,
+    self, Color32, CornerRadius, Frame, Painter, Pos2, Rangef, Rect, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::action::Action;
 use crate::keymap::{Keymap, Platform};
 use crate::ui::menus::MenuState;
+use crate::ui::theme;
+
+/// The toolbar's height on Windows and Linux: that of macOS's title bar with a compact
+/// toolbar, where the buttons are there.
+pub const HEIGHT: f32 = 38.0;
+
+/// What screen readers call the toolbar.
+pub const LABEL: &str = "Toolbar";
+
+/// The room between the bar's ends (or the window buttons, or the sidebar's edge) and the
+/// buttons.
+pub const GAP: f32 = 10.0;
 
 /// A button's size, in points; lower in a lower bar.
 pub const BUTTON: Vec2 = vec2(32.0, 28.0);
@@ -71,8 +84,10 @@ const fn tool(action: Action, icon: Icon, name: &'static str, toggle: bool) -> T
 /// The sidebar button, at the bar's left.
 pub const SIDEBAR: Tool = tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false);
 
-/// The buttons at the bar's right end, in groups, left to right; shown with a recording.
-pub const TRAILING: [&[Tool]; 4] = [
+/// The other buttons, in groups, left to right; shown with a recording. At the bar's right
+/// end on macOS, as in macOS's own apps; after the sidebar button elsewhere, as toolbars are
+/// there.
+pub const GROUPS: [&[Tool]; 4] = [
     &[
         tool(Action::ZoomOut, Icon::ZoomOut, "Zoom Out", false),
         tool(Action::ZoomIn, Icon::ZoomIn, "Zoom In", false),
@@ -100,7 +115,7 @@ pub const TRAILING: [&[Tool]; 4] = [
 ];
 
 /// The width of `groups` of buttons `width` wide, side by side.
-pub fn groups_width(groups: &[&[Tool]], width: f32) -> f32 {
+fn groups_width(groups: &[&[Tool]], width: f32) -> f32 {
     let buttons: usize = groups.iter().map(|group| group.len()).sum();
     let spacings = buttons.saturating_sub(groups.len());
     buttons as f32 * width
@@ -108,9 +123,88 @@ pub fn groups_width(groups: &[&[Tool]], width: f32) -> f32 {
         + groups.len().saturating_sub(1) as f32 * GROUP_GAP
 }
 
+/// Draws the groups of [`GROUPS`] that fit between `left` and `right`, ending at `right`,
+/// their buttons `size` large, `y` their top: the first groups are left out where they
+/// don't fit. The action of a clicked button, and where the buttons drawn begin (`right`
+/// without any).
+pub fn trailing(
+    ui: &mut Ui,
+    left: f32,
+    right: f32,
+    y: f32,
+    size: Vec2,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> (Option<Action>, f32) {
+    let room = right - left;
+    let first = (0..GROUPS.len())
+        .find(|&i| groups_width(&GROUPS[i..], size.x) <= room)
+        .unwrap_or(GROUPS.len());
+    let shown = &GROUPS[first..];
+    let start = right - groups_width(shown, size.x);
+    (groups(ui, shown, start, y, size, state, platform), start)
+}
+
+/// Draws the groups of [`GROUPS`] that fit between `left` and `right`, from `left`, their
+/// buttons `size` large, `y` their top: the last groups are left out where they don't fit.
+/// The action of a clicked button.
+pub fn leading(
+    ui: &mut Ui,
+    left: f32,
+    right: f32,
+    y: f32,
+    size: Vec2,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> Option<Action> {
+    let room = right - left;
+    let count = (0..=GROUPS.len())
+        .rev()
+        .find(|&n| groups_width(&GROUPS[..n], size.x) <= room)
+        .unwrap_or(0);
+    groups(ui, &GROUPS[..count], left, y, size, state, platform)
+}
+
+/// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the
+/// window's top, under the menu bar, in the main area's color, a line under it, as tall
+/// as macOS's. The sidebar button at its left; with a `recording`, the other buttons after
+/// it. The action of a clicked button.
+pub fn panel(
+    ui: &mut Ui,
+    recording: bool,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> Option<Action> {
+    egui::Panel::top("toolbar")
+        .exact_size(HEIGHT)
+        .resizable(false)
+        // The sidebar below it has a color of its own.
+        .show_separator_line(true)
+        .frame(Frame::NONE.fill(theme::content_fill(ui.visuals())))
+        .show(ui, |ui| {
+            // One toolbar for screen readers, its buttons in it.
+            ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+                node.set_role(Role::Toolbar);
+                node.set_label(LABEL);
+            });
+            let rect = ui.max_rect();
+            let y = rect.top() + (HEIGHT - BUTTON.y) / 2.0;
+            let sidebar = Rect::from_min_size(pos2(rect.left() + GAP, y), BUTTON);
+            let mut clicked =
+                button(ui, sidebar, &SIDEBAR, state, platform).then_some(SIDEBAR.action);
+            if recording {
+                let left = sidebar.right() + GROUP_GAP;
+                let action = leading(ui, left, rect.right() - GAP, y, BUTTON, state, platform);
+                clicked = clicked.or(action);
+            }
+            clicked
+        })
+        .inner
+}
+
 /// Draws `groups` left to right from `left`, their buttons `size` large, `y` their top.
 /// The action of a clicked button.
-pub fn groups(
+fn groups(
     ui: &mut Ui,
     groups: &[&[Tool]],
     left: f32,
