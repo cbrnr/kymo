@@ -11,6 +11,7 @@
 - Always draw anti-aliased traces, without a setting for it ([#73](https://github.com/cbrnr/kymo/pull/73) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Fix jerky window resizing on macOS, where the window's contents wiggled ([#76](https://github.com/cbrnr/kymo/pull/76) by [Clemens Brunner](https://github.com/cbrnr)).
 - Fix Tab on the start screen, which now switches between the list of recent recordings and Open… ([#72](https://github.com/cbrnr/kymo/pull/72) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep a recording's newly built overview in the disk cache when the cache is trimmed while the recording opens ([#68](https://github.com/cbrnr/kymo/pull/68) by [Clemens Brunner](https://github.com/cbrnr)).
 

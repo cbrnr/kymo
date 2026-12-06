@@ -818,6 +818,7 @@ impl KymoApp {
         // AppKit's points are egui's at a zoom factor of 1.
         let insets = self.chrome.as_ref().map(|chrome| {
             chrome.follow_full_screen();
+            chrome.follow_live_resize();
             chrome.insets().scaled(1.0 / ctx.zoom_factor())
         });
         if let (Some(chrome), Some(insets)) = (&self.chrome, insets)

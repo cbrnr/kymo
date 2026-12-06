@@ -36,6 +36,7 @@ muda.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+objc2-quartz-core.workspace = true
 winit.workspace = true
 
 # The System theme on Linux (and the other Unix systems winit runs on): the desktop portal's
