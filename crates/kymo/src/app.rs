@@ -44,6 +44,9 @@ use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "Kymo";
 
+/// The smallest the window gets, in points.
+const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
+
 /// The title of the notice that a check for updates failed.
 const UPDATE_FAILED: &str = "Could Not Check for Updates";
 
@@ -907,10 +910,16 @@ impl KymoApp {
             self.start.deselect();
         }
         // The toolbar unified with the title bar, its buttons as the menus have them now.
+        let name = self
+            .viewer()
+            .map(|viewer| file_name(&viewer.document().path));
         let toolbar = insets.map(|insets| {
             let bar = TitleBar {
                 height: insets.top,
                 left: insets.left,
+                recording: matches!(self.state, State::Ready(_)),
+                title: name.as_deref(),
+                sidebar_hidden: 0.0,
             };
             (bar, self.menu_state(&ctx))
         });
@@ -919,11 +928,13 @@ impl KymoApp {
         }
         let platform = self.keymap.platform();
         let mut toolbar_action = None;
-        let mut draw_toolbar = |ui: &mut Ui| {
-            if let Some((bar, state)) = &toolbar
-                && title_bar::show(ui, *bar, state, platform)
-            {
-                toolbar_action = Some(Action::ToggleSidebar);
+        let mut draw_toolbar = |ui: &mut Ui, sidebar_hidden: f32| {
+            if let Some((bar, state)) = &toolbar {
+                let bar = TitleBar {
+                    sidebar_hidden,
+                    ..*bar
+                };
+                toolbar_action = title_bar::show(ui, bar, state, platform);
             }
         };
         // Without a sidebar, the whole window is the main area, in its color.
@@ -958,14 +969,14 @@ impl KymoApp {
                 }
             }
             State::Empty => {
-                draw_toolbar(ui);
+                draw_toolbar(ui, 1.0);
                 central.show(ui, |ui| {
                     picked = self.start.show(ui, &self.options.recent, None, start_keys);
                 });
             }
             State::Loading(loading) => {
                 let text = format!("Opening {}…", loading.path().display());
-                draw_toolbar(ui);
+                draw_toolbar(ui, 1.0);
                 central.show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.horizontal_centered(|ui| {
@@ -976,7 +987,7 @@ impl KymoApp {
                 });
             }
             State::Failed { error, .. } => {
-                draw_toolbar(ui);
+                draw_toolbar(ui, 1.0);
                 central.show(ui, |ui| {
                     picked = self
                         .start
@@ -1978,7 +1989,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             .with_app_id("kymo")
             .with_icon(window_icon())
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([480.0, 320.0])
+            .with_min_inner_size(MIN_WINDOW_SIZE)
             // macOS: the title bar unified with the header bar egui draws.
             .with_fullsize_content_view(cfg!(target_os = "macos"))
             .with_titlebar_shown(!cfg!(target_os = "macos"))

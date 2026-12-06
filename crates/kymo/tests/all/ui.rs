@@ -11064,6 +11064,9 @@ fn the_sidebar_button_stops_at_the_window_buttons() {
     let bar = TitleBar {
         height: 38.0,
         left: 70.0,
+        recording: false,
+        title: None,
+        sidebar_hidden: 0.0,
     };
     // The sidebar's width, as it slides: 0 without one.
     let mut harness = builder().with_size(SIZE).build_ui_state(
@@ -11094,6 +11097,212 @@ fn the_sidebar_button_stops_at_the_window_buttons() {
         last = left;
     }
     assert_eq!(last, hidden.left());
+}
+
+/// A menu state for the title bar's tests: every action enabled but `disabled`, the
+/// toggles in `on` checked.
+struct ToolState {
+    disabled: Vec<Action>,
+    on: Vec<Action>,
+}
+
+impl kymo::ui::menus::MenuState for ToolState {
+    fn enabled(&self, action: Action) -> bool {
+        !self.disabled.contains(&action)
+    }
+    fn checked(&self, action: Action) -> Option<bool> {
+        Some(self.on.contains(&action))
+    }
+    fn recent(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The title bar's toolbar with a recording: each button performs its action, the toggles
+/// show whether theirs is on, and a disabled button does nothing. Without a recording, only
+/// the sidebar button shows.
+#[test]
+fn toolbar_buttons_perform_their_actions() {
+    use kymo::ui::title_bar::{self, TitleBar};
+    let names = [
+        ("Sidebar", Action::ToggleSidebar),
+        ("Zoom Out", Action::ZoomOut),
+        ("Zoom In", Action::ZoomIn),
+        ("Scale Down", Action::ScaleDown),
+        ("Scale Up", Action::ScaleUp),
+        ("Auto Scale", Action::AutoScale),
+        ("Edit Annotations", Action::ToggleEditing),
+        ("Minimap", Action::ToggleMinimap),
+        ("Recording Info", Action::RecordingInfo),
+    ];
+    struct State {
+        recording: bool,
+        tools: ToolState,
+        clicked: Vec<Action>,
+    }
+    let mut harness = builder().with_size(SIZE).build_ui_state(
+        |ui, state: &mut State| {
+            let bar = TitleBar {
+                height: 38.0,
+                left: 70.0,
+                recording: state.recording,
+                title: None,
+                sidebar_hidden: 0.0,
+            };
+            if let Some(action) = title_bar::show(ui, bar, &state.tools, Platform::Mac) {
+                state.clicked.push(action);
+            }
+        },
+        State {
+            recording: true,
+            tools: ToolState {
+                disabled: vec![Action::AutoScale],
+                on: vec![Action::ToggleMinimap, Action::ToggleSidebar],
+            },
+            clicked: Vec::new(),
+        },
+    );
+    harness.run_steps(2);
+    let mut last = 0.0;
+    for (name, action) in names {
+        let node = harness.get_by_label(name);
+        let rect = node.rect();
+        assert!(rect.left() > last, "{name} is left of the one before it");
+        last = rect.left();
+        let toggle = matches!(action, Action::ToggleEditing | Action::ToggleMinimap);
+        let on = toggle.then_some(action == Action::ToggleMinimap);
+        assert_eq!(
+            node.accesskit_node()
+                .toggled()
+                .map(|t| t == egui::accesskit::Toggled::True),
+            on,
+            "{name}"
+        );
+        node.click();
+        harness.run_steps(2);
+        let clicked = std::mem::take(&mut harness.state_mut().clicked);
+        let expected = if action == Action::AutoScale {
+            vec![]
+        } else {
+            vec![action]
+        };
+        assert_eq!(clicked, expected, "{name}");
+    }
+    harness.state_mut().recording = false;
+    harness.run_steps(2);
+    harness.get_by_label("Sidebar");
+    for (name, _) in &names[1..] {
+        assert!(
+            harness.query_by_label(name).is_none(),
+            "{name} without a recording"
+        );
+    }
+}
+
+/// In a narrow window, the toolbar's first groups are left out rather than drawn over the
+/// sidebar button; the last ones stay at the right end.
+#[test]
+fn a_narrow_toolbar_leaves_out_its_first_buttons() {
+    use kymo::ui::title_bar::{self, TitleBar};
+    let bar = TitleBar {
+        height: 38.0,
+        left: 70.0,
+        recording: true,
+        title: None,
+        sidebar_hidden: 0.0,
+    };
+    let tools = ToolState {
+        disabled: Vec::new(),
+        on: Vec::new(),
+    };
+    let mut harness = builder()
+        .with_size(egui::vec2(260.0, 200.0))
+        .build_ui(|ui| {
+            title_bar::show(ui, bar, &tools, Platform::Mac);
+        });
+    harness.run_steps(2);
+    let sidebar = harness.get_by_label("Sidebar").rect();
+    let info = harness.get_by_label("Recording Info").rect();
+    assert!(info.right() > 240.0, "{info:?}");
+    assert!(harness.query_by_label("Zoom In").is_none());
+    for name in [
+        "Scale Down",
+        "Scale Up",
+        "Auto Scale",
+        "Edit Annotations",
+        "Minimap",
+    ] {
+        if let Some(node) = harness.query_by_label(name) {
+            assert!(node.rect().left() > sidebar.right(), "{name}");
+        }
+    }
+}
+
+/// The title bar names the recording while the sidebar, which names it too, is hidden, and
+/// only then; in a narrow window, shortened in the middle between the sidebar button and the
+/// buttons at the right, the first of which are left out to keep it legible.
+#[test]
+fn the_title_bar_names_the_recording_without_a_sidebar() {
+    use kymo::ui::title_bar::{self, TitleBar};
+    const NAME: &str = "sub-01_ses-01_task-rest_run-01_eeg.bdf";
+    let tools = ToolState {
+        disabled: Vec::new(),
+        on: Vec::new(),
+    };
+    let bar = |hidden: f32| TitleBar {
+        height: 38.0,
+        left: 70.0,
+        recording: true,
+        title: Some(NAME),
+        sidebar_hidden: hidden,
+    };
+    let mut harness = builder().with_size(SIZE).build_ui_state(
+        |ui, hidden: &mut f32| {
+            title_bar::show(ui, bar(*hidden), &tools, Platform::Mac);
+        },
+        1.0,
+    );
+    harness.run_steps(2);
+    let sidebar = harness.get_by_label("Sidebar").rect();
+    let title = harness.get_by_label(NAME).rect();
+    assert!(title.left() > sidebar.right(), "{title:?}");
+    assert!(
+        (title.center().y - sidebar.center().y).abs() < 1.0,
+        "{title:?}"
+    );
+    *harness.state_mut() = 0.0;
+    harness.run_steps(2);
+    assert!(harness.query_by_label(NAME).is_none());
+
+    for width in [600.0, 450.0, 330.0] {
+        let mut harness = builder()
+            .with_size(egui::vec2(width, 200.0))
+            .build_ui(|ui| {
+                title_bar::show(ui, bar(1.0), &tools, Platform::Mac);
+            });
+        harness.run_steps(2);
+        assert!(harness.query_by_label(NAME).is_none(), "{width}");
+        let node = harness.get_by_label_contains("\u{2026}");
+        let rect = node.rect();
+        let accesskit = node.accesskit_node();
+        let label = accesskit.label().or(accesskit.value()).unwrap_or_default();
+        assert!(
+            label.starts_with("sub-01") && label.ends_with("eeg.bdf") && rect.width() > 100.0,
+            "{width}: {label} {rect:?}"
+        );
+        let first = harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .chain(harness.query_all_by_role(egui::accesskit::Role::CheckBox))
+            .map(|node| node.rect())
+            .filter(|r| r.left() > rect.left())
+            .map(|r| r.left())
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            rect.right() < first,
+            "{width}: {rect:?}, buttons from {first}"
+        );
+        harness.get_by_label("Recording Info");
+    }
 }
 
 /// Turns Animate Changes on or off.
