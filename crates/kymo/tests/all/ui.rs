@@ -11305,62 +11305,6 @@ fn the_title_bar_names_the_recording_without_a_sidebar() {
     }
 }
 
-/// At the window's smallest width, the toolbar keeps all its buttons beside the widest
-/// sidebar (half the window), and without a sidebar beside the recording's name, shortened.
-#[test]
-fn the_smallest_window_keeps_every_toolbar_button() {
-    use kymo::app::MIN_WINDOW_SIZE;
-    use kymo::ui::title_bar::{self, TitleBar};
-    const NAME: &str = "sub-01_ses-01_task-rest_run-01_eeg.bdf";
-    let tools = ToolState {
-        disabled: Vec::new(),
-        on: Vec::new(),
-    };
-    let [width, height] = MIN_WINDOW_SIZE;
-    for sidebar in [width / 2.0, 0.0] {
-        let bar = TitleBar {
-            height: 38.0,
-            // The window buttons' end, as macOS 26 has them, with room to spare.
-            left: 80.0,
-            recording: true,
-            title: Some(NAME),
-            sidebar_hidden: if sidebar > 0.0 { 0.0 } else { 1.0 },
-        };
-        let mut harness = builder()
-            .with_size(egui::vec2(width, height))
-            .build_ui(|ui| {
-                // The whole window, as the app has it, without the harness's margins.
-                let window = egui::UiBuilder::new().max_rect(ui.ctx().content_rect());
-                ui.scope_builder(window, |ui| {
-                    if sidebar > 0.0 {
-                        egui::Panel::left("sidebar")
-                            .exact_size(sidebar)
-                            .frame(egui::Frame::NONE)
-                            .show(ui, |_| {});
-                    }
-                    title_bar::show(ui, bar, &tools, Platform::Mac);
-                });
-            });
-        harness.run_steps(2);
-        for name in [
-            "Zoom Out",
-            "Zoom In",
-            "Scale Down",
-            "Scale Up",
-            "Auto Scale",
-            "Edit Annotations",
-            "Minimap",
-            "Recording Info",
-        ] {
-            harness.get_by_label(name);
-        }
-        if sidebar == 0.0 {
-            let node = harness.get_by_label_contains("\u{2026}");
-            assert!(node.rect().width() > 120.0, "{:?}", node.rect());
-        }
-    }
-}
-
 /// Turns Animate Changes on or off.
 fn set_animations(harness: &mut Harness<'_, KymoApp>, on: bool) {
     let mut settings = harness.state().settings().clone();

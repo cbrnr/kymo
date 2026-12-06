@@ -44,10 +44,8 @@ use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "Kymo";
 
-/// The smallest the window gets, in points: wide enough that the toolbar keeps all its
-/// buttons beside the widest sidebar (half the window), and the recording's name its room
-/// without one.
-pub const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 320.0];
+/// The smallest the window gets, in points.
+const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
 
 /// The title of the notice that a check for updates failed.
 const UPDATE_FAILED: &str = "Could Not Check for Updates";
