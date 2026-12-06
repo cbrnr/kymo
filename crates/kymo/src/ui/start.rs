@@ -1,13 +1,17 @@
 //! The window without a recording: the app's icon, Open…, and the recordings opened last,
-//! each opened with a click (or the arrow keys and Return) and removed from the list with
-//! the × that shows on hover. A recording that could not be opened shows its error in place
-//! of the title.
+//! each opened with a click and removed from the list with the × that shows on hover. A
+//! recording that could not be opened shows its error in place of the title.
+//!
+//! The list is one stop for Tab, Open… the other; the list has the focus first, its first
+//! recording selected, and the arrow keys move through it while it has the focus, Return
+//! opening the one selected.
 
 use std::path::Path;
 
 use eframe::egui::{
-    self, Align, Button, Color32, CursorIcon, FontId, Key, Layout, Modifiers, Rect, RichText, Role,
-    ScrollArea, Sense, TextStyle, TextureHandle, Ui, UiBuilder, WidgetInfo, vec2,
+    self, Align, Button, Color32, CursorIcon, EventFilter, FontId, Id, Key, Layout, Modifiers,
+    Rect, RichText, Role, ScrollArea, Sense, TextStyle, TextureHandle, Ui, UiBuilder, WidgetInfo,
+    vec2,
 };
 
 use super::{elide_middle, text_button};
@@ -20,6 +24,8 @@ pub const TITLE: &str = "Kymo";
 pub const FAILED: &str = "Could Not Open the Recording";
 /// The tooltip of a recent recording's ×.
 const REMOVE: &str = "Remove from List";
+/// What assistive technology calls the list of recent recordings.
+pub const LIST: &str = "Recent Recordings";
 
 /// The column's widest, its icon's size, and the padding in a recent recording's row.
 const WIDTH: f32 = 440.0;
@@ -35,8 +41,6 @@ pub enum Picked {
     Recent(usize),
     /// Remove the recent recording at this index from the list.
     Remove(usize),
-    /// Clear the list.
-    Clear,
 }
 
 /// The start screen's state between frames.
@@ -45,6 +49,12 @@ pub struct StartScreen {
     /// The row the arrow keys moved to, and whether they just did (to scroll to it).
     selected: Option<usize>,
     moved: bool,
+    /// Whether the list had the focus last frame, and Open…'s id, to give it the focus.
+    list_focused: bool,
+    open: Option<Id>,
+    /// Whether the keys were the screen's last frame: as it shows, or once a popup or
+    /// dialog over it goes, the list (or Open…) takes the focus where nothing has it.
+    had_keys: bool,
     icon: Option<TextureHandle>,
     /// The column's height last frame, the whole list's included, and its head's (down to
     /// Open…), to place it.
@@ -54,7 +64,8 @@ pub struct StartScreen {
 
 impl StartScreen {
     /// Shows the screen in `ui`, with `error` (a recording that could not be opened) in place
-    /// of the title. `keys` lets the arrow keys and Return pick a recent recording.
+    /// of the title. `keys` gives the list (or Open… without one) the focus as the screen
+    /// shows, and lets the arrow keys and Return pick a recent recording.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -64,10 +75,34 @@ impl StartScreen {
     ) -> Option<Picked> {
         let count = recent.paths().len();
         self.selected = self.selected.filter(|&i| i < count);
-        let mut picked = None;
-        if keys && count > 0 {
-            picked = self.keys(ui, count);
+        let list = list_id();
+        // Only then: in between, nothing has the focus for a frame as Tab moves it on.
+        if keys && !self.had_keys && ui.memory(|m| m.focused().is_none()) {
+            let first = if count > 0 { Some(list) } else { self.open };
+            if let Some(id) = first {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         }
+        // Open…'s id is known from the second frame on.
+        self.had_keys = keys && (count > 0 || self.open.is_some());
+        let focused = count > 0 && ui.memory(|m| m.has_focus(list));
+        let mut picked = None;
+        if focused {
+            if !self.list_focused && self.selected.is_none() {
+                self.selected = Some(0);
+            }
+            // The arrow keys move through the list rather than to another widget.
+            let filter = EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|m| m.set_focus_lock_filter(list, filter));
+            if keys {
+                picked = self.keys(ui, count);
+            }
+        }
+        self.list_focused = focused;
         let icon = self
             .icon
             .get_or_insert_with(|| {
@@ -109,6 +144,7 @@ impl StartScreen {
     /// recording opens.
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.had_keys = false;
     }
 
     /// ↑ and ↓ move through the `count` recent recordings, stopping at either end; Return
@@ -158,8 +194,9 @@ impl StartScreen {
             }
         }
         ui.add_space(32.0);
-        let open = Button::new("Open…").min_size(vec2(96.0, 0.0));
-        if ui.add(open).clicked() {
+        let open = ui.add(Button::new("Open…").min_size(vec2(96.0, 0.0)));
+        self.open = Some(open.id);
+        if open.clicked() {
             *picked = Some(Picked::Open);
         }
         let head = ui.min_rect().bottom() - ui.max_rect().top();
@@ -171,8 +208,8 @@ impl StartScreen {
         (head, hidden)
     }
 
-    /// The heading with Clear, and a row per recent recording in a frame, scrolling within
-    /// the space left; returns how much of it is out of sight.
+    /// The heading, and a row per recent recording in a frame, scrolling within the space
+    /// left; returns how much of it is out of sight.
     fn recent(&mut self, ui: &mut Ui, recent: &Recent, picked: &mut Option<Picked>) -> f32 {
         let weak = ui.visuals().weak_text_color();
         let row_height = ui.spacing().interact_size.y;
@@ -182,19 +219,13 @@ impl StartScreen {
             |ui| {
                 ui.add_space(4.0);
                 ui.label(RichText::new("Recent").strong().color(weak));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let clear = Button::new("Clear");
-                    if ui.add(clear).clicked() {
-                        *picked = Some(Picked::Clear);
-                    }
-                });
             },
         );
         ui.add_space(2.0);
         let visuals = ui.visuals().clone();
         let margin = 4.0;
         let space = (ui.available_height() - 2.0 * margin).max(row_height);
-        egui::Frame::new()
+        let frame = egui::Frame::new()
             .fill(visuals.faint_bg_color)
             .stroke(visuals.widgets.noninteractive.bg_stroke)
             .corner_radius(6.0)
@@ -214,8 +245,12 @@ impl StartScreen {
                         }
                     });
                 (scrolled.content_size.y - scrolled.inner_rect.height()).max(0.0)
-            })
-            .inner
+            });
+        // The list as one widget that takes the focus, after Open… for Tab; it takes no
+        // clicks, which go to the rows.
+        let list = ui.interact(frame.response.rect, list_id(), Sense::FOCUSABLE);
+        list.widget_info(|| WidgetInfo::labeled(Role::List, true, LIST));
+        frame.inner
     }
 
     /// One recent recording: its name over its folder, a click opening it (the hand on hover
@@ -224,8 +259,9 @@ impl StartScreen {
         let name_font = TextStyle::Body.resolve(ui.style());
         let folder_font = TextStyle::Small.resolve(ui.style());
         let height = name_font.size + folder_font.size + 3.0 * ROW_PADDING;
+        // Clicked but never focused: the list takes the focus as a whole.
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
         // A click opens it, rather than selecting it as in other lists.
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -238,7 +274,7 @@ impl StartScreen {
             self.selected = None;
         }
         let visuals = ui.visuals();
-        if hovered || self.selected == Some(index) {
+        if hovered || (self.list_focused && self.selected == Some(index)) {
             let fill = visuals.widgets.hovered.weak_bg_fill;
             ui.painter().rect_filled(rect, 4.0, fill);
         }
@@ -265,7 +301,9 @@ impl StartScreen {
 
         let mut picked = response.clicked().then_some(Picked::Recent(index));
         if hovered {
-            let button = text_button("×", None).min_size(remove.size());
+            let button = text_button("×", None)
+                .min_size(remove.size())
+                .sense(Sense::CLICK);
             // Placed without moving the cursor, which would shift the rows below up.
             if ui.place(remove, button).on_hover_text(REMOVE).clicked() {
                 picked = Some(Picked::Remove(index));
@@ -273,6 +311,11 @@ impl StartScreen {
         }
         picked
     }
+}
+
+/// The list of recent recordings, as a widget that takes the focus.
+fn list_id() -> Id {
+    Id::unique("kymo start screen recent")
 }
 
 fn file_name(path: &Path) -> String {

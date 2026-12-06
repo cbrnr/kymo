@@ -28,7 +28,10 @@ pub fn egui_menu_bar(ui: &mut Ui, platform: Platform, state: &dyn MenuState) -> 
     let mut clicked = None;
     egui::MenuBar::new().ui(ui, |ui| {
         for menu in menu_bar(platform) {
-            ui.menu_button(menu.title, |ui| {
+            // Never focused, as a menu bar's titles aren't: Tab moves between the window's
+            // controls.
+            let title = Button::new(menu.title).sense(Sense::CLICK);
+            egui::containers::menu::MenuButton::from_button(title).ui(ui, |ui| {
                 menu_items(ui, &menu.items, platform, state, &mut clicked);
             });
         }

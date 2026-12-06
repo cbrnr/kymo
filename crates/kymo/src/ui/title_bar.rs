@@ -40,7 +40,8 @@ pub fn drag_strip(ui: &mut Ui, height: f32) -> bool {
     let strip = ui.interact(
         rect,
         ui.scope_id().with("title bar"),
-        Sense::click_and_drag(),
+        // Never focused, as a title bar isn't: Tab moves between the window's controls.
+        Sense::CLICK | Sense::DRAG,
     );
     if strip.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -84,8 +85,8 @@ fn sidebar_button(ui: &mut Ui, rect: Rect, state: &dyn MenuState, platform: Plat
     let enabled = state.enabled(action);
     // Drags too, disabled as well, so that pressing it and moving doesn't drag the strip
     // below it, and the window with it: egui hands a drag on a button that only clicks to
-    // the drag widget underneath.
-    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click_and_drag());
+    // the drag widget underneath. Never focused, as toolbar buttons aren't.
+    let response = ui.interact(rect, ui.scope_id().with(name), Sense::CLICK | Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let visuals = ui.visuals();
     let fill = if enabled && response.is_pointer_button_down_on() {

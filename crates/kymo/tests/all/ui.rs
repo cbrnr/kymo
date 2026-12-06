@@ -7493,10 +7493,8 @@ fn the_start_screen_opens_the_recent_recording_moved_to_with_the_arrow_keys() {
             h.run_steps(1);
         }
     };
-    // Return opens nothing until a row is moved to; ↓ stops at the last.
-    keys(&mut harness, &[Key::Enter]);
-    harness.run_steps(2);
-    harness.get_by_label(start::TITLE);
+    // The list has the focus, its first recording selected; ↓ stops at the last.
+    assert!(harness.get_by_label(start::LIST).is_focused());
     keys(
         &mut harness,
         &[Key::ArrowDown, Key::ArrowDown, Key::ArrowDown, Key::Enter],
@@ -7504,27 +7502,66 @@ fn the_start_screen_opens_the_recent_recording_moved_to_with_the_arrow_keys() {
     ready(&mut harness);
     assert_eq!(viewer(&harness).document().path, second.path());
 
-    // Back on the start screen, the second one now on top, no row is moved to: Return opens
-    // nothing (not the first one, now where the second was); ↑ stops at the top.
+    // Back on the start screen, the second one now on top: the list has the focus again,
+    // the top selected; ↑ stops there.
     harness.key_press_modifiers(command(), Key::W);
     harness.run_steps(2);
     assert_eq!(
         harness.state().recent().paths(),
         [second.path(), first.path()]
     );
+    keys(&mut harness, &[Key::ArrowDown, Key::ArrowUp, Key::ArrowUp]);
+    assert!(harness.get_by_label(start::LIST).is_focused());
     keys(&mut harness, &[Key::Enter]);
-    harness.run_steps(2);
-    harness.get_by_label(start::TITLE);
-    keys(
-        &mut harness,
-        &[Key::ArrowDown, Key::ArrowUp, Key::ArrowUp, Key::Enter],
-    );
     ready(&mut harness);
     assert_eq!(viewer(&harness).document().path, second.path());
 }
 
 #[test]
-fn the_start_screen_removes_one_recent_recording_or_clears_them() {
+fn tab_moves_between_open_and_the_recent_list() {
+    let first = without_triggers("bdf+c-small");
+    let second = TempFile::preset("bdf+c-small");
+    let mut harness = start_window(&[first.path(), second.path()]);
+    harness.run_steps(2);
+    let press = |h: &mut Harness<'_, KymoApp>, modifiers: Modifiers, key: Key| {
+        h.key_press_modifiers(modifiers, key);
+        h.run_steps(2);
+    };
+    let focused = |h: &Harness<'_, KymoApp>| {
+        (
+            h.get_by_label("Open…").is_focused(),
+            h.get_by_label(start::LIST).is_focused(),
+        )
+    };
+    assert_eq!(focused(&harness), (false, true));
+    press(&mut harness, Modifiers::NONE, Key::ArrowDown);
+    for _ in 0..2 {
+        press(&mut harness, Modifiers::NONE, Key::Tab);
+        assert_eq!(focused(&harness), (true, false));
+        // The arrow keys move nothing while Open… has the focus.
+        press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+        press(&mut harness, Modifiers::NONE, Key::Tab);
+        assert_eq!(focused(&harness), (false, true));
+    }
+    press(&mut harness, Modifiers::SHIFT, Key::Tab);
+    assert_eq!(focused(&harness), (true, false));
+    press(&mut harness, Modifiers::SHIFT, Key::Tab);
+    assert_eq!(focused(&harness), (false, true));
+    // The list kept the row moved to.
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    ready(&mut harness);
+    assert_eq!(viewer(&harness).document().path, second.path());
+}
+
+#[test]
+fn the_start_screen_without_recent_recordings_focuses_open() {
+    let mut harness = start_window(&[]);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Open…").is_focused());
+}
+
+#[test]
+fn the_start_screen_removes_a_recent_recording() {
     let first = without_triggers("bdf+c-small");
     let second = TempFile::preset("bdf+c-small");
     let third = TempFile::preset("bdf+c-small");
@@ -7547,11 +7584,7 @@ fn the_start_screen_removes_one_recent_recording_or_clears_them() {
         [first.path(), third.path()]
     );
     assert!(harness.query_by_label(&file_name(&second)).is_none());
-
-    harness.get_by_label("Clear").click();
-    harness.run_steps(2);
-    assert!(harness.state().recent().paths().is_empty());
-    assert!(harness.query_by_label(&file_name(&first)).is_none());
+    assert!(harness.query_by_label("Clear").is_none());
 }
 
 #[test]

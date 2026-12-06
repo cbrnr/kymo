@@ -606,7 +606,7 @@ impl KymoApp {
             ready: matches!(self.state, State::Ready(_)),
             dialog: self.file_dialog.is_some(),
             overlay: !self.open_overlays().is_empty(),
-            typing: ctx.egui_wants_keyboard_input(),
+            typing: ctx.text_edit_focused(),
             editing: viewer.is_some_and(Viewer::editing),
             selected: viewer.is_some_and(|v| v.selected().is_some()),
             channels_selected: viewer.is_some_and(|v| !v.view().selected().is_empty()),
@@ -892,7 +892,7 @@ impl KymoApp {
         let mut asked = None;
         let start_keys = self.viewer().is_none()
             && !self.asking()
-            && !ctx.egui_wants_keyboard_input()
+            && !ctx.text_edit_focused()
             && !egui::Popup::is_any_open(&ctx)
             && Overlay::front(&ctx, self.open_overlays()).is_none();
         // Whatever is opening or open, the list changes order: the row the arrow keys moved
@@ -986,7 +986,6 @@ impl KymoApp {
                     self.options.recent.remove(&path);
                 }
             }
-            Some(Picked::Clear) => self.perform(&ctx, Action::ClearRecent),
             None => {}
         }
         for action in asked.into_iter().chain(toolbar_action) {
@@ -1116,7 +1115,7 @@ impl KymoApp {
     /// The actions of this frame's key presses, unless a text field has the keyboard. Esc
     /// with a menu or popup open only closes it.
     fn key_actions(&self, ctx: &egui::Context) -> Vec<Action> {
-        if ctx.egui_wants_keyboard_input() || self.asking() {
+        if ctx.text_edit_focused() || self.asking() {
             return Vec::new();
         }
         // Esc in a text field: egui took the keyboard back before this frame's widgets.
