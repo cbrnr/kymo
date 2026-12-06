@@ -99,7 +99,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 - Choose custom colors for channel types and annotations.
 - Choose how wide traces are drawn (**Settings → Traces**: Thin, Medium, or Thick) and whether changes such as hiding channels animate (**Settings → Animations**).
 - Show or hide the sidebar, status bar, scale bars, and minimap in the **View** menu.
-- On Windows and Linux, the menus are under the menu button (☰) at the right end of the toolbar, or <kbd>F10</kbd>; **View → Show Menu Bar** shows the menu bar instead.
+- On Windows and Linux, the menus are under the menu button (☰) at the left end of the toolbar, or <kbd>F10</kbd>; **View → Show Menu Bar** shows the menu bar instead.
 - Kymo uses native menus and standard keyboard shortcuts on each platform; **Help → Keyboard Shortcuts** (<kbd>⌘/</kbd>) lists them all, as does the [table below](#keyboard-shortcuts).
 - Settings are saved between sessions.
 - **Settings → Disk Cache** limits how much disk space the cached overviews take (5 GB by default, or **Unlimited**): beyond it, those of the recordings used longest ago are removed. **Session** keeps them only until Kymo quits. **Off** writes nothing to disk, for recordings that shouldn't leave traces on the computer: overviews are kept in memory instead, which then grows with the recording (about 10% of its size; Settings shows how much for the open one). It also shows how much space they take, and **Clear** removes them (they are rebuilt when a recording is opened again; settings stay).

@@ -11416,18 +11416,19 @@ fn shows_menu(harness: &Harness<'_, KymoApp>, title: &str) -> bool {
 }
 
 /// On Windows and Linux the menu bar is hidden by default: the menu button at the toolbar's
-/// right end holds its menus, as submenus, and their items act. F10 opens it too, and Esc
-/// closes it.
+/// left end, before the sidebar button, holds its menus, as submenus opening to the right,
+/// and their items act. F10 opens it too, and Esc closes it.
 #[test]
 fn the_menu_button_holds_the_menus_while_the_menu_bar_is_hidden() {
-    use kymo::ui::toolbar::GAP;
+    use kymo::ui::toolbar::{GAP, GROUP_GAP};
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_without_menu_bar(file.path());
     ready(&mut harness);
     assert!(!shows_menu(&harness, "File"));
     let menu = toolbar(&harness).get_by_label("Menu").rect();
     let sidebar = toolbar(&harness).get_by_label("Sidebar").rect();
-    assert_eq!(menu.right(), SIZE.x - GAP);
+    assert_eq!(menu.left(), GAP);
+    assert_eq!(sidebar.left(), menu.right() + GROUP_GAP);
     assert_eq!(menu.center().y, sidebar.center().y);
     // The toolbar is at the window's top, with nothing above it.
     assert!(sidebar.top() < kymo::ui::toolbar::HEIGHT / 2.0);
@@ -11437,13 +11438,20 @@ fn the_menu_button_holds_the_menus_while_the_menu_bar_is_hidden() {
     for title in ["File", "Edit", "View", "Go", "Help"] {
         assert!(shows_menu(&harness, title), "{title}");
     }
-    // Below the button, ending at its right edge.
+    // Below the button, from its left edge.
     let file_menu = harness.get_by_label("File").rect();
     assert!(file_menu.top() >= menu.bottom() - 1.0, "{file_menu:?}");
-    assert!(file_menu.right() <= menu.right() + 1.0, "{file_menu:?}");
+    assert!(file_menu.left() >= menu.left() - 1.0, "{file_menu:?}");
     harness.get_by_label("View").click();
     harness.run_steps(2);
-    item_of_open_menu(&harness, "Zoom In").click();
+    let zoom_in = item_of_open_menu(&harness, "Zoom In");
+    // The submenu to the right of the menu.
+    assert!(
+        zoom_in.rect().left() > file_menu.right(),
+        "{:?}",
+        zoom_in.rect()
+    );
+    zoom_in.click();
     harness.run_steps(30);
     assert_eq!(viewer(&harness).view().time(), 0.0..10.0);
     assert!(!shows_menu(&harness, "File"), "the menu stayed open");
@@ -11520,10 +11528,10 @@ fn the_menu_button_is_on_the_start_screen() {
     assert!(harness.state().shortcuts_open());
 }
 
-/// In a narrow window, the menu button keeps its place at the toolbar's right end, and the
-/// groups before it make room.
+/// In a narrow window, the toolbar with its menu button leaves out its last groups, rather
+/// than drawing them past the window's edge.
 #[test]
-fn a_narrow_toolbar_panel_keeps_its_menu_button() {
+fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     use kymo::ui::toolbar::{GROUP_GAP, MenuButton};
     let tools = ToolState {
         disabled: Vec::new(),
@@ -11536,12 +11544,14 @@ fn a_narrow_toolbar_panel_keeps_its_menu_button() {
             kymo::ui::toolbar::panel(ui, true, menu, &tools, Platform::Linux);
         });
     harness.run_steps(2);
-    let sidebar = harness.get_by_label("Sidebar").rect();
     let menu = harness.get_by_label("Menu").rect();
-    // As far from the right edge as the sidebar button from the left one.
-    assert_eq!(320.0 - menu.right(), sidebar.left());
+    let sidebar = harness.get_by_label("Sidebar").rect();
+    let zoom_out = harness.get_by_label("Zoom Out").rect();
+    assert_eq!(sidebar.left(), menu.right() + GROUP_GAP);
+    assert_eq!(zoom_out.left(), sidebar.right() + GROUP_GAP);
+    // No closer to the right edge than the menu button to the left one.
     let last = harness.get_by_label("Auto Scale").rect();
-    assert!(last.right() + GROUP_GAP <= menu.left(), "{last:?}");
+    assert!(320.0 - last.right() >= menu.left(), "{last:?}");
     for name in ["Edit Annotations", "Minimap", "Recording Info"] {
         assert!(harness.query_by_label(name).is_none(), "{name}");
     }

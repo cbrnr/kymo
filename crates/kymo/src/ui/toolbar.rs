@@ -1,15 +1,15 @@
 //! Toolbar buttons: what each does, its icon, and how it looks and responds. The icons look
 //! like the SF Symbols macOS's own toolbars use, drawn here (SF Symbols may only be used on
 //! Apple's systems). [`crate::ui::title_bar`] lays the buttons out on macOS, [`panel`]
-//! elsewhere, with the menu button at its right end while the menu bar is hidden.
+//! elsewhere, with the menu button at its left end while the menu bar is hidden.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use eframe::egui::containers::menu::MenuConfig;
 use eframe::egui::{
-    self, Color32, CornerRadius, Frame, Id, Painter, Popup, Pos2, Rangef, Rect, RectAlign,
-    Response, Sense, SetOpenCommand, Shape, Stroke, StrokeKind, Ui, UiKind, UiStackInfo, Vec2,
-    WidgetInfo, accesskit::Role, pos2, vec2,
+    self, Color32, CornerRadius, Frame, Id, Painter, Popup, Pos2, Rangef, Rect, Response, Sense,
+    SetOpenCommand, Shape, Stroke, StrokeKind, Ui, UiKind, UiStackInfo, Vec2, WidgetInfo,
+    accesskit::Role, pos2, vec2,
 };
 
 use crate::action::Action;
@@ -88,7 +88,8 @@ const fn tool(action: Action, icon: Icon, name: &'static str, toggle: bool) -> T
 /// The sidebar button, at the bar's left.
 pub const SIDEBAR: Tool = tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false);
 
-/// The menu button, at the bar's right end while the menu bar is hidden (Windows, Linux).
+/// The menu button, at the bar's left end while the menu bar is hidden (Windows, Linux),
+/// where the menu bar's menus begin; theirs open to its right, inside the window.
 pub const MENU: Tool = tool(Action::ShowMenu, Icon::Menu, "Menu", false);
 
 /// The menu button's menu, holding the menu bar's menus.
@@ -190,10 +191,9 @@ pub fn leading(
 
 /// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the
 /// window's top, under the menu bar if it is shown, in the main area's color, a line under
-/// it, as tall as macOS's. The sidebar button at its left; with a `recording`, the other
-/// buttons after it; with a `menu`, the menu button at its right end, which keeps its place
-/// where the window is narrow. The action of a clicked button or menu item, and the menu
-/// button's rect.
+/// it, as tall as macOS's. With a `menu`, the menu button at its left end; then the
+/// sidebar button; with a `recording`, the other buttons after it. The action of a clicked
+/// button or menu item, and the menu button's rect.
 pub fn panel(
     ui: &mut Ui,
     recording: bool,
@@ -215,19 +215,20 @@ pub fn panel(
             });
             let rect = ui.max_rect();
             let y = rect.top() + (HEIGHT - BUTTON.y) / 2.0;
-            let sidebar = Rect::from_min_size(pos2(rect.left() + GAP, y), BUTTON);
-            let mut clicked =
-                button(ui, sidebar, &SIDEBAR, state, platform).then_some(SIDEBAR.action);
-            let menu_rect =
-                menu.map(|_| Rect::from_min_size(pos2(rect.right() - GAP - BUTTON.x, y), BUTTON));
+            let menu_rect = menu.map(|_| Rect::from_min_size(pos2(rect.left() + GAP, y), BUTTON));
+            let left = menu_rect.map_or(rect.left() + GAP, |r| r.right() + GROUP_GAP);
+            let sidebar = Rect::from_min_size(pos2(left, y), BUTTON);
+            let mut clicked = None;
+            if let (Some(menu), Some(menu_rect)) = (menu, menu_rect) {
+                clicked = menu_button(ui, menu_rect, menu, state, platform);
+            }
+            if button(ui, sidebar, &SIDEBAR, state, platform) {
+                clicked = Some(SIDEBAR.action);
+            }
             if recording {
                 let left = sidebar.right() + GROUP_GAP;
-                let right = menu_rect.map_or(rect.right() - GAP, |r| r.left() - GROUP_GAP);
-                let action = leading(ui, left, right, y, BUTTON, state, platform);
+                let action = leading(ui, left, rect.right() - GAP, y, BUTTON, state, platform);
                 clicked = clicked.or(action);
-            }
-            if let (Some(menu), Some(menu_rect)) = (menu, menu_rect) {
-                clicked = clicked.or(menu_button(ui, menu_rect, menu, state, platform));
             }
             (clicked, menu_rect)
         })
@@ -247,13 +248,12 @@ fn menu_button(
     let MenuButton::Egui(menus) = menu else {
         return clicked.then_some(MENU.action);
     };
-    // As egui's menu buttons open theirs, but aligned to the button's right edge, the
-    // window's, and opened by clicks only while the button is enabled.
+    // As egui's menu buttons open theirs, but with an id F10 opens it by, and by clicks
+    // only while the button is enabled.
     let config = MenuConfig::find(ui);
     Popup::menu(&response)
         .id(menu_id())
         .open_memory(clicked.then_some(SetOpenCommand::Toggle))
-        .align(RectAlign::BOTTOM_END)
         .close_behavior(config.close_behavior)
         .style(config.style.clone())
         .info(UiStackInfo::new(UiKind::Menu).with_tag_value(MenuConfig::MENU_CONFIG_TAG, config))
