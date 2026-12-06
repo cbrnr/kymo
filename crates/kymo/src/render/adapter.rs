@@ -50,6 +50,11 @@ pub fn select_adapter(
 /// eframe's wgpu setup with Kymo's adapter choice (eframe adds the display handle).
 pub fn wgpu_setup() -> eframe::egui_wgpu::WgpuSetup {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    // DirectX 12 presents through DirectComposition: with a swapchain made from the
+    // window itself, Windows shows stale frames (and a white edge) while the window
+    // is resized. `WGPU_DX12_PRESENTATION_SYSTEM=Hwnd` still selects the latter.
+    let dx12 = &mut setup.instance_descriptor.backend_options.dx12;
+    dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual.with_env();
     let power = setup.power_preference;
     setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters, surface| {
         select_adapter(adapters, surface, power)
