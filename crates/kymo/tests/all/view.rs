@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use kymo::action::{Action, Gesture};
 use kymo::types;
-use kymo::view::{Area, DEFAULT_ROWS, ScaleGroup, UnitKey, ViewState};
+use kymo::view::{Area, DEFAULT_ROWS, SCALE_STEP, ScaleGroup, UnitKey, ViewState};
 use kymo_core::tile::{Direction, prefetch, tiles_for_view};
 use kymo_core::{
     BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Quantity,
@@ -1419,4 +1419,234 @@ fn overscroll_moves_what_is_drawn_not_what_is_shown() {
     view.set_overscroll([0.0, f64::NAN]);
     assert_eq!(view.shown(), view.time());
     assert_eq!(view.shown_top(), view.top());
+}
+
+/// Seconds changes take in the tests that animate them.
+const SECONDS: f64 = 0.15;
+
+/// A view of [`state`] whose changes take [`SECONDS`], at time 0.
+fn animated() -> (Recording, ViewState) {
+    let (rec, mut view) = state();
+    assert!(!view.advance(0.0, SECONDS));
+    (rec, view)
+}
+
+/// Whether `x` lies strictly between `a` and `b`.
+fn between(x: f64, a: f64, b: f64) -> bool {
+    a.min(b) < x && x < a.max(b)
+}
+
+#[test]
+fn view_actions_take_their_time_when_animated() {
+    let (rec, mut view) = animated();
+    let before = amplitudes(&rec, &view);
+    view.apply(Action::ZoomOut);
+    view.apply(Action::ScaleUp);
+    // Drawn where they were until the next frame, which sets them off.
+    assert_time(&view, 0.0..20.0);
+    assert!(view.advance(0.0, SECONDS));
+    assert_time(&view, 0.0..20.0);
+    assert!(!view.arrived());
+    // Halfway in time, more than halfway there (eased), the start staying.
+    assert!(view.advance(SECONDS / 2.0, SECONDS));
+    assert_eq!(view.start(), 0.0);
+    assert!(
+        between(view.span(), 20.0 * 2f64.sqrt(), 40.0),
+        "{}",
+        view.span()
+    );
+    for (now, was) in amplitudes(&rec, &view).into_iter().zip(&before) {
+        assert!(between(now, *was, was / SCALE_STEP), "{now} {was}");
+    }
+    assert!(view.tile_view(1000).time == view.time());
+    // There at the end, and staying.
+    assert!(!view.advance(SECONDS, SECONDS));
+    assert!(view.arrived());
+    assert_time(&view, 0.0..40.0);
+    for (now, was) in amplitudes(&rec, &view).into_iter().zip(&before) {
+        assert!(close(now, was / SCALE_STEP));
+    }
+}
+
+#[test]
+fn without_animation_changes_are_immediate() {
+    let (_, mut view) = state();
+    view.advance(0.0, 0.0);
+    view.apply(Action::ZoomOut);
+    assert_time(&view, 0.0..40.0);
+    assert!(!view.advance(0.0, 0.0));
+    // Turning animations off ends a change on its way.
+    view.advance(0.0, SECONDS);
+    view.apply(Action::Fit);
+    view.advance(0.0, SECONDS);
+    assert!(!view.advance(0.01, 0.0));
+    assert_time(&view, 0.0..600.0);
+}
+
+#[test]
+fn presses_add_up_from_where_the_window_is_drawn() {
+    let (_, mut view) = animated();
+    view.apply(Action::ZoomOut);
+    view.advance(0.0, SECONDS);
+    view.advance(0.05, SECONDS);
+    let drawn = view.span();
+    assert!(between(drawn, 20.0, 40.0));
+    view.apply(Action::ZoomOut);
+    // It sets off again from where it is drawn, toward both steps.
+    view.advance(0.06, SECONDS);
+    assert_eq!(view.span(), drawn);
+    view.advance(0.06 + SECONDS / 2.0, SECONDS);
+    assert!(between(view.span(), drawn, 80.0));
+    view.advance(0.06 + SECONDS, SECONDS);
+    assert_time(&view, 0.0..80.0);
+}
+
+#[test]
+fn held_arrow_keys_scroll_on_from_where_the_window_is_drawn() {
+    let (_, mut view) = animated();
+    let mut last = 0.0;
+    for frame in 1..=20 {
+        // A key repeat every other frame of 1/60 s.
+        if frame % 2 == 1 {
+            view.apply(Action::PanRight);
+        }
+        view.advance(f64::from(frame) / 60.0, SECONDS);
+        assert!(view.start() >= last, "frame {frame}");
+        last = view.start();
+    }
+    // Ten quarter windows.
+    view.advance(1.0, SECONDS);
+    assert_time(&view, 50.0..70.0);
+}
+
+#[test]
+fn a_gesture_carries_on_from_where_the_window_is_drawn() {
+    let (_, mut view) = animated();
+    view.apply(Action::PageRight);
+    view.advance(0.0, SECONDS);
+    view.advance(0.05, SECONDS);
+    let drawn = view.start();
+    assert!(between(drawn, 0.0, 20.0));
+    // Dragging the traces left by a tenth of the area: the window stops where it is
+    // drawn, then moves by two seconds, and stays there.
+    view.gesture(
+        Gesture::Pan { points: -100.0 },
+        Area {
+            width: 1000.0,
+            height: 400.0,
+        },
+        None,
+    );
+    assert!(close(view.start(), drawn + 2.0));
+    assert!(view.arrived());
+    view.advance(1.0, SECONDS);
+    assert!(close(view.start(), drawn + 2.0));
+}
+
+#[test]
+fn a_scale_gesture_scales_what_is_drawn_and_where_it_goes() {
+    let (rec, mut view) = animated();
+    let before = amplitudes(&rec, &view);
+    view.apply(Action::ScaleUp);
+    view.advance(0.0, SECONDS);
+    view.advance(0.05, SECONDS);
+    let drawn = amplitudes(&rec, &view);
+    view.gesture(
+        Gesture::Scale { factor: 2.0 },
+        Area {
+            width: 1000.0,
+            height: 400.0,
+        },
+        None,
+    );
+    for (now, was) in amplitudes(&rec, &view).into_iter().zip(&drawn) {
+        assert!(close(now, was / 2.0), "{now} {was}");
+    }
+    // Then carries on to where both took it.
+    view.advance(1.0, SECONDS);
+    for (now, was) in amplitudes(&rec, &view).into_iter().zip(&before) {
+        assert!(close(now, was / SCALE_STEP / 2.0));
+    }
+}
+
+#[test]
+fn long_moves_set_off_a_window_away() {
+    let (_, mut view) = animated();
+    view.apply(Action::ToEnd);
+    view.advance(0.0, SECONDS);
+    assert_time(&view, 560.0..580.0);
+    view.advance(SECONDS, SECONDS);
+    assert_time(&view, 580.0..600.0);
+
+    view.go_to(100.0);
+    view.advance(1.0, SECONDS);
+    assert_time(&view, 120.0..140.0);
+    view.advance(1.0 + SECONDS / 2.0, SECONDS);
+    assert!(between(view.start(), 100.0, 120.0));
+    view.advance(1.0 + SECONDS, SECONDS);
+    assert_time(&view, 100.0..120.0);
+}
+
+#[test]
+fn channels_scaled_alone_take_their_time_alone() {
+    let (rec, mut view) = animated();
+    let before = amplitudes(&rec, &view);
+    view.select(ChannelId(3));
+    view.apply(Action::ScaleSelectedUp);
+    view.advance(0.0, SECONDS);
+    view.advance(0.05, SECONDS);
+    let midway = amplitudes(&rec, &view);
+    for (c, (now, was)) in midway.iter().zip(&before).enumerate() {
+        if c == 3 {
+            assert!(between(*now, *was, was / SCALE_STEP));
+        } else {
+            assert_eq!(now, was);
+        }
+    }
+    // Fitted amplitudes too.
+    let eeg = ScaleGroup::Shared(ChannelKind::EEG, UnitKey::Quantity(Quantity::Voltage));
+    view.set_amplitudes([(eeg, 1e-3)].into_iter().collect());
+    assert_eq!(amplitudes(&rec, &view), midway);
+    view.advance(1.0, SECONDS);
+    view.advance(1.0 + SECONDS / 2.0, SECONDS);
+    assert!(between(
+        view.channel_amplitude(ChannelId(0)),
+        before[0],
+        1e3
+    ));
+    view.advance(1.0 + SECONDS, SECONDS);
+    assert!(close(view.channel_amplitude(ChannelId(0)), 1e3));
+    assert!(close(
+        view.channel_amplitude(ChannelId(3)),
+        before[3] / SCALE_STEP
+    ));
+}
+
+#[test]
+fn row_actions_are_jumps_the_rows_slide_in() {
+    let (_, mut view) = state();
+    // 32 rows, 20 on screen.
+    for action in [
+        Action::LastChannels,
+        Action::ChannelUp,
+        Action::ChannelPageUp,
+        Action::ChannelDown,
+        Action::FirstChannels,
+        Action::ChannelPageDown,
+        Action::MoreChannels,
+        Action::FewerChannels,
+    ] {
+        let jumps = view.jumps();
+        act(&mut view, action);
+        assert_eq!(view.jumps(), jumps + 1, "{action:?}");
+    }
+    // Not where the rows stay.
+    act(&mut view, Action::FirstChannels);
+    let jumps = view.jumps();
+    act(&mut view, Action::FirstChannels);
+    act(&mut view, Action::ChannelUp);
+    assert_eq!(view.jumps(), jumps);
+    // Nor scrolling, which follows the pointer.
+    view.scroll_points(-30.0, 400.0);
+    assert_eq!(view.jumps(), jumps);
 }

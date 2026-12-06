@@ -1,14 +1,22 @@
 //! Rows moving to their new places when the rows change (channels shown, hidden or
 //! reordered): a row that goes collapses, its trace flattening and fading out, while the
 //! others slide and resize into the room; a row that comes back opens the other way. Rows
-//! slide likewise after a jump to a channel (see [`ViewState::jumps`]).
+//! slide likewise after a jump to a channel and the row actions (a row or a screen up or
+//! down, more or fewer rows; see [`ViewState::jumps`]).
 
 use kymo_core::ChannelId;
 
 use crate::view::ViewState;
 
-/// Seconds the rows take to reach their new places.
+/// Seconds the rows take to reach their new places, and the traces theirs after a change
+/// of the window or the amplitudes (see [`ViewState::advance`]).
 pub const SECONDS: f64 = 0.15;
+
+/// How far something moving has come after a fraction `t` of its time: fast at first,
+/// slowing down as it arrives (0 at 0, 1 at 1 and after).
+pub fn ease(t: f64) -> f64 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
 
 /// Where a channel's row is drawn, in fractions of the trace area's height from its top,
 /// and how opaque it is (0 for a hidden channel).
@@ -111,7 +119,7 @@ impl RowMotion {
     }
 
     /// Follows `view` at time `now` (seconds): when its rows changed since the last call,
-    /// or it jumped to a channel, they set off from where they are drawn now, to arrive
+    /// or it jumped (see [`ViewState::jumps`]), they set off from where they are drawn now, to arrive
     /// after `seconds` (at once for 0); a jump of more than a screen sets off a screen
     /// away, so its rows don't rush by. Other scrolling and zooming move them at once,
     /// wherever they are going. Returns whether they are still moving.
@@ -167,7 +175,7 @@ impl RowMotion {
             return None;
         }
         let t = (self.now - self.start) / self.seconds;
-        (t < 1.0).then(|| 1.0 - (1.0 - t.max(0.0)).powi(3))
+        (t < 1.0).then(|| ease(t))
     }
 
     /// Where `channel`'s row is drawn, as last followed; an empty slot (no height, no

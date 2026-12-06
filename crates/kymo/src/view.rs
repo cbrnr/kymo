@@ -10,6 +10,7 @@ use kymo_core::tile::{Direction, SignalVersion, TileKey, View, prefetch, samples
 use kymo_core::{ChannelId, ChannelKind, Quantity, Recording, StreamContent, Unit};
 
 use crate::action::{Action, Gesture};
+use crate::motion;
 use crate::types::{self, TypeSettings};
 
 /// Seconds shown at first and after [`Action::DefaultWindow`], unless set otherwise.
@@ -99,7 +100,57 @@ fn sorted(stream_of: &[Option<usize>], kinds: &[ChannelKind]) -> Vec<ChannelId> 
     order
 }
 
+/// Where the window and the traces were drawn when a change set off (see
+/// [`ViewState::advance`]), and when it did.
+#[derive(Clone, Debug, PartialEq)]
+struct Transition {
+    start: f64,
+    span: f64,
+    /// Per channel (by id): its amplitude per channel spacing, in its own unit.
+    amplitudes: Vec<f64>,
+    /// `None` until the next [`ViewState::advance`].
+    began: Option<f64>,
+}
+
+/// The value a fraction `t` of the way from `from` to `to` on a log scale, where steps are
+/// factors; `to` unless both are positive and finite.
+fn log_mix(from: f64, to: f64, t: f64) -> f64 {
+    if from.is_finite() && to.is_finite() && from > 0.0 && to > 0.0 {
+        from * (to / from).powf(t)
+    } else {
+        to
+    }
+}
+
+/// Whether the view takes its time to show what `action` changes, when changes animate.
+fn animates(action: Action) -> bool {
+    matches!(
+        action,
+        Action::PanLeft
+            | Action::PanRight
+            | Action::PageLeft
+            | Action::PageRight
+            | Action::ToStart
+            | Action::ToEnd
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::DefaultWindow
+            | Action::Fit
+            | Action::ScaleUp
+            | Action::ScaleDown
+            | Action::ScaleSelectedUp
+            | Action::ScaleSelectedDown
+            | Action::DefaultScale
+    )
+}
+
 /// The viewer's display state for one recording.
+///
+/// Its window (start and span) and amplitudes are where the last changes sent them; while
+/// a change animates (see [`advance`](Self::advance)), the getters that drawing uses
+/// ([`time`](Self::time), [`start`](Self::start), [`span`](Self::span),
+/// [`shown`](Self::shown), [`channel_amplitude`](Self::channel_amplitude) and those built
+/// on them) give where they are drawn, on their way there.
 #[derive(Clone, Debug)]
 pub struct ViewState {
     duration: f64,
@@ -136,7 +187,7 @@ pub struct ViewState {
     top: f64,
     /// Rows on screen as last chosen; fewer while fewer channels are shown.
     rows: usize,
-    /// Counts the jumps to a channel's row (see [`jumps`](Self::jumps)).
+    /// Counts the moves of the rows they may slide in (see [`jumps`](Self::jumps)).
     jumps: u64,
     /// Amplitude per channel spacing (SI units) of the scale groups Auto Scale fitted, before
     /// `scale`; the others have their defaults ([`group_default`]).
@@ -160,6 +211,11 @@ pub struct ViewState {
     /// banding (see [`crate::elastic`]): fractions of the trace area's width and height,
     /// positive to the right and down (beyond the start and the first row).
     overscroll: [f64; 2],
+    /// Where a change in progress set off from; `None` without one.
+    transition: Option<Transition>,
+    /// The time of the last [`advance`](Self::advance) and the seconds it gave changes.
+    now: f64,
+    seconds: f64,
 }
 
 impl ViewState {
@@ -218,6 +274,9 @@ impl ViewState {
             requested: None,
             mean_requested: Vec::new(),
             overscroll: [0.0; 2],
+            transition: None,
+            now: 0.0,
+            seconds: 0.0,
         };
         state.set_default_span(seconds);
         state.span = state.default_span;
@@ -229,21 +288,27 @@ impl ViewState {
         self.duration
     }
 
-    /// Seconds shown.
+    /// Seconds shown: on the way to the window a change sent them to while it animates.
     pub fn time(&self) -> Range<f64> {
-        self.start..self.start + self.span
+        let start = self.start();
+        start..start + self.span()
     }
 
+    /// The start of [`time`](Self::time).
     pub fn start(&self) -> f64 {
-        self.start
+        match self.eased() {
+            Some((from, t)) => from.start + (self.start - from.start) * t,
+            None => self.start,
+        }
     }
 
     /// Seconds drawn across the trace area: [`time`](Self::time), moved by the
     /// [`overscroll`](Self::overscroll), so beyond the recording's edges while rubber
     /// banding.
     pub fn shown(&self) -> Range<f64> {
-        let start = self.start - self.overscroll[0] * self.span;
-        start..start + self.span
+        let span = self.span();
+        let start = self.start() - self.overscroll[0] * span;
+        start..start + span
     }
 
     /// The row drawn first: [`top`](Self::top), moved by the
@@ -264,8 +329,119 @@ impl ViewState {
         self.overscroll = overscroll.map(|v| if v.is_finite() { v } else { 0.0 });
     }
 
+    /// The length of [`time`](Self::time). It changes on a log scale while a change
+    /// animates, so a zoom looks as fast all the way.
     pub fn span(&self) -> f64 {
-        self.span
+        match self.eased() {
+            Some((from, t)) => log_mix(from.span, self.span, t),
+            None => self.span,
+        }
+    }
+
+    /// Moves the window and the amplitudes on toward where the last changes sent them, at
+    /// time `now` (seconds): view actions ([`apply`](Self::apply)), fitted amplitudes
+    /// ([`set_amplitudes`](Self::set_amplitudes)) and [`go_to`](Self::go_to) take `seconds`
+    /// from the next call to get there from where they were drawn (eased as rows move, see
+    /// [`motion::ease`]; at once for 0). A change while one is on its way sets off from
+    /// where it is drawn, toward where both go. Other changes (gestures, dragging) take
+    /// effect at once: the window from where it is drawn, the amplitudes changing as much
+    /// as where they go. Returns whether a change is still on its way.
+    pub fn advance(&mut self, now: f64, seconds: f64) -> bool {
+        self.now = now;
+        self.seconds = if seconds.is_finite() && seconds > 0.0 {
+            seconds
+        } else {
+            0.0
+        };
+        let arrived = self.transition.as_mut().is_some_and(|from| {
+            let began = *from.began.get_or_insert(now);
+            now - began >= self.seconds
+        });
+        if arrived {
+            self.transition = None;
+        }
+        self.transition.is_some()
+    }
+
+    /// Whether a change is on its way (see [`advance`](Self::advance)).
+    pub fn changing(&self) -> bool {
+        self.transition.is_some()
+    }
+
+    /// Whether the window is drawn where the last changes sent it (not on its way there).
+    pub fn arrived(&self) -> bool {
+        self.start() == self.start && self.span() == self.span
+    }
+
+    /// The change on its way and how far it has come, eased; `None` without one.
+    fn eased(&self) -> Option<(&Transition, f64)> {
+        let from = self.transition.as_ref()?;
+        let t = match from.began {
+            None => 0.0,
+            Some(began) if self.seconds > 0.0 => motion::ease((self.now - began) / self.seconds),
+            Some(_) => 1.0,
+        };
+        Some((from, t))
+    }
+
+    /// The amplitudes the last changes sent the channels to (by id), in their own units.
+    fn amplitude_targets(&self) -> Vec<f64> {
+        (0..self.kinds.len() as u32)
+            .map(|c| self.target_amplitude(ChannelId(c)))
+            .collect()
+    }
+
+    /// Makes `change` show over the next [`advance`](Self::advance)'s seconds, from where
+    /// the window and the amplitudes are drawn now.
+    fn animated<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let mut from = Transition {
+            start: self.start(),
+            span: self.span(),
+            amplitudes: (0..self.kinds.len() as u32)
+                .map(|c| self.channel_amplitude(ChannelId(c)))
+                .collect(),
+            began: None,
+        };
+        self.transition = None;
+        let result = change(self);
+        // A move of more than a window sets off a window away, so the traces don't rush
+        // by (nor ask for tiles all the way).
+        let reach = from.span.max(self.span);
+        from.start = from.start.clamp(self.start - reach, self.start + reach);
+        let moves = from.start != self.start
+            || from.span != self.span
+            || from.amplitudes != self.amplitude_targets();
+        if self.seconds > 0.0 && moves {
+            self.transition = Some(from);
+        }
+        result
+    }
+
+    /// Makes `change` at once: the window first stops where it is drawn, and the
+    /// amplitudes change as much as where they go, then carry on there.
+    fn at_once<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        if self.transition.is_none() {
+            return change(self);
+        }
+        let (start, span) = (self.start(), self.span());
+        let before = self.amplitude_targets();
+        let mut transition = self.transition.take();
+        self.start = start;
+        self.span = span;
+        let result = change(self);
+        if let Some(from) = &mut transition {
+            from.start = self.start;
+            from.span = self.span;
+            let after = self.amplitude_targets();
+            for ((from, before), after) in from.amplitudes.iter_mut().zip(before).zip(after) {
+                let factor = after / before;
+                if factor.is_finite() && factor > 0.0 {
+                    *from *= factor;
+                }
+            }
+        }
+        self.transition = transition;
+        result
     }
 
     /// The first row on screen, fractional while scrolling.
@@ -329,7 +505,8 @@ impl ViewState {
         self.group_amplitude(&ScaleGroup::Shared(kind.clone(), unit))
     }
 
-    /// Amplitude per channel spacing for a scale group, in SI units.
+    /// Amplitude per channel spacing for a scale group, in SI units, where the last changes
+    /// sent it.
     pub fn group_amplitude(&self, group: &ScaleGroup) -> f64 {
         let base = self
             .fitted
@@ -344,7 +521,21 @@ impl ViewState {
 
     /// Amplitude per channel spacing for one channel, in its own physical unit. A unit
     /// without a known SI factor counts as SI.
+    /// On its way there while a change animates (on a log scale, so a step looks as large
+    /// all the way).
     pub fn channel_amplitude(&self, channel: ChannelId) -> f64 {
+        let to = self.target_amplitude(channel);
+        match self.eased() {
+            Some((from, t)) => match from.amplitudes.get(channel.0 as usize) {
+                Some(&from) => log_mix(from, to, t),
+                None => to,
+            },
+            None => to,
+        }
+    }
+
+    /// Where the last changes sent [`channel_amplitude`](Self::channel_amplitude).
+    fn target_amplitude(&self, channel: ChannelId) -> f64 {
         self.group_amplitude(&self.scale_group(channel)) / self.to_si(channel)
     }
 
@@ -366,14 +557,16 @@ impl ViewState {
         if !(factor.is_finite() && factor > 0.0) {
             return;
         }
-        for &c in channels {
-            if c.0 as usize >= self.kinds.len() {
-                continue;
+        self.at_once(|view| {
+            for &c in channels {
+                if c.0 as usize >= view.kinds.len() {
+                    continue;
+                }
+                let base = view.group_amplitude(&view.scale_group(c)) / view.scale;
+                view.alone.insert(c);
+                view.fitted.insert(ScaleGroup::Channel(c), base / factor);
             }
-            let base = self.group_amplitude(&self.scale_group(c)) / self.scale;
-            self.alone.insert(c);
-            self.fitted.insert(ScaleGroup::Channel(c), base / factor);
-        }
+        });
     }
 
     /// The channels a scaling over `channel` scales: the selection if `channel` is in it,
@@ -395,11 +588,13 @@ impl ViewState {
     /// Returns `channels` to their type's amplitude. A channel of a type scaled each channel
     /// on its own keeps its amplitude.
     pub fn rejoin(&mut self, channels: &[ChannelId]) {
-        for &c in channels {
-            if self.alone.remove(&c) && !self.types.own_scale(self.kind_of(c)) {
-                self.fitted.remove(&ScaleGroup::Channel(c));
+        self.at_once(|view| {
+            for &c in channels {
+                if view.alone.remove(&c) && !view.types.own_scale(view.kind_of(c)) {
+                    view.fitted.remove(&ScaleGroup::Channel(c));
+                }
             }
-        }
+        });
     }
 
     fn unit_of(&self, channel: ChannelId) -> &UnitKey {
@@ -414,13 +609,16 @@ impl ViewState {
     }
 
     /// Sets the amplitude per channel spacing (SI units) of each scale group given; the
-    /// others, and values that aren't positive and finite, stay as they are.
+    /// others, and values that aren't positive and finite, stay as they are. The traces
+    /// take their time to get there (see [`advance`](Self::advance)).
     pub fn set_amplitudes(&mut self, amplitudes: HashMap<ScaleGroup, f64>) {
-        for (group, amplitude) in amplitudes {
-            if amplitude.is_finite() && amplitude > 0.0 {
-                self.fitted.insert(group, amplitude / self.scale);
+        self.animated(|view| {
+            for (group, amplitude) in amplitudes {
+                if amplitude.is_finite() && amplitude > 0.0 {
+                    view.fitted.insert(group, amplitude / view.scale);
+                }
             }
-        }
+        });
     }
 
     /// The channel's type (misc for a channel not in the recording).
@@ -495,6 +693,10 @@ impl ViewState {
     }
 
     fn retype(&mut self, changes: Vec<(ChannelId, ChannelKind)>) -> bool {
+        self.at_once(|view| view.retype_now(changes))
+    }
+
+    fn retype_now(&mut self, changes: Vec<(ChannelId, ChannelKind)>) -> bool {
         let mut changed = BTreeSet::new();
         for (c, kind) in changes {
             if let Some(old) = self.kinds.get_mut(c.0 as usize)
@@ -612,7 +814,7 @@ impl ViewState {
     /// The per-type settings from now on (the app's settings decide). Amplitudes fitted to
     /// groups that no longer exist stay, for when they come back.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
-        self.types = types;
+        self.at_once(|view| view.types = types);
     }
 
     pub fn is_bad(&self, channel: ChannelId) -> bool {
@@ -645,9 +847,24 @@ impl ViewState {
             })
     }
 
-    /// Applies a view action. Returns `false` for actions outside the view (open, quit,
-    /// ...).
+    /// Applies a view action; those that move the window or scale traces take their time
+    /// (see [`advance`](Self::advance)). Returns `false` for actions outside the view
+    /// (open, quit, ...).
     pub fn apply(&mut self, action: Action) -> bool {
+        if animates(action) {
+            self.animated(|view| view.apply_now(action))
+        } else {
+            self.apply_now(action)
+        }
+    }
+
+    /// Moves the window to start at `seconds` from the start of the recording, as far as
+    /// the recording goes, taking its time (see [`advance`](Self::advance)).
+    pub fn go_to(&mut self, seconds: f64) {
+        self.animated(|view| view.pan(seconds - view.start));
+    }
+
+    fn apply_now(&mut self, action: Action) -> bool {
         let rows = self.rows() as f64;
         match action {
             Action::PanLeft => self.pan(-self.span / 4.0),
@@ -669,20 +886,21 @@ impl ViewState {
                 self.span = self.duration;
                 self.clamp();
             }
-            // Row steps land on whole rows, also after smooth scrolling.
-            Action::ChannelUp => self.set_top((self.top - 1.0).ceil()),
-            Action::ChannelDown => self.set_top((self.top + 1.0).floor()),
-            Action::ChannelPageUp => self.set_top((self.top - rows).ceil()),
-            Action::ChannelPageDown => self.set_top((self.top + rows).floor()),
-            Action::FirstChannels => self.set_top(0.0),
-            Action::LastChannels => self.set_top(f64::INFINITY),
+            // Row steps land on whole rows, also after smooth scrolling. Rows slide to
+            // where row actions take them, as after a jump to a channel.
+            Action::ChannelUp => self.jump_to((self.top - 1.0).ceil()),
+            Action::ChannelDown => self.jump_to((self.top + 1.0).floor()),
+            Action::ChannelPageUp => self.jump_to((self.top - rows).ceil()),
+            Action::ChannelPageDown => self.jump_to((self.top + rows).floor()),
+            Action::FirstChannels => self.jump_to(0.0),
+            Action::LastChannels => self.jump_to(f64::INFINITY),
             Action::MoreChannels => {
                 let more = (rows * ROWS_STEP).round() as usize;
-                self.set_rows(more.max(self.rows() + 1));
+                self.jump(|view| view.set_rows(more.max(view.rows() + 1)));
             }
             Action::FewerChannels => {
                 let fewer = (rows / ROWS_STEP).round() as usize;
-                self.set_rows(fewer.min(self.rows().saturating_sub(1)));
+                self.jump(|view| view.set_rows(fewer.min(view.rows().saturating_sub(1))));
             }
             Action::ScaleUp => self.scale(SCALE_STEP),
             Action::ScaleDown => self.scale(1.0 / SCALE_STEP),
@@ -785,13 +1003,15 @@ impl ViewState {
         if !seconds.is_finite() || seconds == 0.0 {
             return;
         }
-        self.direction = if seconds > 0.0 {
-            Direction::Forward
-        } else {
-            Direction::Backward
-        };
-        self.start += seconds;
-        self.clamp();
+        self.at_once(|view| {
+            view.direction = if seconds > 0.0 {
+                Direction::Forward
+            } else {
+                Direction::Backward
+            };
+            view.start += seconds;
+            view.clamp();
+        });
     }
 
     /// Moves the traces right by `points` in an area `width` points wide, as dragging does.
@@ -800,10 +1020,12 @@ impl ViewState {
         if !(width > 0.0 && points.is_finite()) {
             return 0.0;
         }
-        let before = self.start;
-        self.pan(-points / width * self.span);
-        let moved = (before - self.start) / self.span * width;
-        stopped(points, moved)
+        self.at_once(|view| {
+            let before = view.start;
+            view.pan(-points / width * view.span);
+            let moved = (before - view.start) / view.span * width;
+            stopped(points, moved)
+        })
     }
 
     /// Moves the rows down by `points` in an area `height` points tall, showing earlier
@@ -826,17 +1048,19 @@ impl ViewState {
             return;
         }
         let anchor = anchor.clamp(0.0, 1.0);
-        let at = self.start + anchor * self.span;
-        self.span /= factor;
-        self.clamp_span();
-        self.start = at - anchor * self.span;
-        self.clamp();
+        self.at_once(|view| {
+            let at = view.start + anchor * view.span;
+            view.span /= factor;
+            view.clamp_span();
+            view.start = at - anchor * view.span;
+            view.clamp();
+        });
     }
 
     /// Makes traces `factor` times taller.
     pub fn scale(&mut self, factor: f64) {
         if factor.is_finite() && factor > 0.0 {
-            self.scale /= factor;
+            self.at_once(|view| view.scale /= factor);
         }
     }
 
@@ -939,17 +1163,24 @@ impl ViewState {
         true
     }
 
-    /// How many times [`scroll_to`](Self::scroll_to) and [`reveal`](Self::reveal) moved
-    /// the rows: jumps to a channel, which rows may move to smoothly, as they don't follow
-    /// the pointer.
+    /// How many times the rows moved in ways they may slide in, as they don't follow the
+    /// pointer: jumps to a channel ([`scroll_to`](Self::scroll_to),
+    /// [`reveal`](Self::reveal)), and the row actions ([`apply`](Self::apply): a row or a
+    /// screen up or down, to the first or last rows, more or fewer rows).
     pub fn jumps(&self) -> u64 {
         self.jumps
     }
 
     fn jump_to(&mut self, top: f64) {
-        let before = self.top;
-        self.set_top(top);
-        if self.top != before {
+        self.jump(|view| view.set_top(top));
+    }
+
+    /// Makes `change` to the rows a jump (see [`jumps`](Self::jumps)) if the rows on screen
+    /// moved or changed in number.
+    fn jump(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = (self.top, self.rows());
+        change(self);
+        if (self.top, self.rows()) != before {
             self.jumps += 1;
         }
     }
@@ -964,12 +1195,12 @@ impl ViewState {
 
     /// The time at `x` points from the left edge of an area `width` points wide.
     pub fn time_at(&self, x: f64, width: f64) -> f64 {
-        self.shown().start + x / width * self.span
+        self.shown().start + x / width * self.span()
     }
 
     /// Points from the left edge at which time `t` lies.
     pub fn x_at(&self, t: f64, width: f64) -> f64 {
-        (t - self.shown().start) / self.span * width
+        (t - self.shown().start) / self.span() * width
     }
 
     /// Height of one row in an area `height` points tall.
