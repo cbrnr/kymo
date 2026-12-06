@@ -7,8 +7,15 @@ use kymo_core::ChannelId;
 
 use crate::view::ViewState;
 
-/// Seconds the rows take to reach their new places.
+/// Seconds the rows take to reach their new places, and the traces theirs after a change
+/// of the window or the amplitudes (see [`ViewState::advance`]).
 pub const SECONDS: f64 = 0.15;
+
+/// How far something moving has come after a fraction `t` of its time: fast at first,
+/// slowing down as it arrives (0 at 0, 1 at 1 and after).
+pub fn ease(t: f64) -> f64 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
 
 /// Where a channel's row is drawn, in fractions of the trace area's height from its top,
 /// and how opaque it is (0 for a hidden channel).
@@ -167,7 +174,7 @@ impl RowMotion {
             return None;
         }
         let t = (self.now - self.start) / self.seconds;
-        (t < 1.0).then(|| 1.0 - (1.0 - t.max(0.0)).powi(3))
+        (t < 1.0).then(|| ease(t))
     }
 
     /// Where `channel`'s row is drawn, as last followed; an empty slot (no height, no

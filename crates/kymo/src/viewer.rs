@@ -534,7 +534,7 @@ impl Viewer {
     /// Moves the window to start at `seconds` from the start of the recording, as far as
     /// the recording goes.
     pub fn go_to(&mut self, seconds: f64) {
-        self.view.pan(seconds - self.view.start());
+        self.view.go_to(seconds);
     }
 
     pub fn hover(&self) -> Hover {
@@ -921,7 +921,9 @@ impl Viewer {
 
     /// Applies a view action.
     /// [`Action::AutoScale`] applies at the first frame that has all its tiles, as coarser
-    /// stand-ins would draw too wide an envelope; any other scale action cancels it.
+    /// stand-ins would draw too wide an envelope, once the window has arrived where it goes
+    /// (fitting the window it leaves would scale for that); any other scale action cancels
+    /// it.
     pub fn apply(&mut self, action: Action) -> bool {
         match action {
             Action::AutoScale => {
@@ -1526,7 +1528,14 @@ impl Viewer {
 
         self.handle_input(ui, id, keymap, traces, names, axis_rect, size_px[0]);
         let now = ui.input(|i| i.time);
-        let mut springing = false;
+        // Keys, menus and buttons move the window and scale the traces over a moment, from
+        // where they are drawn, as rows move to new places.
+        let seconds = if self.animations {
+            motion::SECONDS
+        } else {
+            0.0
+        };
+        let mut springing = self.view.advance(now, seconds);
         for elastic in &mut self.elastic {
             springing |= elastic.advance(now);
         }
@@ -1703,12 +1712,6 @@ impl Viewer {
         // Rows on their way to new places are drawn there, those going too (from the
         // tiles they had), with what goes with them: annotations of their channels, scale
         // bars and measurement dots.
-        let now = ui.input(|i| i.time);
-        let seconds = if self.animations {
-            motion::SECONDS
-        } else {
-            0.0
-        };
         if self.motion.follow(&self.view, now, seconds) {
             ui.ctx().request_repaint();
         }
@@ -1790,7 +1793,7 @@ impl Viewer {
         drawn.channels = slots.iter().map(|&(c, _)| c).collect();
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
-        if self.auto_scale && query.missing.is_empty() {
+        if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
             self.view
                 .set_amplitudes(scale::fit(rec, &self.view, &query, size_px[0]));
             self.auto_scale = false;

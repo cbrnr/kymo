@@ -388,7 +388,8 @@ fn trackpads_pull_only_where_there_is_something_to_scroll() {
     assert!(x > 0.0 && y == 0.0, "{x} {y}");
     let ctx = harness.ctx.clone();
     harness.state_mut().perform(&ctx, Action::Fit);
-    harness.run_steps(2);
+    // Until the window has zoomed out all the way.
+    harness.run_steps(12);
     assert_eq!(pulls(&mut harness), [0.0; 2]);
     // Fewer rows than channels: now the rows do.
     harness.key_press_modifiers(command() | Modifiers::SHIFT, Key::Minus);
@@ -11039,6 +11040,47 @@ fn the_sidebar_slides_unless_animations_are_off() {
         let (midway, back) = toggle(&mut harness);
         assert_eq!(back, shown);
         assert!(moved(hidden, midway, shown), "{animations}: {midway}");
+    }
+}
+
+/// Zooming and scaling take a moment, the window and the traces passing through what lies
+/// between; without animations, they get there at once.
+#[test]
+fn zooming_and_scaling_take_a_moment_unless_animations_are_off() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    // Until Auto Scale on opening has scaled the traces.
+    harness.run_steps(30);
+    let ctx = harness.ctx.clone();
+    let shown = |h: &Harness<'_, KymoApp>| {
+        let view = viewer(h).view();
+        (view.span(), view.channel_amplitude(kymo_core::ChannelId(0)))
+    };
+    // Out and taller with animations, back without.
+    for (animations, zoom, scale, factor) in [
+        (true, Action::ZoomOut, Action::ScaleUp, 2.0),
+        (false, Action::ZoomIn, Action::ScaleDown, 0.5),
+    ] {
+        set_animations(&mut harness, animations);
+        let (span, amplitude) = shown(&harness);
+        harness.state_mut().perform(&ctx, zoom);
+        harness.state_mut().perform(&ctx, scale);
+        harness.run_steps(3);
+        let (midway, midway_amplitude) = shown(&harness);
+        harness.run_steps(30);
+        let (to, to_amplitude) = shown(&harness);
+        assert_eq!(to, factor * span);
+        assert!(
+            (to_amplitude / amplitude - (1.0 / kymo::view::SCALE_STEP).powf(factor.log2())).abs()
+                < 1e-9
+        );
+        if animations {
+            assert!(span < midway && midway < to, "{midway}");
+            assert!(to_amplitude < midway_amplitude && midway_amplitude < amplitude);
+        } else {
+            assert_eq!((midway, midway_amplitude), (to, to_amplitude));
+        }
     }
 }
 
