@@ -1,0 +1,305 @@
+//! Toolbar buttons: what each does, its icon, and how it looks and responds. The icons look
+//! like the SF Symbols macOS's own toolbars use, drawn here (SF Symbols may only be used on
+//! Apple's systems). [`crate::ui::title_bar`] lays the buttons out on macOS.
+
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use eframe::egui::{
+    Color32, CornerRadius, Painter, Pos2, Rangef, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, accesskit::Role, pos2, vec2,
+};
+
+use crate::action::Action;
+use crate::keymap::{Keymap, Platform};
+use crate::ui::menus::MenuState;
+
+/// A button's size, in points; lower in a lower bar.
+pub const BUTTON: Vec2 = vec2(32.0, 28.0);
+
+/// The room between the bar's top or bottom and a button, at the least.
+pub const BUTTON_MARGIN: f32 = 3.0;
+
+/// The room between the buttons of a group.
+pub const SPACING: f32 = 2.0;
+
+/// The room between groups of buttons.
+pub const GROUP_GAP: f32 = 12.0;
+
+/// What a button shows, after the SF Symbol named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    /// `sidebar.left`
+    Sidebar,
+    /// `minus.magnifyingglass`
+    ZoomOut,
+    /// `plus.magnifyingglass`
+    ZoomIn,
+    /// A two-headed vertical arrow between two lines, as `arrow.up.and.down` fitted to a
+    /// height.
+    AutoScale,
+    /// `pencil`
+    Pencil,
+    /// `rectangle.bottomthird.inset.filled`, with the view in the strip.
+    Minimap,
+    /// `info.circle`
+    Info,
+}
+
+/// A toolbar button: its action, icon and name, and whether it shows its action's state,
+/// framed while it is on (a sidebar button doesn't, as macOS's don't).
+#[derive(Clone, Copy, Debug)]
+pub struct Tool {
+    pub action: Action,
+    pub icon: Icon,
+    pub name: &'static str,
+    pub toggle: bool,
+}
+
+const fn tool(action: Action, icon: Icon, name: &'static str, toggle: bool) -> Tool {
+    Tool {
+        action,
+        icon,
+        name,
+        toggle,
+    }
+}
+
+/// The sidebar button, at the bar's left.
+pub const SIDEBAR: Tool = tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false);
+
+/// The buttons at the bar's right end, in groups, left to right; shown with a recording.
+pub const TRAILING: [&[Tool]; 4] = [
+    &[
+        tool(Action::ZoomOut, Icon::ZoomOut, "Zoom Out", false),
+        tool(Action::ZoomIn, Icon::ZoomIn, "Zoom In", false),
+    ],
+    &[tool(
+        Action::AutoScale,
+        Icon::AutoScale,
+        "Auto Scale",
+        false,
+    )],
+    &[
+        tool(
+            Action::ToggleEditing,
+            Icon::Pencil,
+            "Edit Annotations",
+            true,
+        ),
+        tool(Action::ToggleMinimap, Icon::Minimap, "Minimap", true),
+    ],
+    &[tool(
+        Action::RecordingInfo,
+        Icon::Info,
+        "Recording Info",
+        false,
+    )],
+];
+
+/// The width of `groups` of buttons `width` wide, side by side.
+pub fn groups_width(groups: &[&[Tool]], width: f32) -> f32 {
+    let buttons: usize = groups.iter().map(|group| group.len()).sum();
+    let spacings = buttons.saturating_sub(groups.len());
+    buttons as f32 * width
+        + spacings as f32 * SPACING
+        + groups.len().saturating_sub(1) as f32 * GROUP_GAP
+}
+
+/// Draws `groups` left to right from `left`, their buttons `size` large, `y` their top.
+/// The action of a clicked button.
+pub fn groups(
+    ui: &mut Ui,
+    groups: &[&[Tool]],
+    left: f32,
+    y: f32,
+    size: Vec2,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> Option<Action> {
+    let mut clicked = None;
+    let mut x = left;
+    for group in groups {
+        for tool in *group {
+            let rect = Rect::from_min_size(pos2(x, y), size);
+            if button(ui, rect, tool, state, platform) {
+                clicked = Some(tool.action);
+            }
+            x += size.x + SPACING;
+        }
+        x += GROUP_GAP - SPACING;
+    }
+    clicked
+}
+
+/// The button of `tool` in `rect`: framed while hovered or pressed, and while its action is
+/// on if it shows that; grayed out while its menu item is. Whether it was clicked. Pressing
+/// it never drags the window.
+pub fn button(
+    ui: &mut Ui,
+    rect: Rect,
+    tool: &Tool,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> bool {
+    let enabled = state.enabled(tool.action);
+    let on = tool.toggle && state.checked(tool.action).unwrap_or(false);
+    // Drags too, disabled as well, so that pressing it and moving doesn't drag the strip
+    // below it, and the window with it: egui hands a drag on a button that only clicks to
+    // the drag widget underneath. Never focused, as toolbar buttons aren't.
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(tool.name),
+        Sense::CLICK | Sense::DRAG,
+    );
+    response.widget_info(|| {
+        if tool.toggle {
+            WidgetInfo::selected(Role::CheckBox, enabled, on, tool.name)
+        } else {
+            WidgetInfo::labeled(Role::Button, enabled, tool.name)
+        }
+    });
+    let visuals = ui.visuals();
+    let fill = if enabled && response.is_pointer_button_down_on() {
+        visuals.widgets.active.weak_bg_fill
+    } else if enabled && response.hovered() {
+        visuals.widgets.hovered.weak_bg_fill
+    } else if on {
+        visuals.widgets.inactive.weak_bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(6), fill);
+    let color = if enabled {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color().gamma_multiply(0.6)
+    };
+    draw_icon(painter, tool.icon, rect.center(), Stroke::new(1.3, color));
+    let shortcut = Keymap::chord(tool.action)
+        .map(|c| format!(" ({})", c.display(platform)))
+        .unwrap_or_default();
+    let clicked = response.clicked();
+    response.on_hover_text(format!("{}{shortcut}", tool.name));
+    enabled && clicked
+}
+
+/// `icon`, about 18 points wide, around `c`.
+pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
+    let pixels_per_point = painter.pixels_per_point();
+    let frame = crisp_frame(pixels_per_point, c, vec2(18.0, 14.0));
+    let c = frame.center();
+    match icon {
+        Icon::Sidebar => {
+            // A window with a sidebar holding three short lines at its top, as rows of a
+            // list.
+            painter.rect_stroke(frame, 3.0, stroke, StrokeKind::Middle);
+            let x = frame.left() + 7.0;
+            painter.vline(x, frame.y_range().shrink(0.5), stroke);
+            let row = Rangef::new(frame.left() + 2.0, x - 2.0);
+            for i in 0..3 {
+                let y = pixel_center(pixels_per_point, frame.top() + 3.0 + 2.5 * i as f32);
+                painter.hline(row, y, stroke);
+            }
+        }
+        Icon::ZoomOut | Icon::ZoomIn => {
+            // The lens and its handle span 15 points, centered on `c`.
+            let radius = 6.0;
+            let lens = c + vec2(-1.5, -1.5);
+            painter.circle_stroke(lens, radius, stroke);
+            let along = vec2(FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+            painter.line_segment(
+                [lens + along * (radius + 0.5), c + vec2(7.5, 7.5)],
+                Stroke::new(stroke.width * 1.6, stroke.color),
+            );
+            let lens = pos2(
+                pixel_center(pixels_per_point, lens.x),
+                pixel_center(pixels_per_point, lens.y),
+            );
+            painter.hline(Rangef::new(lens.x - 3.0, lens.x + 3.0), lens.y, stroke);
+            if icon == Icon::ZoomIn {
+                painter.vline(lens.x, Rangef::new(lens.y - 3.0, lens.y + 3.0), stroke);
+            }
+        }
+        Icon::AutoScale => {
+            let x = pixel_center(pixels_per_point, c.x);
+            let (top, bottom) = (
+                pixel_center(pixels_per_point, c.y - 7.5),
+                pixel_center(pixels_per_point, c.y + 7.5),
+            );
+            let line = Rangef::new(x - 5.0, x + 5.0);
+            painter.hline(line, top, stroke);
+            painter.hline(line, bottom, stroke);
+            let (tip_top, tip_bottom) = (top + 2.0, bottom - 2.0);
+            painter.vline(x, Rangef::new(tip_top, tip_bottom), stroke);
+            for (tip, back) in [(tip_top, 3.0), (tip_bottom, -3.0)] {
+                painter.add(Shape::line(
+                    vec![
+                        pos2(x - 3.0, tip + back),
+                        pos2(x, tip),
+                        pos2(x + 3.0, tip + back),
+                    ],
+                    stroke,
+                ));
+            }
+        }
+        Icon::Pencil => {
+            let along = vec2(FRAC_1_SQRT_2, -FRAC_1_SQRT_2);
+            let across = vec2(FRAC_1_SQRT_2, FRAC_1_SQRT_2) * 2.4;
+            // Its tip and its far corner as far from `c`, so it sits in the middle.
+            let tip = c + vec2(-7.5, 7.5);
+            let start = tip + along * 4.5;
+            let end = tip + along * 18.8;
+            painter.add(Shape::closed_line(
+                vec![
+                    tip,
+                    start + across,
+                    end + across,
+                    end - across,
+                    start - across,
+                ],
+                stroke,
+            ));
+            let band = end - along * 3.5;
+            painter.line_segment([band + across, band - across], stroke);
+        }
+        Icon::Minimap => {
+            // A window with a strip at its bottom, the view a filled box in it.
+            painter.rect_stroke(frame, 3.0, stroke, StrokeKind::Middle);
+            let y = frame.bottom() - 5.0;
+            painter.hline(frame.x_range(), y, stroke);
+            let view = Rect::from_min_max(
+                pos2(c.x - 1.0, y + 1.5),
+                pos2(c.x + 4.0, frame.bottom() - 1.5),
+            );
+            painter.rect_filled(view, 0.5, stroke.color);
+        }
+        Icon::Info => {
+            painter.circle_stroke(c, 8.0, stroke);
+            painter.circle_filled(c + vec2(0.0, -3.6), 1.1, stroke.color);
+            painter.line_segment(
+                [c + vec2(0.0, -0.8), c + vec2(0.0, 4.6)],
+                Stroke::new(1.6, stroke.color),
+            );
+        }
+    }
+}
+
+/// A rect about `size` around `c` whose edges lie on pixel centers, as egui puts thin
+/// strokes, and which stays centered on `c` (to the nearest half pixel). egui would move each
+/// edge to a pixel center on its own, the left one right and the top one up, say, so the
+/// icon would sit half a pixel off its button's center.
+fn crisp_frame(pixels_per_point: f32, c: Pos2, size: Vec2) -> Rect {
+    let half_pixel = |v: f32| (v * pixels_per_point * 2.0).round() / (pixels_per_point * 2.0);
+    let center = pos2(half_pixel(c.x), half_pixel(c.y));
+    let min = pos2(
+        pixel_center(pixels_per_point, center.x - size.x / 2.0),
+        pixel_center(pixels_per_point, center.y - size.y / 2.0),
+    );
+    Rect::from_min_max(min, center + (center - min))
+}
+
+/// The pixel center nearest to `v`, in points, where egui puts a thin stroke.
+fn pixel_center(pixels_per_point: f32, v: f32) -> f32 {
+    ((v * pixels_per_point - 0.5).round() + 0.5) / pixels_per_point
+}

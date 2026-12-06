@@ -911,6 +911,7 @@ impl KymoApp {
             let bar = TitleBar {
                 height: insets.top,
                 left: insets.left,
+                recording: matches!(self.state, State::Ready(_)),
             };
             (bar, self.menu_state(&ctx))
         });
@@ -920,10 +921,8 @@ impl KymoApp {
         let platform = self.keymap.platform();
         let mut toolbar_action = None;
         let mut draw_toolbar = |ui: &mut Ui| {
-            if let Some((bar, state)) = &toolbar
-                && title_bar::show(ui, *bar, state, platform)
-            {
-                toolbar_action = Some(Action::ToggleSidebar);
+            if let Some((bar, state)) = &toolbar {
+                toolbar_action = title_bar::show(ui, *bar, state, platform);
             }
         };
         // Without a sidebar, the whole window is the main area, in its color.
