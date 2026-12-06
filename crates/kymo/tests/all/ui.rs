@@ -11126,6 +11126,8 @@ fn toolbar_buttons_perform_their_actions() {
         ("Sidebar", Action::ToggleSidebar),
         ("Zoom Out", Action::ZoomOut),
         ("Zoom In", Action::ZoomIn),
+        ("Scale Down", Action::ScaleDown),
+        ("Scale Up", Action::ScaleUp),
         ("Auto Scale", Action::AutoScale),
         ("Edit Annotations", Action::ToggleEditing),
         ("Minimap", Action::ToggleMinimap),
@@ -11217,7 +11219,13 @@ fn a_narrow_toolbar_leaves_out_its_first_buttons() {
     let info = harness.get_by_label("Recording Info").rect();
     assert!(info.right() > 240.0, "{info:?}");
     assert!(harness.query_by_label("Zoom In").is_none());
-    for name in ["Auto Scale", "Edit Annotations", "Minimap"] {
+    for name in [
+        "Scale Down",
+        "Scale Up",
+        "Auto Scale",
+        "Edit Annotations",
+        "Minimap",
+    ] {
         if let Some(node) = harness.query_by_label(name) {
             assert!(node.rect().left() > sidebar.right(), "{name}");
         }

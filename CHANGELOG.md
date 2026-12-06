@@ -2,7 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-06
 ### ✨ Added
-- Add toolbar buttons for zooming, Auto Scale, editing annotations, the minimap and recording info to the title bar on macOS ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
+- Add toolbar buttons for zooming, scaling, editing annotations, the minimap and recording info to the title bar on macOS ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
 - Slide the sidebar in and out when showing or hiding it, unless animations are off ([#69](https://github.com/cbrnr/kymo/pull/69) by [Clemens Brunner](https://github.com/cbrnr)).

@@ -34,6 +34,10 @@ pub enum Icon {
     ZoomOut,
     /// `plus.magnifyingglass`
     ZoomIn,
+    /// `waveform.badge.minus`
+    ScaleDown,
+    /// `waveform.badge.plus`
+    ScaleUp,
     /// A two-headed vertical arrow between two lines, as `arrow.up.and.down` fitted to a
     /// height.
     AutoScale,
@@ -73,12 +77,11 @@ pub const TRAILING: [&[Tool]; 4] = [
         tool(Action::ZoomOut, Icon::ZoomOut, "Zoom Out", false),
         tool(Action::ZoomIn, Icon::ZoomIn, "Zoom In", false),
     ],
-    &[tool(
-        Action::AutoScale,
-        Icon::AutoScale,
-        "Auto Scale",
-        false,
-    )],
+    &[
+        tool(Action::ScaleDown, Icon::ScaleDown, "Scale Down", false),
+        tool(Action::ScaleUp, Icon::ScaleUp, "Scale Up", false),
+        tool(Action::AutoScale, Icon::AutoScale, "Auto Scale", false),
+    ],
     &[
         tool(
             Action::ToggleEditing,
@@ -219,6 +222,28 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
             painter.hline(Rangef::new(lens.x - 3.0, lens.x + 3.0), lens.y, stroke);
             if icon == Icon::ZoomIn {
                 painter.vline(lens.x, Rangef::new(lens.y - 3.0, lens.y + 3.0), stroke);
+            }
+        }
+        Icon::ScaleDown | Icon::ScaleUp => {
+            // Bars of a level meter, clear of the badge at the bottom right.
+            let bar = |x: f32, top: f32, bottom: f32| {
+                let x = pixel_center(pixels_per_point, c.x + x);
+                let rect =
+                    Rect::from_min_max(pos2(x - 0.8, c.y + top), pos2(x + 0.8, c.y + bottom));
+                painter.rect_filled(rect, 0.8, stroke.color);
+            };
+            bar(-8.0, -3.0, 3.0);
+            bar(-4.5, -6.5, 6.5);
+            bar(-1.0, -8.0, 5.0);
+            bar(2.5, -5.5, -1.5);
+            let badge = pos2(
+                pixel_center(pixels_per_point, c.x + 4.5),
+                pixel_center(pixels_per_point, c.y + 4.0),
+            );
+            painter.circle_stroke(badge, 4.5, stroke);
+            painter.hline(Rangef::new(badge.x - 2.5, badge.x + 2.5), badge.y, stroke);
+            if icon == Icon::ScaleUp {
+                painter.vline(badge.x, Rangef::new(badge.y - 2.5, badge.y + 2.5), stroke);
             }
         }
         Icon::AutoScale => {
