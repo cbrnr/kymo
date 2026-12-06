@@ -5,6 +5,7 @@
 - Add toolbar buttons for zooming, scaling, editing annotations, the minimap and recording info to the title bar on macOS, which also shows the recording's name while the sidebar is hidden ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
+- Raise the window's minimum width so that the toolbar keeps all its buttons ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 - Slide the sidebar in and out when showing or hiding it, unless animations are off ([#69](https://github.com/cbrnr/kymo/pull/69) by [Clemens Brunner](https://github.com/cbrnr)).
 - Remove the Clear button from the start screen; File → Open Recent → Clear Menu still clears the list ([#72](https://github.com/cbrnr/kymo/pull/72) by [Clemens Brunner](https://github.com/cbrnr)).
 - Always draw anti-aliased traces, without a setting for it ([#73](https://github.com/cbrnr/kymo/pull/73) by [Clemens Brunner](https://github.com/cbrnr)).
