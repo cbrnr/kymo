@@ -927,6 +927,8 @@ impl ViewState {
             | Action::RecordingInfo
             | Action::About
             | Action::CheckForUpdates
+            | Action::ToggleMenuBar
+            | Action::ShowMenu
             | Action::ToggleSidebar
             | Action::ToggleStatusBar
             | Action::ToggleScaleBars

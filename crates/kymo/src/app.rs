@@ -37,7 +37,7 @@ use crate::ui::settings::settings_window;
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
-use crate::ui::toolbar;
+use crate::ui::toolbar::{self, MenuButton};
 use crate::ui::types::channel_types_window;
 use crate::update::{self, Check, Release, Source, UpdateState};
 use crate::viewer::{TopBar, Viewer};
@@ -146,6 +146,9 @@ pub struct KymoApp {
     native_menu: Option<NativeMenu>,
     /// The window's title bar, unified with the header bar egui draws (macOS).
     chrome: Option<Chrome>,
+    /// Where the toolbar's menu button was last drawn, for the system's menu to open below
+    /// it (Windows).
+    menu_button: Option<egui::Rect>,
     show_sidebar: bool,
     /// How stim codes are annotated, for this recording and the ones opened after it.
     stim_options: EventOptions,
@@ -259,6 +262,7 @@ impl KymoApp {
             keymap: Keymap::new(Platform::current()),
             options,
             native_menu: None,
+            menu_button: None,
             chrome: None,
             show_sidebar: true,
             stim_options: EventOptions::default(),
@@ -297,7 +301,9 @@ impl KymoApp {
     /// Takes over the native menu bar, already installed: its items act from now on, and
     /// its shortcuts no longer reach egui. Without one, [`Menus::Native`] draws the menu bar
     /// with egui.
-    pub fn set_native_menu(&mut self, menu: NativeMenu) {
+    pub fn set_native_menu(&mut self, mut menu: NativeMenu) {
+        // Before the first frame, while the window is still hidden.
+        menu.show_bar(!self.menu_bar_hidden());
         self.native_menu = Some(menu);
     }
 
@@ -319,6 +325,28 @@ impl KymoApp {
             Menus::Native if self.native_menu.is_some() => None,
             Menus::Native => Some(self.keymap.platform()),
         }
+    }
+
+    /// Opens the toolbar's menu button's menu: the system's below the button (Windows), or
+    /// egui's, which closes if it is open.
+    fn show_menu(&mut self, ctx: &egui::Context) {
+        match (&self.native_menu, self.menu_button) {
+            (Some(menu), Some(button)) if self.egui_menus().is_none() => {
+                // egui's points are the window's logical pixels at a zoom factor of 1.
+                menu.popup(button.left_bottom() * ctx.zoom_factor());
+            }
+            _ => {
+                egui::Popup::toggle_id(ctx, toolbar::menu_id());
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Whether the menu bar is hidden, its menus under the toolbar's menu button instead
+    /// (Windows and Linux, unless Show Menu Bar is on).
+    pub fn menu_bar_hidden(&self) -> bool {
+        let platform = self.egui_menus().unwrap_or(self.keymap.platform());
+        platform != Platform::Mac && !self.options.settings.menu_bar
     }
 
     /// Whether the sidebar is shown.
@@ -619,6 +647,8 @@ impl KymoApp {
             can_undo: viewer.is_some_and(|v| v.history().can_undo()),
             can_redo: viewer.is_some_and(|v| v.history().can_redo()),
             sidebar: self.show_sidebar,
+            menu_bar: self.options.settings.menu_bar,
+            menu_button: self.menu_button.is_some(),
             status_bar: self.options.settings.status_bar,
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
@@ -827,7 +857,9 @@ impl KymoApp {
         {
             chrome.double_click();
         }
-        if let Some(platform) = self.egui_menus() {
+        if let Some(platform) = self.egui_menus()
+            && !self.menu_bar_hidden()
+        {
             let state = self.menu_state(&ctx);
             egui::Panel::top("menu bar").show(ui, |ui| {
                 actions.extend(egui_menu_bar(ui, platform, &state));
@@ -838,12 +870,16 @@ impl KymoApp {
         if insets.is_none() {
             let state = self.menu_state(&ctx);
             let recording = matches!(self.state, State::Ready(_));
-            actions.extend(toolbar::panel(
-                ui,
-                recording,
-                &state,
-                self.keymap.platform(),
-            ));
+            let menu = self.menu_bar_hidden().then(|| match self.egui_menus() {
+                Some(platform) => MenuButton::Egui(platform),
+                None => MenuButton::Native,
+            });
+            let (action, menu_button) =
+                toolbar::panel(ui, recording, menu, &state, self.keymap.platform());
+            actions.extend(action);
+            self.menu_button = menu_button;
+        } else {
+            self.menu_button = None;
         }
         for action in actions {
             self.perform(&ctx, action);
@@ -906,8 +942,10 @@ impl KymoApp {
         }
         if self.native_menu.is_some() {
             let state = self.menu_state(&ctx);
+            let bar = !self.menu_bar_hidden();
             if let Some(menu) = &mut self.native_menu {
                 menu.update(&state);
+                menu.show_bar(bar);
             }
         }
 
@@ -1099,6 +1137,11 @@ impl KymoApp {
                 status_bar: !self.options.settings.status_bar,
                 ..self.options.settings.clone()
             }),
+            Action::ToggleMenuBar => self.set_settings(Settings {
+                menu_bar: !self.options.settings.menu_bar,
+                ..self.options.settings.clone()
+            }),
+            Action::ShowMenu => self.show_menu(ctx),
             Action::ToggleScaleBars => self.set_settings(Settings {
                 scale_bars: !self.options.settings.scale_bars,
                 ..self.options.settings.clone()
@@ -1864,6 +1907,9 @@ struct AppMenuState {
     can_undo: bool,
     can_redo: bool,
     sidebar: bool,
+    menu_bar: bool,
+    /// Whether the toolbar has its menu button, for Show Menu to open.
+    menu_button: bool,
     status_bar: bool,
     scale_bars: bool,
     minimap: bool,
@@ -1902,6 +1948,7 @@ impl MenuState for AppMenuState {
             }
             Action::SelectBadChannels => self.bad_channels,
             Action::ToggleClockTime => self.start_time,
+            Action::ShowMenu => self.menu_button,
             Action::OpenRecent(index) => usize::from(index) < self.recent.len(),
             Action::ClearRecent => !self.recent.is_empty(),
             _ if action.stim_checked(self.stim_options).is_some() => self.stim,
@@ -1912,6 +1959,7 @@ impl MenuState for AppMenuState {
 
     fn checked(&self, action: Action) -> Option<bool> {
         match action {
+            Action::ToggleMenuBar => Some(self.menu_bar),
             Action::ToggleSidebar => Some(self.sidebar),
             Action::ToggleStatusBar => Some(self.status_bar),
             Action::ToggleScaleBars => Some(self.scale_bars),

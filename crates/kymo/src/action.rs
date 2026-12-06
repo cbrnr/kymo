@@ -3,6 +3,8 @@
 
 use kymo_core::stim::{EventOptions, EventRule};
 
+use crate::keymap::Platform;
+
 /// A command from a key or a menu item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Action {
@@ -68,6 +70,12 @@ pub enum Action {
     AutoScale,
     /// The amplitudes a recording opens with, per type.
     DefaultScale,
+    /// Shows or hides the menu bar on Windows and Linux (a setting, off by default); while
+    /// it is hidden, the toolbar's menu button holds its menus.
+    ToggleMenuBar,
+    /// Opens the toolbar's menu button's menu, while the menu bar is hidden (Windows and
+    /// Linux).
+    ShowMenu,
     /// Shows or hides the sidebar (file header and channel list).
     ToggleSidebar,
     /// Shows or hides the status line below the traces (a setting, on by default).
@@ -109,7 +117,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 58] = [
+    pub const ALL: [Action; 60] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -150,6 +158,8 @@ impl Action {
         Action::ScaleSelectedDown,
         Action::AutoScale,
         Action::DefaultScale,
+        Action::ToggleMenuBar,
+        Action::ShowMenu,
         Action::ToggleSidebar,
         Action::ToggleStatusBar,
         Action::ToggleScaleBars,
@@ -214,6 +224,8 @@ impl Action {
             Action::ScaleSelectedDown => "Scale Selected Channels Down",
             Action::AutoScale => "Auto Scale",
             Action::DefaultScale => "Default Scale",
+            Action::ToggleMenuBar => "Show Menu Bar",
+            Action::ShowMenu => "Show Menu",
             Action::ToggleSidebar => "Show Sidebar",
             Action::ToggleStatusBar => "Show Status Bar",
             Action::ToggleScaleBars => "Show Scale Bars",
@@ -239,7 +251,8 @@ impl Action {
     pub fn checkable(self) -> bool {
         matches!(
             self,
-            Action::ToggleSidebar
+            Action::ToggleMenuBar
+                | Action::ToggleSidebar
                 | Action::ToggleStatusBar
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
@@ -304,6 +317,8 @@ impl Action {
                 | Action::Shortcuts
                 | Action::About
                 | Action::CheckForUpdates
+                | Action::ToggleMenuBar
+                | Action::ShowMenu
                 | Action::ToggleStatusBar
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
@@ -313,6 +328,12 @@ impl Action {
 
     pub fn enabled(self, has_recording: bool) -> bool {
         has_recording || !self.needs_recording()
+    }
+
+    /// Whether the action exists on `platform`: the menu bar can't be hidden on macOS,
+    /// where it is the system's, at the screen's top.
+    pub fn available(self, platform: Platform) -> bool {
+        platform != Platform::Mac || !matches!(self, Action::ToggleMenuBar | Action::ShowMenu)
     }
 }
 

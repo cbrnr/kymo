@@ -47,20 +47,30 @@ fn without_triggers(name: &str) -> TempFile {
 
 /// Pyramids in memory, the menu bar drawn by egui as on Linux, on every platform, egui's
 /// fonts, the same on every platform, and default settings but for the minimap, off so the
-/// tests start with the time scrollbar (those that need it turn it on).
+/// tests start with the time scrollbar (those that need it turn it on), and the menu bar
+/// (see [`settings`]).
 fn options() -> Options {
     Options {
         sidecar_dir: None,
         menus: Menus::Egui(Platform::Linux),
         settings: Settings {
             minimap: false,
-            ..Settings::default()
+            ..settings()
         },
         annotation_colors: Default::default(),
         recent: Default::default(),
         updates: None,
         update_state: Default::default(),
         system_font: false,
+    }
+}
+
+/// The default settings, but with the menu bar shown, so the tests can use it (those of
+/// the menu button hide it).
+fn settings() -> Settings {
+    Settings {
+        menu_bar: true,
+        ..Settings::default()
     }
 }
 
@@ -1056,14 +1066,17 @@ fn an_idle_window_stops_repainting() {
     assert!(harness.try_run().is_ok(), "the window keeps repainting");
 }
 
-/// Whether `node` is in the toolbar, which these tests show as on Linux.
+/// Whether `node` is in the toolbar, which these tests show as on Linux (not in the menu
+/// button's menu, below it).
 fn in_toolbar(node: &egui_kittest::Node<'_>) -> bool {
     let mut parent = node.accesskit_node().parent();
     while let Some(p) = parent {
-        if p.role() == egui::accesskit::Role::Toolbar {
-            return true;
+        match p.role() {
+            egui::accesskit::Role::Toolbar => return true,
+            // The menu button's menu, which hangs below it.
+            egui::accesskit::Role::Menu => return false,
+            _ => parent = p.parent(),
         }
-        parent = p.parent();
     }
     false
 }
@@ -4139,7 +4152,7 @@ fn settings_apply_at_once() {
         *harness.state().settings(),
         Settings {
             minimap: false,
-            ..Settings::default()
+            ..settings()
         }
     );
     assert_eq!(viewer(&harness).cache().budget(), 256 << 20);
@@ -4295,7 +4308,7 @@ fn settings_clear_the_disk_cache() {
     std::fs::write(&foreign, b"mine").unwrap();
     let settings = Settings {
         tile_cache_mb: 1024,
-        ..Settings::default()
+        ..settings()
     };
     let path = file.path().to_owned();
     let sidecars = dir.path().to_owned();
@@ -4361,7 +4374,7 @@ fn settings_limit_the_disk_cache() {
     std::fs::write(&other, vec![0u8; 3 << 20]).unwrap();
     let foreign = dir.path().join("notes.txt");
     std::fs::write(&foreign, b"mine").unwrap();
-    let mut harness = cache_window(first.path(), dir.path(), Settings::default());
+    let mut harness = cache_window(first.path(), dir.path(), settings());
     ready(&mut harness);
     step_until(&mut harness, "the sidecar", |app| {
         app.viewer()
@@ -4427,7 +4440,7 @@ fn a_session_disk_cache_goes_when_kymo_quits() {
     std::fs::write(&foreign, b"mine").unwrap();
     let settings = Settings {
         disk_cache_mb: SESSION,
-        ..Settings::default()
+        ..settings()
     };
     let mut harness = cache_window(first.path(), dir.path(), settings);
     ready(&mut harness);
@@ -4542,7 +4555,7 @@ fn auto_scale_fits_the_window_from_the_menu_keys_and_setting() {
         file.path(),
         Settings {
             auto_scale_on_open: false,
-            ..Settings::default()
+            ..settings()
         },
     );
     ready(&mut harness);
@@ -4591,7 +4604,7 @@ fn auto_scale_fits_the_window_from_the_menu_keys_and_setting() {
     // The setting: a recording opens fitted, as ⌘R fits it.
     let settings = Settings {
         auto_scale_on_open: true,
-        ..Settings::default()
+        ..settings()
     };
     let mut harness = window_with(file.path(), settings);
     ready(&mut harness);
@@ -4670,7 +4683,7 @@ fn auto_scale_ignores_a_dc_offset() {
             file.path(),
             Settings {
                 auto_scale_on_open: false,
-                ..Settings::default()
+                ..settings()
             },
         );
         ready(&mut harness);
@@ -5908,7 +5921,7 @@ fn the_theme_is_in_force_before_the_first_frame() {
         let options = Options {
             settings: Settings {
                 theme,
-                ..Settings::default()
+                ..settings()
             },
             ..options()
         };
@@ -10077,7 +10090,7 @@ fn offers_a_newer_release_at_startup_until_it_is_skipped() {
         file.path(),
         source.clone(),
         UpdateState::default(),
-        Settings::default(),
+        settings(),
     );
     step_until(&mut harness, "the offer", |app| {
         app.update_offer().is_some()
@@ -10096,7 +10109,7 @@ fn offers_a_newer_release_at_startup_until_it_is_skipped() {
         last_check: None,
         ..state
     };
-    let mut harness = started_window(file.path(), source, state, Settings::default());
+    let mut harness = started_window(file.path(), source, state, settings());
     step_until(&mut harness, "the check", |app| !app.checking_for_updates());
     assert_eq!(asked.load(Ordering::SeqCst), 2);
     assert!(harness.state().update_offer().is_none());
@@ -10119,11 +10132,11 @@ fn checks_at_startup_only_when_due_and_on() {
         last_check: Some(jiff::Timestamp::now()),
         skipped: None,
     };
-    let mut harness = started_window(file.path(), source.clone(), recent, Settings::default());
+    let mut harness = started_window(file.path(), source.clone(), recent, settings());
     assert!(!harness.state().checking_for_updates());
     let off = Settings {
         check_updates: false,
-        ..Settings::default()
+        ..settings()
     };
     let mut other = started_window(file.path(), source, UpdateState::default(), off);
     assert!(!other.state().checking_for_updates());
@@ -10139,7 +10152,7 @@ fn check_for_updates_reports_every_answer() {
     let file = TempFile::preset("bdf+c-small");
     let off = Settings {
         check_updates: false,
-        ..Settings::default()
+        ..settings()
     };
     let check = |source: Source| {
         let mut harness = started_window(file.path(), source, UpdateState::default(), off.clone());
@@ -11369,7 +11382,7 @@ fn a_narrow_toolbar_panel_leaves_out_its_last_buttons() {
     let mut harness = builder()
         .with_size(egui::vec2(320.0, 200.0))
         .build_ui(|ui| {
-            kymo::ui::toolbar::panel(ui, true, &tools, Platform::Linux);
+            kymo::ui::toolbar::panel(ui, true, None, &tools, Platform::Linux);
         });
     harness.run_steps(2);
     let sidebar = harness.get_by_label("Sidebar").rect();
@@ -11381,6 +11394,154 @@ fn a_narrow_toolbar_panel_leaves_out_its_last_buttons() {
     // No closer to the right edge than the sidebar button to the left one.
     let last = harness.get_by_label("Auto Scale").rect();
     assert!(320.0 - last.right() >= sidebar.left(), "{last:?}");
+    for name in ["Edit Annotations", "Minimap", "Recording Info"] {
+        assert!(harness.query_by_label(name).is_none(), "{name}");
+    }
+}
+
+/// The window opening `path` with the menu bar hidden, as by default on Windows and Linux.
+fn window_without_menu_bar(path: &Path) -> Harness<'static, KymoApp> {
+    window_with(
+        path,
+        Settings {
+            menu_bar: false,
+            ..options().settings
+        },
+    )
+}
+
+/// Whether the egui menu bar (or the menu button's menu) shows the menu `title`.
+fn shows_menu(harness: &Harness<'_, KymoApp>, title: &str) -> bool {
+    harness.query_by_label(title).is_some()
+}
+
+/// On Windows and Linux the menu bar is hidden by default: the menu button at the toolbar's
+/// right end holds its menus, as submenus, and their items act. F10 opens it too, and Esc
+/// closes it.
+#[test]
+fn the_menu_button_holds_the_menus_while_the_menu_bar_is_hidden() {
+    use kymo::ui::toolbar::GAP;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_without_menu_bar(file.path());
+    ready(&mut harness);
+    assert!(!shows_menu(&harness, "File"));
+    let menu = toolbar(&harness).get_by_label("Menu").rect();
+    let sidebar = toolbar(&harness).get_by_label("Sidebar").rect();
+    assert_eq!(menu.right(), SIZE.x - GAP);
+    assert_eq!(menu.center().y, sidebar.center().y);
+    // The toolbar is at the window's top, with nothing above it.
+    assert!(sidebar.top() < kymo::ui::toolbar::HEIGHT / 2.0);
+
+    toolbar(&harness).get_by_label("Menu").click();
+    harness.run_steps(2);
+    for title in ["File", "Edit", "View", "Go", "Help"] {
+        assert!(shows_menu(&harness, title), "{title}");
+    }
+    // Below the button, ending at its right edge.
+    let file_menu = harness.get_by_label("File").rect();
+    assert!(file_menu.top() >= menu.bottom() - 1.0, "{file_menu:?}");
+    assert!(file_menu.right() <= menu.right() + 1.0, "{file_menu:?}");
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    item_of_open_menu(&harness, "Zoom In").click();
+    harness.run_steps(30);
+    assert_eq!(viewer(&harness).view().time(), 0.0..10.0);
+    assert!(!shows_menu(&harness, "File"), "the menu stayed open");
+
+    harness.key_press(Key::F10);
+    harness.run_steps(2);
+    assert!(shows_menu(&harness, "File"));
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    assert!(!shows_menu(&harness, "File"));
+    // F10 again closes it as well.
+    harness.key_press(Key::F10);
+    harness.run_steps(2);
+    harness.key_press(Key::F10);
+    harness.run_steps(2);
+    assert!(!shows_menu(&harness, "File"));
+}
+
+/// View → Show Menu Bar, in the menu button's menu, brings the menu bar back and takes the
+/// menu button away, and in the menu bar hides it again; the setting is kept.
+#[test]
+fn show_menu_bar_switches_between_the_menu_bar_and_the_menu_button() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_without_menu_bar(file.path());
+    ready(&mut harness);
+    toolbar(&harness).get_by_label("Menu").click();
+    harness.run_steps(2);
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    let item = item_of_open_menu(&harness, "Show Menu Bar");
+    assert_eq!(
+        item.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    item.click();
+    harness.run_steps(2);
+    assert!(harness.state().settings().menu_bar);
+    assert!(toolbar(&harness).query_by_label("Menu").is_none());
+    // The menu bar above the toolbar.
+    let file_menu = harness.get_by_label("File").rect();
+    let sidebar = toolbar(&harness).get_by_label("Sidebar").rect();
+    assert!(file_menu.bottom() <= sidebar.top(), "{file_menu:?}");
+    // F10 does nothing with the menu bar shown.
+    harness.key_press(Key::F10);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Zoom In").is_some());
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+
+    assert!(checked(&mut harness, "View", "Show Menu Bar"));
+    choose(&mut harness, "View", "Show Menu Bar");
+    assert!(!harness.state().settings().menu_bar);
+    assert!(!shows_menu(&harness, "File"));
+    toolbar(&harness).get_by_label("Menu");
+}
+
+/// On the start screen the menu button is there too, after the sidebar button, and its
+/// menu works without a recording.
+#[test]
+fn the_menu_button_is_on_the_start_screen() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_without_menu_bar(file.path());
+    ready(&mut harness);
+    harness.key_press_modifiers(command(), Key::W);
+    harness.run_steps(2);
+    assert!(harness.state().viewer().is_none());
+    let menu = toolbar(&harness).get_by_label("Menu");
+    assert!(!menu.accesskit_node().is_disabled());
+    menu.click();
+    harness.run_steps(2);
+    harness.get_by_label("Help").click();
+    harness.run_steps(2);
+    item_of_open_menu(&harness, "Keyboard Shortcuts").click();
+    harness.run_steps(2);
+    assert!(harness.state().shortcuts_open());
+}
+
+/// In a narrow window, the menu button keeps its place at the toolbar's right end, and the
+/// groups before it make room.
+#[test]
+fn a_narrow_toolbar_panel_keeps_its_menu_button() {
+    use kymo::ui::toolbar::{GROUP_GAP, MenuButton};
+    let tools = ToolState {
+        disabled: Vec::new(),
+        on: Vec::new(),
+    };
+    let mut harness = builder()
+        .with_size(egui::vec2(320.0, 200.0))
+        .build_ui(|ui| {
+            let menu = Some(MenuButton::Egui(Platform::Linux));
+            kymo::ui::toolbar::panel(ui, true, menu, &tools, Platform::Linux);
+        });
+    harness.run_steps(2);
+    let sidebar = harness.get_by_label("Sidebar").rect();
+    let menu = harness.get_by_label("Menu").rect();
+    // As far from the right edge as the sidebar button from the left one.
+    assert_eq!(320.0 - menu.right(), sidebar.left());
+    let last = harness.get_by_label("Auto Scale").rect();
+    assert!(last.right() + GROUP_GAP <= menu.left(), "{last:?}");
     for name in ["Edit Annotations", "Minimap", "Recording Info"] {
         assert!(harness.query_by_label(name).is_none(), "{name}");
     }

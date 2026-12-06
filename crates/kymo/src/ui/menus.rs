@@ -39,6 +39,18 @@ pub fn egui_menu_bar(ui: &mut Ui, platform: Platform, state: &dyn MenuState) -> 
     clicked
 }
 
+/// The menu bar's menus as submenus of an open menu (the toolbar's menu button's, while
+/// the menu bar is hidden). Returns the action of a clicked item.
+pub fn egui_menus(ui: &mut Ui, platform: Platform, state: &dyn MenuState) -> Option<Action> {
+    let mut clicked = None;
+    for menu in menu_bar(platform) {
+        ui.menu_button(menu.title, |ui| {
+            menu_items(ui, &menu.items, platform, state, &mut clicked);
+        });
+    }
+    clicked
+}
+
 /// Draws `items` into an open menu; `clicked` gets the action of a clicked item.
 fn menu_items(
     ui: &mut Ui,

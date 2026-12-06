@@ -215,6 +215,7 @@ pub const BINDINGS: &[(Action, Chord)] = &[
     (Action::DeleteAnnotation, Chord::key(Key::Backspace)),
     (Action::Deselect, Chord::key(Key::Escape)),
     (Action::SelectAllChannels, Chord::cmd(Key::A)),
+    (Action::ShowMenu, Chord::key(Key::F10)),
 ];
 
 /// Points per line of a mouse wheel.

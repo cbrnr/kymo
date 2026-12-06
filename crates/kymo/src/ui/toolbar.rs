@@ -1,18 +1,20 @@
 //! Toolbar buttons: what each does, its icon, and how it looks and responds. The icons look
 //! like the SF Symbols macOS's own toolbars use, drawn here (SF Symbols may only be used on
 //! Apple's systems). [`crate::ui::title_bar`] lays the buttons out on macOS, [`panel`]
-//! elsewhere.
+//! elsewhere, with the menu button at its right end while the menu bar is hidden.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
+use eframe::egui::containers::menu::MenuConfig;
 use eframe::egui::{
-    self, Color32, CornerRadius, Frame, Painter, Pos2, Rangef, Rect, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
+    self, Color32, CornerRadius, Frame, Id, Painter, Popup, Pos2, Rangef, Rect, RectAlign,
+    Response, Sense, SetOpenCommand, Shape, Stroke, StrokeKind, Ui, UiKind, UiStackInfo, Vec2,
+    WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::action::Action;
 use crate::keymap::{Keymap, Platform};
-use crate::ui::menus::MenuState;
+use crate::ui::menus::{MenuState, egui_menus};
 use crate::ui::theme;
 
 /// The toolbar's height on Windows and Linux: that of macOS's title bar with a compact
@@ -60,6 +62,8 @@ pub enum Icon {
     Minimap,
     /// `info.circle`
     Info,
+    /// `line.3.horizontal`
+    Menu,
 }
 
 /// A toolbar button: its action, icon and name, and whether it shows its action's state,
@@ -83,6 +87,25 @@ const fn tool(action: Action, icon: Icon, name: &'static str, toggle: bool) -> T
 
 /// The sidebar button, at the bar's left.
 pub const SIDEBAR: Tool = tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false);
+
+/// The menu button, at the bar's right end while the menu bar is hidden (Windows, Linux).
+pub const MENU: Tool = tool(Action::ShowMenu, Icon::Menu, "Menu", false);
+
+/// The menu button's menu, holding the menu bar's menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuButton {
+    /// The menus of `Platform`, drawn by egui below the button (Linux).
+    Egui(Platform),
+    /// The system's (Windows): pressing the button asks for it with [`Action::ShowMenu`],
+    /// below the button's rect, which [`panel`] returns.
+    Native,
+}
+
+/// The id of the menu button's menu, drawn by egui: [`Action::ShowMenu`] (F10) opens it
+/// with [`Popup::toggle_id`].
+pub fn menu_id() -> Id {
+    Id::unique("kymo toolbar menu")
+}
 
 /// The other buttons, in groups, left to right; shown with a recording. At the bar's right
 /// end on macOS, as in macOS's own apps; after the sidebar button elsewhere, as toolbars are
@@ -166,15 +189,18 @@ pub fn leading(
 }
 
 /// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the
-/// window's top, under the menu bar, in the main area's color, a line under it, as tall
-/// as macOS's. The sidebar button at its left; with a `recording`, the other buttons after
-/// it. The action of a clicked button.
+/// window's top, under the menu bar if it is shown, in the main area's color, a line under
+/// it, as tall as macOS's. The sidebar button at its left; with a `recording`, the other
+/// buttons after it; with a `menu`, the menu button at its right end, which keeps its place
+/// where the window is narrow. The action of a clicked button or menu item, and the menu
+/// button's rect.
 pub fn panel(
     ui: &mut Ui,
     recording: bool,
+    menu: Option<MenuButton>,
     state: &dyn MenuState,
     platform: Platform,
-) -> Option<Action> {
+) -> (Option<Action>, Option<Rect>) {
     egui::Panel::top("toolbar")
         .exact_size(HEIGHT)
         .resizable(false)
@@ -192,14 +218,47 @@ pub fn panel(
             let sidebar = Rect::from_min_size(pos2(rect.left() + GAP, y), BUTTON);
             let mut clicked =
                 button(ui, sidebar, &SIDEBAR, state, platform).then_some(SIDEBAR.action);
+            let menu_rect =
+                menu.map(|_| Rect::from_min_size(pos2(rect.right() - GAP - BUTTON.x, y), BUTTON));
             if recording {
                 let left = sidebar.right() + GROUP_GAP;
-                let action = leading(ui, left, rect.right() - GAP, y, BUTTON, state, platform);
+                let right = menu_rect.map_or(rect.right() - GAP, |r| r.left() - GROUP_GAP);
+                let action = leading(ui, left, right, y, BUTTON, state, platform);
                 clicked = clicked.or(action);
             }
-            clicked
+            if let (Some(menu), Some(menu_rect)) = (menu, menu_rect) {
+                clicked = clicked.or(menu_button(ui, menu_rect, menu, state, platform));
+            }
+            (clicked, menu_rect)
         })
         .inner
+}
+
+/// The menu button in `rect`, and its menu if egui draws it: the action of a clicked item,
+/// or [`Action::ShowMenu`] for the system's menu.
+fn menu_button(
+    ui: &mut Ui,
+    rect: Rect,
+    menu: MenuButton,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> Option<Action> {
+    let (response, clicked) = button_response(ui, rect, &MENU, state, platform);
+    let MenuButton::Egui(menus) = menu else {
+        return clicked.then_some(MENU.action);
+    };
+    // As egui's menu buttons open theirs, but aligned to the button's right edge, the
+    // window's, and opened by clicks only while the button is enabled.
+    let config = MenuConfig::find(ui);
+    Popup::menu(&response)
+        .id(menu_id())
+        .open_memory(clicked.then_some(SetOpenCommand::Toggle))
+        .align(RectAlign::BOTTOM_END)
+        .close_behavior(config.close_behavior)
+        .style(config.style.clone())
+        .info(UiStackInfo::new(UiKind::Menu).with_tag_value(MenuConfig::MENU_CONFIG_TAG, config))
+        .show(|ui| egui_menus(ui, menus, state))
+        .and_then(|inner| inner.inner)
 }
 
 /// Draws `groups` left to right from `left`, their buttons `size` large, `y` their top.
@@ -238,6 +297,17 @@ pub fn button(
     state: &dyn MenuState,
     platform: Platform,
 ) -> bool {
+    button_response(ui, rect, tool, state, platform).1
+}
+
+/// [`button`], with its response.
+fn button_response(
+    ui: &mut Ui,
+    rect: Rect,
+    tool: &Tool,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> (Response, bool) {
     let enabled = state.enabled(tool.action);
     let on = tool.toggle && state.checked(tool.action).unwrap_or(false);
     // Drags too, disabled as well, so that pressing it and moving doesn't drag the strip
@@ -276,9 +346,11 @@ pub fn button(
     let shortcut = Keymap::chord(tool.action)
         .map(|c| format!(" ({})", c.display(platform)))
         .unwrap_or_default();
-    let clicked = response.clicked();
-    response.on_hover_text(format!("{}{shortcut}", tool.name));
-    enabled && clicked
+    let clicked = enabled && response.clicked();
+    (
+        response.on_hover_text(format!("{}{shortcut}", tool.name)),
+        clicked,
+    )
 }
 
 /// `icon`, about 18 points wide, around `c`.
@@ -392,6 +464,13 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
                 pos2(c.x + 4.0, frame.bottom() - 1.5),
             );
             painter.rect_filled(view, 0.5, stroke.color);
+        }
+        Icon::Menu => {
+            // Three lines 16 points wide, 5 apart.
+            let line = Rangef::new(c.x - 8.0, c.x + 8.0);
+            for dy in [-5.0, 0.0, 5.0] {
+                painter.hline(line, pixel_center(pixels_per_point, c.y + dy), stroke);
+            }
         }
         Icon::Info => {
             painter.circle_stroke(c, 8.0, stroke);

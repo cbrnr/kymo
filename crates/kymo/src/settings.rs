@@ -41,6 +41,7 @@ const TRACE_WIDTH_KEY: &str = "kymo.trace_width";
 const SCALE_BARS_KEY: &str = "kymo.scale_bars";
 const MINIMAP_KEY: &str = "kymo.minimap";
 const STATUS_BAR_KEY: &str = "kymo.status_bar";
+const MENU_BAR_KEY: &str = "kymo.menu_bar";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
 const CLOCK_TIME_KEY: &str = "kymo.clock_time";
@@ -184,6 +185,9 @@ pub struct Settings {
     pub trace_width: TraceWidth,
     /// Whether the status line is shown below the traces.
     pub status_bar: bool,
+    /// Whether the menu bar is shown on Windows and Linux, rather than its menus under the
+    /// toolbar's menu button; macOS's is always there.
+    pub menu_bar: bool,
     /// Whether each channel type on screen shows a scale bar.
     pub scale_bars: bool,
     /// Whether the minimap is shown below the traces, in place of the time scrollbar.
@@ -219,6 +223,7 @@ impl Default for Settings {
             default_window_s: DEFAULT_SPAN,
             trace_width: TraceWidth::default(),
             status_bar: true,
+            menu_bar: false,
             scale_bars: true,
             minimap: true,
             minimap_height: minimap::DEFAULT_HEIGHT,
@@ -258,6 +263,9 @@ impl Settings {
             status_bar: get(STATUS_BAR_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.status_bar),
+            menu_bar: get(MENU_BAR_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.menu_bar),
             scale_bars: get(SCALE_BARS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.scale_bars),
@@ -302,6 +310,7 @@ impl Settings {
         storage.remove_string(OLD_ANTIALIAS_KEY);
         storage.set_string(TRACE_WIDTH_KEY, self.trace_width.key().to_owned());
         storage.set_string(STATUS_BAR_KEY, self.status_bar.to_string());
+        storage.set_string(MENU_BAR_KEY, self.menu_bar.to_string());
         storage.set_string(SCALE_BARS_KEY, self.scale_bars.to_string());
         storage.set_string(MINIMAP_KEY, self.minimap.to_string());
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
@@ -341,6 +350,7 @@ impl Settings {
             default_window_s: seconds.clamp(*DEFAULT_WINDOW_S.start(), *DEFAULT_WINDOW_S.end()),
             trace_width: self.trace_width,
             status_bar: self.status_bar,
+            menu_bar: self.menu_bar,
             scale_bars: self.scale_bars,
             minimap: self.minimap,
             minimap_height: if self.minimap_height.is_finite() {

@@ -193,42 +193,47 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         role: Role::Plain,
         items: edit,
     });
+    // The menu bar first, as it is the topmost; macOS's is always there.
+    let menu_bar_item = (!mac).then(|| a(Action::ToggleMenuBar));
     menus.push(Menu {
         title: "View",
         role: Role::Plain,
-        items: vec![
-            a(Action::ToggleSidebar),
-            a(Action::ToggleStatusBar),
-            a(Action::ToggleScaleBars),
-            a(Action::ToggleMinimap),
-            a(Action::ToggleClockTime),
-            Item::Separator,
-            a(Action::ZoomIn),
-            a(Action::ZoomOut),
-            a(Action::DefaultWindow),
-            a(Action::Fit),
-            Item::Separator,
-            a(Action::MoreChannels),
-            a(Action::FewerChannels),
-            Item::Separator,
-            a(Action::ScaleUp),
-            a(Action::ScaleDown),
-            a(Action::ScaleSelectedUp),
-            a(Action::ScaleSelectedDown),
-            a(Action::AutoScale),
-            a(Action::DefaultScale),
-            Item::Separator,
-            Item::Submenu {
-                title: "Stim Annotations",
-                items: vec![
-                    a(Action::StimEveryChange),
-                    a(Action::StimFromZero),
-                    a(Action::StimIncreasing),
-                    Item::Separator,
-                    a(Action::ToggleInitialCode),
-                ],
-            },
-        ],
+        items: menu_bar_item
+            .into_iter()
+            .chain([
+                a(Action::ToggleSidebar),
+                a(Action::ToggleStatusBar),
+                a(Action::ToggleScaleBars),
+                a(Action::ToggleMinimap),
+                a(Action::ToggleClockTime),
+                Item::Separator,
+                a(Action::ZoomIn),
+                a(Action::ZoomOut),
+                a(Action::DefaultWindow),
+                a(Action::Fit),
+                Item::Separator,
+                a(Action::MoreChannels),
+                a(Action::FewerChannels),
+                Item::Separator,
+                a(Action::ScaleUp),
+                a(Action::ScaleDown),
+                a(Action::ScaleSelectedUp),
+                a(Action::ScaleSelectedDown),
+                a(Action::AutoScale),
+                a(Action::DefaultScale),
+                Item::Separator,
+                Item::Submenu {
+                    title: "Stim Annotations",
+                    items: vec![
+                        a(Action::StimEveryChange),
+                        a(Action::StimFromZero),
+                        a(Action::StimIncreasing),
+                        Item::Separator,
+                        a(Action::ToggleInitialCode),
+                    ],
+                },
+            ])
+            .collect(),
     });
     menus.push(Menu {
         title: "Go",
