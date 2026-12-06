@@ -36,9 +36,11 @@ mod mac {
     use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
     use objc2::{MainThreadMarker, sel};
     use objc2_app_kit::{
-        NSApplication, NSToolbar, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowToolbarStyle,
+        NSApplication, NSGraphicsContext, NSToolbar, NSWindow, NSWindowButton, NSWindowStyleMask,
+        NSWindowToolbarStyle,
     };
     use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo, NSUserDefaults, ns_string};
+    use objc2_quartz_core::CAMetalLayer;
 
     use super::Insets;
 
@@ -165,6 +167,36 @@ mod mac {
             }
         }
 
+        /// Presents the frame about to be drawn in step with the window's live resize, or as
+        /// soon as it is ready. eframe presents every frame of a live resize with Core
+        /// Animation's transaction, so AppKit shows it together with the window's new size,
+        /// but it draws each step twice: in AppKit's display pass and once more from the run
+        /// loop, after that transaction has gone out. The second frame then waits for a later
+        /// transaction and shows up there, at a size the window no longer has, stretched to
+        /// fit: the content wiggles. So only frames drawn in the display pass (where AppKit has
+        /// a graphics context current) wait for the transaction.
+        #[allow(unsafe_code)]
+        pub fn follow_live_resize(&self) {
+            let Some(view) = self.window.contentView() else {
+                return;
+            };
+            let in_step = view.inLiveResize() && NSGraphicsContext::currentContext().is_some();
+            let Some(layer) = view.layer() else {
+                return;
+            };
+            // SAFETY: `sublayers` is a copy of the layer's array, which holds only `CALayer`s
+            // (the type objc2 gives its elements), and it is only read here. wgpu draws into a
+            // Metal layer it added there.
+            let sublayers = unsafe { layer.sublayers() };
+            for sublayer in sublayers.iter().flat_map(|layers| layers.iter()) {
+                if let Ok(metal) = sublayer.downcast::<CAMetalLayer>()
+                    && metal.presentsWithTransaction() != in_step
+                {
+                    metal.setPresentsWithTransaction(in_step);
+                }
+            }
+        }
+
         fn full_screen(&self) -> bool {
             self.window
                 .styleMask()
@@ -229,6 +261,10 @@ impl Chrome {
     }
 
     pub fn follow_full_screen(&self) {
+        match self.0 {}
+    }
+
+    pub fn follow_live_resize(&self) {
         match self.0 {}
     }
 

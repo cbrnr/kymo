@@ -39,7 +39,10 @@ objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSUserDefaults"] }
 # macOS only, already pulled in by winit; lets the menus take the theme setting, reads the
 # accent color and unifies the title bar with the window.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSResponder", "NSToolbar", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSGraphicsContext", "NSResponder", "NSToolbar", "NSView", "NSWindow"] }
+# macOS only, already pulled in by wgpu; presents the window's frames in step with a live
+# resize.
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
 pollster = "1.0"
 proptest = "1"
 rfd = "0.17.2"
