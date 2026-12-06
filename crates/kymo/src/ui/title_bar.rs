@@ -6,7 +6,7 @@
 //! recording's name after the sidebar button. Dragging the empty space of the window's top
 //! strip moves the window, as the title bar's would.
 
-use eframe::egui::{self, Frame, Label, Rect, RichText, Sense, TextStyle, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Frame, Label, Rect, RichText, Sense, TextStyle, Ui, pos2, vec2};
 
 use crate::action::Action;
 use crate::keymap::Platform;
@@ -24,6 +24,10 @@ const TITLE_GAP: f32 = 12.0;
 
 /// The narrowest a title is shown, shortened; with less room, it is left out.
 const TITLE_MIN_WIDTH: f32 = 40.0;
+
+/// The room a title keeps (or its whole width if narrower): the first groups of buttons
+/// are left out before it gets less.
+const TITLE_KEPT_WIDTH: f32 = 120.0;
 
 /// The bar's measures: as tall as the window's title bar, and where its window buttons end,
 /// from the window's left edge, in egui's points; whether it shows the buttons that need a
@@ -87,10 +91,25 @@ pub fn show(
             if toolbar::button(ui, sidebar, &SIDEBAR, state, platform) {
                 clicked = Some(SIDEBAR.action);
             }
+            let title = bar.title.filter(|_| bar.sidebar_hidden > 0.0);
+            let title_left = sidebar.right() + TITLE_GAP;
             let mut trailing = rect.right() - GAP;
             if bar.recording {
-                // Right-aligned, the first groups left out where they don't fit.
-                let room = rect.right() - GAP - (sidebar.right() + GROUP_GAP).max(rect.left());
+                // Right-aligned, the first groups left out where they don't fit beside the
+                // title's room.
+                let buttons_left = match title {
+                    Some(name) => {
+                        let font = TextStyle::Body.resolve(ui.style());
+                        let width = ui
+                            .painter()
+                            .layout_no_wrap(name.to_owned(), font, Color32::PLACEHOLDER)
+                            .size()
+                            .x;
+                        title_left + width.min(TITLE_KEPT_WIDTH) + TITLE_GAP
+                    }
+                    None => (sidebar.right() + GROUP_GAP).max(rect.left()),
+                };
+                let room = rect.right() - GAP - buttons_left;
                 let first = (0..TRAILING.len())
                     .find(|&i| toolbar::groups_width(&TRAILING[i..], size.x) <= room)
                     .unwrap_or(TRAILING.len());
@@ -102,12 +121,9 @@ pub fn show(
                     clicked = Some(action);
                 }
             }
-            if let Some(name) = bar.title
-                && bar.sidebar_hidden > 0.0
-            {
-                let left = sidebar.right() + TITLE_GAP;
+            if let Some(name) = title {
                 let right = trailing - TITLE_GAP;
-                title(ui, name, left..=right, rect.top(), bar);
+                show_title(ui, name, title_left..=right, rect.top(), bar);
             }
         });
     clicked
@@ -116,7 +132,7 @@ pub fn show(
 /// The recording's name between `x`, left-aligned, as macOS 26 puts titles, on the bar's
 /// middle; shortened in the middle where it doesn't fit, left out where too little does.
 /// It fades in as the sidebar slides out.
-fn title(ui: &mut Ui, name: &str, x: std::ops::RangeInclusive<f32>, top: f32, bar: TitleBar) {
+fn show_title(ui: &mut Ui, name: &str, x: std::ops::RangeInclusive<f32>, top: f32, bar: TitleBar) {
     let width = x.end() - x.start();
     if width < TITLE_MIN_WIDTH {
         return;

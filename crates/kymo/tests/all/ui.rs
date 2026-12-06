@@ -11240,7 +11240,7 @@ fn a_narrow_toolbar_leaves_out_its_first_buttons() {
 
 /// The title bar names the recording while the sidebar, which names it too, is hidden, and
 /// only then; in a narrow window, shortened in the middle between the sidebar button and the
-/// buttons at the right, which come first, and left out where too little of it would fit.
+/// buttons at the right, the first of which are left out to keep it legible.
 #[test]
 fn the_title_bar_names_the_recording_without_a_sidebar() {
     use kymo::ui::title_bar::{self, TitleBar};
@@ -11274,7 +11274,7 @@ fn the_title_bar_names_the_recording_without_a_sidebar() {
     harness.run_steps(2);
     assert!(harness.query_by_label(NAME).is_none());
 
-    for width in [600.0, 450.0] {
+    for width in [600.0, 450.0, 330.0] {
         let mut harness = builder()
             .with_size(egui::vec2(width, 200.0))
             .build_ui(|ui| {
@@ -11282,35 +11282,26 @@ fn the_title_bar_names_the_recording_without_a_sidebar() {
             });
         harness.run_steps(2);
         assert!(harness.query_by_label(NAME).is_none(), "{width}");
+        let node = harness.get_by_label_contains("\u{2026}");
+        let rect = node.rect();
+        let accesskit = node.accesskit_node();
+        let label = accesskit.label().or(accesskit.value()).unwrap_or_default();
+        assert!(
+            label.starts_with("sub-01") && label.ends_with("eeg.bdf") && rect.width() > 100.0,
+            "{width}: {label} {rect:?}"
+        );
         let first = harness
             .query_all_by_role(egui::accesskit::Role::Button)
             .chain(harness.query_all_by_role(egui::accesskit::Role::CheckBox))
             .map(|node| node.rect())
-            .filter(|r| r.left() > 150.0)
+            .filter(|r| r.left() > rect.left())
             .map(|r| r.left())
             .fold(f32::INFINITY, f32::min);
-        let shortened = harness.query_by_label_contains("\u{2026}");
-        match shortened {
-            Some(node) => {
-                let rect = node.rect();
-                assert!(width > 500.0, "a title in {width}");
-                assert!(
-                    rect.right() < first,
-                    "{width}: {rect:?}, buttons from {first}"
-                );
-                let label = node
-                    .accesskit_node()
-                    .label()
-                    .or(node.accesskit_node().value())
-                    .unwrap_or_default()
-                    .to_string();
-                assert!(
-                    label.starts_with("sub-01") && label.ends_with("eeg.bdf"),
-                    "{label}"
-                );
-            }
-            None => assert!(width < 500.0, "no title in {width}"),
-        }
+        assert!(
+            rect.right() < first,
+            "{width}: {rect:?}, buttons from {first}"
+        );
+        harness.get_by_label("Recording Info");
     }
 }
 
