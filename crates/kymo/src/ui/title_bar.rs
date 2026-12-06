@@ -12,11 +12,7 @@ use crate::action::Action;
 use crate::keymap::Platform;
 use crate::ui::menus::MenuState;
 use crate::ui::theme;
-use crate::ui::toolbar::{self, BUTTON, BUTTON_MARGIN, GROUP_GAP, SIDEBAR, TRAILING};
-
-/// The room between the window buttons, the sidebar's edge or the window's right edge and
-/// the toolbar buttons.
-const GAP: f32 = 10.0;
+use crate::ui::toolbar::{self, BUTTON, BUTTON_MARGIN, GAP, GROUP_GAP, SIDEBAR};
 
 /// The room between the sidebar button and the title, and between the title and the
 /// buttons at the right.
@@ -109,16 +105,11 @@ pub fn show(
                     }
                     None => (sidebar.right() + GROUP_GAP).max(rect.left()),
                 };
-                let room = rect.right() - GAP - buttons_left;
-                let first = (0..TRAILING.len())
-                    .find(|&i| toolbar::groups_width(&TRAILING[i..], size.x) <= room)
-                    .unwrap_or(TRAILING.len());
-                let groups = &TRAILING[first..];
-                trailing -= toolbar::groups_width(groups, size.x);
-                if let Some(action) =
-                    toolbar::groups(ui, groups, trailing, y, size, state, platform)
-                {
-                    clicked = Some(action);
+                let (action, left) =
+                    toolbar::trailing(ui, buttons_left, trailing, y, size, state, platform);
+                trailing = left;
+                if action.is_some() {
+                    clicked = action;
                 }
             }
             if let Some(name) = title {

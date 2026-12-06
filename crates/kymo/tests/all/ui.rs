@@ -1056,12 +1056,43 @@ fn an_idle_window_stops_repainting() {
     assert!(harness.try_run().is_ok(), "the window keeps repainting");
 }
 
+/// Whether `node` is in the toolbar, which these tests show as on Linux.
+fn in_toolbar(node: &egui_kittest::Node<'_>) -> bool {
+    let mut parent = node.accesskit_node().parent();
+    while let Some(p) = parent {
+        if p.role() == egui::accesskit::Role::Toolbar {
+            return true;
+        }
+        parent = p.parent();
+    }
+    false
+}
+
+/// The one node of `nodes` outside the toolbar, where buttons share their names with menu
+/// items and the sidebar's.
+fn outside_toolbar<'h>(
+    nodes: impl Iterator<Item = egui_kittest::Node<'h>>,
+    what: &str,
+) -> egui_kittest::Node<'h> {
+    let mut nodes = nodes.filter(|n| !in_toolbar(n));
+    let node = nodes.next().unwrap_or_else(|| panic!("no {what}"));
+    assert!(nodes.next().is_none(), "two of {what}");
+    node
+}
+
+/// The open menu's item `item`: items with a shortcut carry it in their label.
+fn item_of_open_menu<'h>(
+    harness: &'h Harness<'_, KymoApp>,
+    item: &'h str,
+) -> egui_kittest::Node<'h> {
+    outside_toolbar(harness.get_all_by_label_contains(item), item)
+}
+
 /// Clicks `item` in the egui menu `menu`.
 fn choose(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) {
     harness.get_by_label(menu).click();
     harness.run_steps(2);
-    // Items with a shortcut carry it in their label.
-    harness.get_by_label_contains(item).click();
+    item_of_open_menu(harness, item).click();
     harness.run_steps(2);
 }
 
@@ -1069,14 +1100,15 @@ fn choose(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) {
 fn enabled(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) -> bool {
     harness.get_by_label(menu).click();
     harness.run_steps(2);
-    let enabled = !harness
-        .get_by_label_contains(item)
+    let enabled = !item_of_open_menu(harness, item)
         .accesskit_node()
         .is_disabled();
     harness.key_press(Key::Escape);
     harness.run_steps(2);
     assert!(
-        harness.query_by_label_contains(item).is_none(),
+        harness
+            .query_all_by_label_contains(item)
+            .all(|n| in_toolbar(&n)),
         "{menu} stayed open"
     );
     enabled
@@ -1133,8 +1165,7 @@ fn menu_items_act_and_disabled_ones_dont() {
 fn checked(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) -> bool {
     harness.get_by_label(menu).click();
     harness.run_steps(2);
-    let checked = harness
-        .get_by_label_contains(item)
+    let checked = item_of_open_menu(harness, item)
         .accesskit_node()
         .toggled()
         .unwrap()
@@ -2302,7 +2333,10 @@ fn the_format_is_a_button() {
     let mut harness = window(file.path());
     ready(&mut harness);
     assert!(harness.query_by_label("BrainVision").is_none());
-    let button = harness.get_by_role_and_label(Role::Button, kymo::ui::header::INFO_LABEL);
+    let button = outside_toolbar(
+        harness.get_all_by_role_and_label(Role::Button, kymo::ui::header::INFO_LABEL),
+        "format button",
+    );
     assert_eq!(
         button.accesskit_node().value().as_deref(),
         Some("BrainVision")
@@ -3213,7 +3247,11 @@ fn recording_info_opens_from_the_menu_the_shortcut_and_the_format() {
     harness.run_steps(2);
     assert!(!open(&harness));
 
-    harness.get_by_label(kymo::ui::header::INFO_LABEL).click();
+    outside_toolbar(
+        harness.get_all_by_label(kymo::ui::header::INFO_LABEL),
+        "format button",
+    )
+    .click();
     harness.run_steps(2);
     assert!(open(&harness));
 }
@@ -10297,14 +10335,15 @@ fn closed_dialogs_fade_out() {
     let overlay = kymo::ui::Overlay::Settings;
     let window = harness.ctx.memory(|m| m.area_rect(overlay.id())).unwrap();
     let button = harness.get_by_label("Close window").rect();
-    // In the title bar, clear of the button and the title.
+    // In the title bar, clear of the button and the title, and of the line under the
+    // toolbar, which its middle is level with.
     let at = egui::pos2(
         if kymo::ui::theme::CLOSE_AT_LEFT {
             window.right() - 8.0
         } else {
             window.left() + 8.0
         },
-        button.center().y,
+        button.center().y + 4.0,
     );
     let luma = |h: &mut Harness<'_, KymoApp>| {
         let [r, g, b, _] = h.render().unwrap().get_pixel(at.x as u32, at.y as u32).0;
@@ -11237,6 +11276,109 @@ fn toolbar_buttons_perform_their_actions() {
         assert!(
             harness.query_by_label(name).is_none(),
             "{name} without a recording"
+        );
+    }
+}
+
+/// The toolbar's node, as on Linux.
+fn toolbar<'h>(harness: &'h Harness<'_, KymoApp>) -> egui_kittest::Node<'h> {
+    harness.get_by_role_and_label(egui::accesskit::Role::Toolbar, kymo::ui::toolbar::LABEL)
+}
+
+/// On Windows and Linux, the toolbar is a bar across the window under the menu bar, as tall
+/// as macOS's title bar; the sidebar and the traces begin under it. The sidebar button is
+/// at its left end, the others at its right.
+#[test]
+fn the_toolbar_spans_the_window_under_the_menu_bar() {
+    use kymo::ui::toolbar::{GAP, HEIGHT};
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    // The bar's buttons on its middle, from the window's left to its right edge.
+    let menu_bar = harness.get_by_label("File").rect();
+    let sidebar = toolbar(&harness).get_by_label("Sidebar").rect();
+    let info = toolbar(&harness).get_by_label("Recording Info").rect();
+    assert_eq!(sidebar.left(), GAP);
+    assert_eq!(info.right(), SIZE.x - GAP);
+    assert_eq!(info.center().y, sidebar.center().y);
+    let margin = (HEIGHT - sidebar.height()) / 2.0;
+    // Below the menu bar's margin under its items and its line.
+    let above = sidebar.top() - menu_bar.bottom();
+    assert!(above >= margin && above <= margin + 4.0, "{above}");
+    let bottom = sidebar.bottom() + margin;
+    // The sidebar (its format button) and the traces below it.
+    let format = outside_toolbar(
+        harness.get_all_by_label(kymo::ui::header::INFO_LABEL),
+        "format button",
+    )
+    .rect();
+    assert!(format.top() >= bottom);
+    let traces = viewer(&harness).layout().unwrap().traces;
+    assert!(traces.top() >= bottom && traces.left() > format.right());
+
+    // Without the sidebar, the traces take its room; the bar stays.
+    toolbar(&harness).get_by_label("Sidebar").click();
+    harness.run_steps(30);
+    assert!(!harness.state().sidebar_shown());
+    assert_eq!(toolbar(&harness).get_by_label("Sidebar").rect(), sidebar);
+    let traces = viewer(&harness).layout().unwrap().traces;
+    assert!(traces.top() >= bottom && traces.left() < format.left());
+    toolbar(&harness).get_by_label("Sidebar").click();
+    harness.run_steps(30);
+    assert!(harness.state().sidebar_shown());
+}
+
+/// The toolbar's buttons perform their actions on Windows and Linux too; on the start
+/// screen, only the sidebar button is there, grayed out as View → Show Sidebar is.
+#[test]
+fn the_toolbar_acts_and_shows_only_the_sidebar_button_without_a_recording() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    toolbar(&harness).get_by_label("Zoom In").click();
+    harness.run_steps(30);
+    assert_eq!(viewer(&harness).view().time(), 0.0..10.0);
+    toolbar(&harness).get_by_label("Minimap").click();
+    harness.run_steps(2);
+    assert!(harness.state().settings().minimap);
+
+    harness.key_press_modifiers(command(), Key::W);
+    harness.run_steps(2);
+    assert!(harness.state().viewer().is_none());
+    let sidebar = toolbar(&harness).get_by_label("Sidebar");
+    assert!(sidebar.accesskit_node().is_disabled());
+    for tool in kymo::ui::toolbar::TRAILING.iter().copied().flatten() {
+        assert!(
+            toolbar(&harness).query_by_label(tool.name).is_none(),
+            "{}",
+            tool.name
+        );
+    }
+}
+
+/// In a narrow window, the toolbar on Windows and Linux leaves out its first groups too,
+/// rather than drawing them over the sidebar button.
+#[test]
+fn a_narrow_toolbar_panel_leaves_out_its_first_buttons() {
+    let tools = ToolState {
+        disabled: Vec::new(),
+        on: Vec::new(),
+    };
+    let mut harness = builder()
+        .with_size(egui::vec2(320.0, 200.0))
+        .build_ui(|ui| {
+            kymo::ui::toolbar::panel(ui, true, &tools, Platform::Linux);
+        });
+    harness.run_steps(2);
+    let sidebar = harness.get_by_label("Sidebar").rect();
+    let info = harness.get_by_label("Recording Info").rect();
+    // As far from the right edge as the sidebar button from the left.
+    assert_eq!(320.0 - info.right(), sidebar.left());
+    assert!(harness.query_by_label("Zoom In").is_none());
+    for name in ["Scale Down", "Auto Scale", "Edit Annotations", "Minimap"] {
+        assert!(
+            harness.get_by_label(name).rect().left() > sidebar.right(),
+            "{name}"
         );
     }
 }
