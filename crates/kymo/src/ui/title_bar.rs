@@ -2,10 +2,11 @@
 //! ([`crate::window_chrome`]): the sidebar button, at the sidebar's right edge (the sidebar
 //! reaches up to the window's top edge), but never under the window buttons: after them
 //! while it is hidden; with a recording, the other toolbar buttons ([`crate::ui::toolbar`])
-//! at the right end. No title: the sidebar names the recording. Dragging the empty space
-//! of the window's top strip moves the window, as the title bar's would.
+//! at the right end; while the sidebar, which names the recording, is hidden, the
+//! recording's name after the sidebar button. Dragging the empty space of the window's top
+//! strip moves the window, as the title bar's would.
 
-use eframe::egui::{self, Frame, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Frame, Label, Rect, RichText, Sense, TextStyle, Ui, pos2, vec2};
 
 use crate::action::Action;
 use crate::keymap::Platform;
@@ -17,14 +18,24 @@ use crate::ui::toolbar::{self, BUTTON, BUTTON_MARGIN, GROUP_GAP, SIDEBAR, TRAILI
 /// the toolbar buttons.
 const GAP: f32 = 10.0;
 
+/// The room between the sidebar button and the title, and between the title and the
+/// buttons at the right.
+const TITLE_GAP: f32 = 12.0;
+
+/// The narrowest a title is shown, shortened; with less room, it is left out.
+const TITLE_MIN_WIDTH: f32 = 40.0;
+
 /// The bar's measures: as tall as the window's title bar, and where its window buttons end,
-/// from the window's left edge, in egui's points; and whether it shows the buttons that need
-/// a recording.
+/// from the window's left edge, in egui's points; whether it shows the buttons that need a
+/// recording; the recording's name, if one is open, and how far the sidebar is hidden, from
+/// 0 (shown) to 1 (hidden), which the name fades in with.
 #[derive(Clone, Copy)]
-pub struct TitleBar {
+pub struct TitleBar<'a> {
     pub height: f32,
     pub left: f32,
     pub recording: bool,
+    pub title: Option<&'a str>,
+    pub sidebar_hidden: f32,
 }
 
 /// The window's top strip, `height` tall, as a title bar: dragging it moves the window.
@@ -49,7 +60,7 @@ pub fn drag_strip(ui: &mut Ui, height: f32) -> bool {
 /// panels, in the main area's color. The action of a clicked button.
 pub fn show(
     ui: &mut Ui,
-    bar: TitleBar,
+    bar: TitleBar<'_>,
     state: &dyn MenuState,
     platform: Platform,
 ) -> Option<Action> {
@@ -76,6 +87,7 @@ pub fn show(
             if toolbar::button(ui, sidebar, &SIDEBAR, state, platform) {
                 clicked = Some(SIDEBAR.action);
             }
+            let mut trailing = rect.right() - GAP;
             if bar.recording {
                 // Right-aligned, the first groups left out where they don't fit.
                 let room = rect.right() - GAP - (sidebar.right() + GROUP_GAP).max(rect.left());
@@ -83,11 +95,41 @@ pub fn show(
                     .find(|&i| toolbar::groups_width(&TRAILING[i..], size.x) <= room)
                     .unwrap_or(TRAILING.len());
                 let groups = &TRAILING[first..];
-                let left = rect.right() - GAP - toolbar::groups_width(groups, size.x);
-                if let Some(action) = toolbar::groups(ui, groups, left, y, size, state, platform) {
+                trailing -= toolbar::groups_width(groups, size.x);
+                if let Some(action) =
+                    toolbar::groups(ui, groups, trailing, y, size, state, platform)
+                {
                     clicked = Some(action);
                 }
             }
+            if let Some(name) = bar.title
+                && bar.sidebar_hidden > 0.0
+            {
+                let left = sidebar.right() + TITLE_GAP;
+                let right = trailing - TITLE_GAP;
+                title(ui, name, left..=right, rect.top(), bar);
+            }
         });
     clicked
+}
+
+/// The recording's name between `x`, left-aligned, as macOS 26 puts titles, on the bar's
+/// middle; shortened in the middle where it doesn't fit, left out where too little does.
+/// It fades in as the sidebar slides out.
+fn title(ui: &mut Ui, name: &str, x: std::ops::RangeInclusive<f32>, top: f32, bar: TitleBar) {
+    let width = x.end() - x.start();
+    if width < TITLE_MIN_WIDTH {
+        return;
+    }
+    let font = TextStyle::Body.resolve(ui.style());
+    let text =
+        crate::ui::elide_middle(ui.ctx(), name, &font, width).unwrap_or_else(|| name.to_owned());
+    let row = Rect::from_min_max(pos2(*x.start(), top), pos2(*x.end(), top + bar.height));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+        ui.multiply_opacity(bar.sidebar_hidden);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            // Not selectable, so a drag on it moves the window, as on the rest of the bar.
+            ui.add(Label::new(RichText::new(text).strong()).selectable(false));
+        });
+    });
 }

@@ -11065,6 +11065,8 @@ fn the_sidebar_button_stops_at_the_window_buttons() {
         height: 38.0,
         left: 70.0,
         recording: false,
+        title: None,
+        sidebar_hidden: 0.0,
     };
     // The sidebar's width, as it slides: 0 without one.
     let mut harness = builder().with_size(SIZE).build_ui_state(
@@ -11144,6 +11146,8 @@ fn toolbar_buttons_perform_their_actions() {
                 height: 38.0,
                 left: 70.0,
                 recording: state.recording,
+                title: None,
+                sidebar_hidden: 0.0,
             };
             if let Some(action) = title_bar::show(ui, bar, &state.tools, Platform::Mac) {
                 state.clicked.push(action);
@@ -11204,6 +11208,8 @@ fn a_narrow_toolbar_leaves_out_its_first_buttons() {
         height: 38.0,
         left: 70.0,
         recording: true,
+        title: None,
+        sidebar_hidden: 0.0,
     };
     let tools = ToolState {
         disabled: Vec::new(),
@@ -11228,6 +11234,82 @@ fn a_narrow_toolbar_leaves_out_its_first_buttons() {
     ] {
         if let Some(node) = harness.query_by_label(name) {
             assert!(node.rect().left() > sidebar.right(), "{name}");
+        }
+    }
+}
+
+/// The title bar names the recording while the sidebar, which names it too, is hidden, and
+/// only then; in a narrow window, shortened in the middle between the sidebar button and the
+/// buttons at the right, which come first, and left out where too little of it would fit.
+#[test]
+fn the_title_bar_names_the_recording_without_a_sidebar() {
+    use kymo::ui::title_bar::{self, TitleBar};
+    const NAME: &str = "sub-01_ses-01_task-rest_run-01_eeg.bdf";
+    let tools = ToolState {
+        disabled: Vec::new(),
+        on: Vec::new(),
+    };
+    let bar = |hidden: f32| TitleBar {
+        height: 38.0,
+        left: 70.0,
+        recording: true,
+        title: Some(NAME),
+        sidebar_hidden: hidden,
+    };
+    let mut harness = builder().with_size(SIZE).build_ui_state(
+        |ui, hidden: &mut f32| {
+            title_bar::show(ui, bar(*hidden), &tools, Platform::Mac);
+        },
+        1.0,
+    );
+    harness.run_steps(2);
+    let sidebar = harness.get_by_label("Sidebar").rect();
+    let title = harness.get_by_label(NAME).rect();
+    assert!(title.left() > sidebar.right(), "{title:?}");
+    assert!(
+        (title.center().y - sidebar.center().y).abs() < 1.0,
+        "{title:?}"
+    );
+    *harness.state_mut() = 0.0;
+    harness.run_steps(2);
+    assert!(harness.query_by_label(NAME).is_none());
+
+    for width in [600.0, 450.0] {
+        let mut harness = builder()
+            .with_size(egui::vec2(width, 200.0))
+            .build_ui(|ui| {
+                title_bar::show(ui, bar(1.0), &tools, Platform::Mac);
+            });
+        harness.run_steps(2);
+        assert!(harness.query_by_label(NAME).is_none(), "{width}");
+        let first = harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .chain(harness.query_all_by_role(egui::accesskit::Role::CheckBox))
+            .map(|node| node.rect())
+            .filter(|r| r.left() > 150.0)
+            .map(|r| r.left())
+            .fold(f32::INFINITY, f32::min);
+        let shortened = harness.query_by_label_contains("\u{2026}");
+        match shortened {
+            Some(node) => {
+                let rect = node.rect();
+                assert!(width > 500.0, "a title in {width}");
+                assert!(
+                    rect.right() < first,
+                    "{width}: {rect:?}, buttons from {first}"
+                );
+                let label = node
+                    .accesskit_node()
+                    .label()
+                    .or(node.accesskit_node().value())
+                    .unwrap_or_default()
+                    .to_string();
+                assert!(
+                    label.starts_with("sub-01") && label.ends_with("eeg.bdf"),
+                    "{label}"
+                );
+            }
+            None => assert!(width < 500.0, "no title in {width}"),
         }
     }
 }

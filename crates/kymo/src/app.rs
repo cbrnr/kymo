@@ -907,11 +907,16 @@ impl KymoApp {
             self.start.deselect();
         }
         // The toolbar unified with the title bar, its buttons as the menus have them now.
+        let name = self
+            .viewer()
+            .map(|viewer| file_name(&viewer.document().path));
         let toolbar = insets.map(|insets| {
             let bar = TitleBar {
                 height: insets.top,
                 left: insets.left,
                 recording: matches!(self.state, State::Ready(_)),
+                title: name.as_deref(),
+                sidebar_hidden: 0.0,
             };
             (bar, self.menu_state(&ctx))
         });
@@ -920,9 +925,13 @@ impl KymoApp {
         }
         let platform = self.keymap.platform();
         let mut toolbar_action = None;
-        let mut draw_toolbar = |ui: &mut Ui| {
+        let mut draw_toolbar = |ui: &mut Ui, sidebar_hidden: f32| {
             if let Some((bar, state)) = &toolbar {
-                toolbar_action = title_bar::show(ui, *bar, state, platform);
+                let bar = TitleBar {
+                    sidebar_hidden,
+                    ..*bar
+                };
+                toolbar_action = title_bar::show(ui, bar, state, platform);
             }
         };
         // Without a sidebar, the whole window is the main area, in its color.
@@ -957,14 +966,14 @@ impl KymoApp {
                 }
             }
             State::Empty => {
-                draw_toolbar(ui);
+                draw_toolbar(ui, 1.0);
                 central.show(ui, |ui| {
                     picked = self.start.show(ui, &self.options.recent, None, start_keys);
                 });
             }
             State::Loading(loading) => {
                 let text = format!("Opening {}…", loading.path().display());
-                draw_toolbar(ui);
+                draw_toolbar(ui, 1.0);
                 central.show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.horizontal_centered(|ui| {
@@ -975,7 +984,7 @@ impl KymoApp {
                 });
             }
             State::Failed { error, .. } => {
-                draw_toolbar(ui);
+                draw_toolbar(ui, 1.0);
                 central.show(ui, |ui| {
                     picked = self
                         .start

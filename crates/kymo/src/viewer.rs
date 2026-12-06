@@ -293,10 +293,11 @@ type RowValuesKey = (u64, u64, u64, u64);
 
 /// The toolbar at the window's top, unified with its title bar (macOS): [`Viewer::show`]
 /// draws it after the sidebar, which then reaches up to the window's top edge, its top
-/// `height` left free for the window buttons.
+/// `height` left free for the window buttons. `draw` gets how far the sidebar is hidden,
+/// from 0 (shown) to 1 (hidden), as it slides.
 pub struct TopBar<'a> {
     pub height: f32,
-    pub draw: &'a mut dyn FnMut(&mut Ui),
+    pub draw: &'a mut dyn FnMut(&mut Ui, f32),
 }
 
 /// What [`Viewer::show`]'s controls asked of the app.
@@ -1192,7 +1193,7 @@ impl Viewer {
             .min_size(SIDEBAR_MIN_WIDTH)
             .max_size((ui.available_width() * SIDEBAR_MAX_FRACTION).max(SIDEBAR_MIN_WIDTH));
         let open = sidebar && !self.sidebar_hiding && !hide;
-        show_sliding(ui, panel, "header", open, self.animations, |ui| {
+        let (_, shown) = show_sliding(ui, panel, "header", open, self.animations, |ui| {
             // Clear of the window buttons, level with the traces below the bar.
             if let Some(bar) = &top_bar {
                 ui.add_space(bar.height);
@@ -1241,7 +1242,7 @@ impl Viewer {
         // systems' own apps are.
         let content = theme::content_fill(ui.visuals());
         if let Some(bar) = &mut top_bar {
-            (bar.draw)(ui);
+            (bar.draw)(ui, 1.0 - shown);
         }
         let go_to = self.status_line_panel(ui, keymap, content);
         let minimap = egui::CentralPanel::default()
@@ -2891,7 +2892,7 @@ impl Drop for Viewer {
 
 /// Shows `panel` (made with `id_salt`) if `open`, sliding it in and out as rows move
 /// ([`motion::SECONDS`], eased the same way) when `animate`, at once otherwise; what is
-/// beside it follows. Only `open` decides: egui's own toggles (dragging the edge past the
+/// beside it follows. Also returns how far it is shown, from 0 to 1. Only `open` decides: egui's own toggles (dragging the edge past the
 /// narrowest, double-clicking it) are left out, as the sidebar hides only when dragged
 /// close to the window's edge.
 fn show_sliding<R>(
@@ -2901,18 +2902,19 @@ fn show_sliding<R>(
     open: bool,
     animate: bool,
     add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
+) -> (Option<R>, f32) {
     // egui slides the panel for the style's animation time, from where it was last; moved
     // on here first, in our time, the panel is where egui looks, as no time passes in
     // between (unless egui's time is 0, its animations off: then it is there at once).
     let seconds = if animate { motion::SECONDS as f32 } else { 0.0 };
     let id = ui.scope_id().with(id_salt).with("animation");
-    ui.ctx().animate_bool_with_time(id, open, seconds);
+    let shown = ui.ctx().animate_bool_with_time(id, open, seconds);
     let mut expanded = open;
-    panel
+    let inner = panel
         .drag_to_open(false)
         .show_collapsible(ui, &mut expanded, add_contents)
-        .map(|shown| shown.inner)
+        .map(|shown| shown.inner);
+    (inner, shown)
 }
 
 /// The viewer's tile service, borrowed on its own so other fields can be borrowed mutably
