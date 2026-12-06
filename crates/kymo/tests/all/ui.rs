@@ -11287,19 +11287,21 @@ fn toolbar<'h>(harness: &'h Harness<'_, KymoApp>) -> egui_kittest::Node<'h> {
 
 /// On Windows and Linux, the toolbar is a bar across the window under the menu bar, as tall
 /// as macOS's title bar; the sidebar and the traces begin under it. The sidebar button is
-/// at its left end, the others at its right.
+/// at its left end, the others after it, as toolbars are there.
 #[test]
 fn the_toolbar_spans_the_window_under_the_menu_bar() {
-    use kymo::ui::toolbar::{GAP, HEIGHT};
+    use kymo::ui::toolbar::{GAP, GROUP_GAP, HEIGHT};
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
-    // The bar's buttons on its middle, from the window's left to its right edge.
+    // The bar's buttons on its middle, from the window's left edge.
     let menu_bar = harness.get_by_label("File").rect();
     let sidebar = toolbar(&harness).get_by_label("Sidebar").rect();
+    let zoom_out = toolbar(&harness).get_by_label("Zoom Out").rect();
     let info = toolbar(&harness).get_by_label("Recording Info").rect();
     assert_eq!(sidebar.left(), GAP);
-    assert_eq!(info.right(), SIZE.x - GAP);
+    assert_eq!(zoom_out.left(), sidebar.right() + GROUP_GAP);
+    assert!(info.right() < SIZE.x / 2.0);
     assert_eq!(info.center().y, sidebar.center().y);
     let margin = (HEIGHT - sidebar.height()) / 2.0;
     // Below the menu bar's margin under its items and its line.
@@ -11347,7 +11349,7 @@ fn the_toolbar_acts_and_shows_only_the_sidebar_button_without_a_recording() {
     assert!(harness.state().viewer().is_none());
     let sidebar = toolbar(&harness).get_by_label("Sidebar");
     assert!(sidebar.accesskit_node().is_disabled());
-    for tool in kymo::ui::toolbar::TRAILING.iter().copied().flatten() {
+    for tool in kymo::ui::toolbar::GROUPS.iter().copied().flatten() {
         assert!(
             toolbar(&harness).query_by_label(tool.name).is_none(),
             "{}",
@@ -11356,10 +11358,10 @@ fn the_toolbar_acts_and_shows_only_the_sidebar_button_without_a_recording() {
     }
 }
 
-/// In a narrow window, the toolbar on Windows and Linux leaves out its first groups too,
-/// rather than drawing them over the sidebar button.
+/// In a narrow window, the toolbar on Windows and Linux leaves out its last groups, rather
+/// than drawing them past the window's edge.
 #[test]
-fn a_narrow_toolbar_panel_leaves_out_its_first_buttons() {
+fn a_narrow_toolbar_panel_leaves_out_its_last_buttons() {
     let tools = ToolState {
         disabled: Vec::new(),
         on: Vec::new(),
@@ -11371,15 +11373,16 @@ fn a_narrow_toolbar_panel_leaves_out_its_first_buttons() {
         });
     harness.run_steps(2);
     let sidebar = harness.get_by_label("Sidebar").rect();
-    let info = harness.get_by_label("Recording Info").rect();
-    // As far from the right edge as the sidebar button from the left.
-    assert_eq!(320.0 - info.right(), sidebar.left());
-    assert!(harness.query_by_label("Zoom In").is_none());
-    for name in ["Scale Down", "Auto Scale", "Edit Annotations", "Minimap"] {
-        assert!(
-            harness.get_by_label(name).rect().left() > sidebar.right(),
-            "{name}"
-        );
+    let zoom_out = harness.get_by_label("Zoom Out").rect();
+    assert_eq!(
+        zoom_out.left(),
+        sidebar.right() + kymo::ui::toolbar::GROUP_GAP
+    );
+    // No closer to the right edge than the sidebar button to the left one.
+    let last = harness.get_by_label("Auto Scale").rect();
+    assert!(320.0 - last.right() >= sidebar.left(), "{last:?}");
+    for name in ["Edit Annotations", "Minimap", "Recording Info"] {
+        assert!(harness.query_by_label(name).is_none(), "{name}");
     }
 }
 

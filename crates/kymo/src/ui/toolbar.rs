@@ -84,8 +84,10 @@ const fn tool(action: Action, icon: Icon, name: &'static str, toggle: bool) -> T
 /// The sidebar button, at the bar's left.
 pub const SIDEBAR: Tool = tool(Action::ToggleSidebar, Icon::Sidebar, "Sidebar", false);
 
-/// The buttons at the bar's right end, in groups, left to right; shown with a recording.
-pub const TRAILING: [&[Tool]; 4] = [
+/// The other buttons, in groups, left to right; shown with a recording. At the bar's right
+/// end on macOS, as in macOS's own apps; after the sidebar button elsewhere, as toolbars are
+/// there.
+pub const GROUPS: [&[Tool]; 4] = [
     &[
         tool(Action::ZoomOut, Icon::ZoomOut, "Zoom Out", false),
         tool(Action::ZoomIn, Icon::ZoomIn, "Zoom In", false),
@@ -121,7 +123,7 @@ fn groups_width(groups: &[&[Tool]], width: f32) -> f32 {
         + groups.len().saturating_sub(1) as f32 * GROUP_GAP
 }
 
-/// Draws the groups of [`TRAILING`] that fit between `left` and `right`, ending at `right`,
+/// Draws the groups of [`GROUPS`] that fit between `left` and `right`, ending at `right`,
 /// their buttons `size` large, `y` their top: the first groups are left out where they
 /// don't fit. The action of a clicked button, and where the buttons drawn begin (`right`
 /// without any).
@@ -135,18 +137,38 @@ pub fn trailing(
     platform: Platform,
 ) -> (Option<Action>, f32) {
     let room = right - left;
-    let first = (0..TRAILING.len())
-        .find(|&i| groups_width(&TRAILING[i..], size.x) <= room)
-        .unwrap_or(TRAILING.len());
-    let shown = &TRAILING[first..];
+    let first = (0..GROUPS.len())
+        .find(|&i| groups_width(&GROUPS[i..], size.x) <= room)
+        .unwrap_or(GROUPS.len());
+    let shown = &GROUPS[first..];
     let start = right - groups_width(shown, size.x);
     (groups(ui, shown, start, y, size, state, platform), start)
 }
 
+/// Draws the groups of [`GROUPS`] that fit between `left` and `right`, from `left`, their
+/// buttons `size` large, `y` their top: the last groups are left out where they don't fit.
+/// The action of a clicked button.
+pub fn leading(
+    ui: &mut Ui,
+    left: f32,
+    right: f32,
+    y: f32,
+    size: Vec2,
+    state: &dyn MenuState,
+    platform: Platform,
+) -> Option<Action> {
+    let room = right - left;
+    let count = (0..=GROUPS.len())
+        .rev()
+        .find(|&n| groups_width(&GROUPS[..n], size.x) <= room)
+        .unwrap_or(0);
+    groups(ui, &GROUPS[..count], left, y, size, state, platform)
+}
+
 /// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the
 /// window's top, under the menu bar, in the main area's color, a line under it, as tall
-/// as macOS's. The sidebar button at its left; with a `recording`, the other buttons at
-/// its right end. The action of a clicked button.
+/// as macOS's. The sidebar button at its left; with a `recording`, the other buttons after
+/// it. The action of a clicked button.
 pub fn panel(
     ui: &mut Ui,
     recording: bool,
@@ -172,8 +194,7 @@ pub fn panel(
                 button(ui, sidebar, &SIDEBAR, state, platform).then_some(SIDEBAR.action);
             if recording {
                 let left = sidebar.right() + GROUP_GAP;
-                let (action, _) =
-                    trailing(ui, left, rect.right() - GAP, y, BUTTON, state, platform);
+                let action = leading(ui, left, rect.right() - GAP, y, BUTTON, state, platform);
                 clicked = clicked.or(action);
             }
             clicked
