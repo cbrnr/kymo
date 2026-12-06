@@ -1145,7 +1145,7 @@ fn checked(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) -> bool {
 
 #[test]
 fn checkable_menu_items_show_a_checkbox_or_radio_button() {
-    // Show Sidebar on, Anti-Aliasing off (the settings' default).
+    // Show Sidebar on, Show Clock Time off (the settings' default).
     let file = TempFile::preset("bdf+c-small");
     let mut harness = screenshot_window(file.path());
     ready(&mut harness);
@@ -1161,16 +1161,13 @@ fn checkable_menu_items_show_a_checkbox_or_radio_button() {
         )
     };
     let (sidebar_role, sidebar, sidebar_rect) = item(&harness, "Show Sidebar");
-    let (antialias_role, antialias, antialias_rect) = item(&harness, "Anti-Aliasing");
+    let (clock_role, clock, clock_rect) = item(&harness, "Show Clock Time");
     use egui::accesskit::{Role, Toggled};
     assert_eq!(
         (sidebar_role, sidebar),
         (Role::CheckBox, Some(Toggled::True))
     );
-    assert_eq!(
-        (antialias_role, antialias),
-        (Role::CheckBox, Some(Toggled::False))
-    );
+    assert_eq!((clock_role, clock), (Role::CheckBox, Some(Toggled::False)));
 
     // Drawn as a box at the start, in the checkboxes' fill, and without the selection's
     // background, which marked them before.
@@ -1180,16 +1177,16 @@ fn checkable_menu_items_show_a_checkbox_or_radio_button() {
     let size = style.spacing.icon_width;
     let box_center = |r: egui::Rect| pixel(r.left() + 2.0 + size / 2.0, r.center().y);
     assert_eq!(
-        box_center(antialias_rect),
+        box_center(clock_rect),
         style.visuals.widgets.inactive.bg_fill.to_array()
     );
     let selection = style.visuals.selection.bg_fill.to_array();
-    for r in [sidebar_rect, antialias_rect] {
+    for r in [sidebar_rect, clock_rect] {
         assert_ne!(pixel(r.right() - 1.0, r.center().y), selection);
     }
     assert_eq!(
         pixel(sidebar_rect.right() - 1.0, sidebar_rect.center().y),
-        pixel(antialias_rect.right() - 1.0, antialias_rect.center().y)
+        pixel(clock_rect.right() - 1.0, clock_rect.center().y)
     );
 
     // The stim annotation rules exclude each other, so they are radio buttons, with the
@@ -4492,33 +4489,6 @@ fn text_is_in_the_system_font_where_there_is_one() {
     }
 }
 
-#[test]
-fn anti_aliasing_follows_the_menu_and_shortcut() {
-    let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
-    ready(&mut harness);
-    // Off by default.
-    assert!(!harness.state().settings().antialias);
-    assert!(!checked(&mut harness, "View", "Anti-Aliasing"));
-    choose(&mut harness, "View", "Anti-Aliasing");
-    assert!(harness.state().settings().antialias);
-    assert!(checked(&mut harness, "View", "Anti-Aliasing"));
-    choose(&mut harness, "View", "Anti-Aliasing");
-    assert!(!harness.state().settings().antialias);
-
-    // ⇧⌘A switches it too.
-    harness.key_press_modifiers(command() | Modifiers::SHIFT, Key::A);
-    harness.step();
-    assert!(harness.state().settings().antialias);
-
-    // A setting, so it can change without a recording.
-    harness.key_press_modifiers(command(), Key::W);
-    harness.step();
-    assert!(enabled(&mut harness, "View", "Anti-Aliasing"));
-    choose(&mut harness, "View", "Anti-Aliasing");
-    assert!(!harness.state().settings().antialias);
-}
-
 /// Each type's amplitude per channel spacing, in [`KINDS`] order.
 fn amplitudes(harness: &Harness<'_, KymoApp>) -> [f64; KINDS.len()] {
     let view = viewer(harness).view();
@@ -5447,14 +5417,14 @@ fn gpu_window(path: &Path, setup: egui_wgpu::WgpuSetup) -> Harness<'static, Kymo
         })
 }
 
-/// Turns anti-aliasing off, so every trace pixel has its color exactly (anti-aliased edges
-/// blend with the background and the annotations behind).
+/// Draws traces in whole pixels instead of anti-aliased, so every trace pixel has its color
+/// exactly (anti-aliased edges blend with the background and the annotations behind).
 fn whole_pixels(harness: &mut Harness<'_, KymoApp>) {
-    let settings = harness.state().settings().clone();
-    harness.state_mut().set_settings(Settings {
-        antialias: false,
-        ..settings
-    });
+    harness
+        .state_mut()
+        .viewer_mut()
+        .unwrap()
+        .set_antialias(false);
     harness.run_steps(2);
 }
 
@@ -5484,12 +5454,9 @@ fn anti_aliased_traces_blend_their_edges() {
             .collect::<std::collections::HashSet<_>>()
             .len()
     };
-    let off = colors(&mut harness);
-    let ctx = harness.ctx.clone();
-    harness.state_mut().perform(&ctx, Action::ToggleAntialias);
-    harness.run_steps(2);
-    assert!(harness.state().settings().antialias);
     let on = colors(&mut harness);
+    whole_pixels(&mut harness);
+    let off = colors(&mut harness);
     assert!(
         on >= off + 20,
         "{on} colors with anti-aliasing, {off} without"

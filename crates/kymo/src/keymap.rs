@@ -207,7 +207,6 @@ pub const BINDINGS: &[(Action, Chord)] = &[
     (Action::ScaleSelectedDown, Chord::shift_alt_cmd(Key::Minus)),
     (Action::AutoScale, Chord::cmd(Key::R)),
     (Action::DefaultScale, Chord::alt_cmd(Key::Num0)),
-    (Action::ToggleAntialias, Chord::shift_cmd(Key::A)),
     (Action::ToggleEditing, Chord::cmd(Key::E)),
     (Action::Undo, Chord::cmd(Key::Z)),
     (Action::Redo, Chord::shift_cmd(Key::Z)),

@@ -475,7 +475,7 @@ impl Viewer {
             means_pending: false,
             marks: Marks::default(),
             pointed: String::new(),
-            antialias: false,
+            antialias: true,
             trace_width: TraceWidth::default().points(),
             clock_time: false,
             show_scale_bars: true,
@@ -789,7 +789,8 @@ impl Viewer {
         self.animations = on;
     }
 
-    /// Whether traces are anti-aliased from the next frame on.
+    /// Whether traces are anti-aliased from the next frame on (they are by default; whole
+    /// pixels are for tests that check exact pixels).
     pub fn set_antialias(&mut self, on: bool) {
         self.antialias = on;
     }

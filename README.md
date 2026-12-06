@@ -98,7 +98,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 - Choose a light or dark theme, or follow the system setting; selections take the system's accent color.
 - Choose custom colors for channel types and annotations.
 - Choose how wide traces are drawn (**Settings → Traces**: Thin, Medium, or Thick) and whether changes such as hiding channels animate (**Settings → Animations**).
-- Show or hide the sidebar, status bar, scale bars, and minimap, and turn anti-aliasing on or off, in the **View** menu.
+- Show or hide the sidebar, status bar, scale bars, and minimap in the **View** menu.
 - Kymo uses native menus and standard keyboard shortcuts on each platform; **Help → Keyboard Shortcuts** (<kbd>⌘/</kbd>) lists them all, as does the [table below](#keyboard-shortcuts).
 - Settings are saved between sessions.
 - **Settings → Disk Cache** limits how much disk space the cached overviews take (5 GB by default, or **Unlimited**): beyond it, those of the recordings used longest ago are removed. **Session** keeps them only until Kymo quits. **Off** writes nothing to disk, for recordings that shouldn't leave traces on the computer: overviews are kept in memory instead, which then grows with the recording (about 10% of its size; Settings shows how much for the open one). It also shows how much space they take, and **Clear** removes them (they are rebuilt when a recording is opened again; settings stay).
@@ -224,7 +224,6 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile   # then open a new t
 | Open a recording | <kbd>⌘O</kbd> | <kbd>Ctrl+O</kbd> |
 | Close the recording | <kbd>⌘W</kbd> | <kbd>Ctrl+W</kbd> |
 | Recording info | <kbd>⌘I</kbd> | <kbd>Ctrl+I</kbd> |
-| Anti-aliasing (on or off) | <kbd>⇧⌘A</kbd> | <kbd>Ctrl+Shift+A</kbd> |
 | Settings | <kbd>⌘,</kbd> | <kbd>Ctrl+,</kbd> |
 | Keyboard shortcuts | <kbd>⌘/</kbd> | <kbd>Ctrl+/</kbd> |
 | Quit | <kbd>⌘Q</kbd> | <kbd>Ctrl+Q</kbd> |

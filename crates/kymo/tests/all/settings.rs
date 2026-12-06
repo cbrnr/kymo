@@ -43,7 +43,6 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.gpu_memory_mb, 256);
     assert_eq!(defaults.disk_cache_mb, 5120);
     assert_eq!(defaults.default_window_s, 20.0);
-    assert!(!defaults.antialias);
     assert_eq!(defaults.trace_width, TraceWidth::Medium);
     assert!(defaults.auto_scale_on_open);
     assert!(defaults.minimap && defaults.minimap_signals);
@@ -83,7 +82,6 @@ fn saved_settings_read_back() {
         gpu_memory_mb: 512,
         disk_cache_mb: 0,
         default_window_s: 7.5,
-        antialias: true,
         trace_width: TraceWidth::Thick,
         status_bar: false,
         scale_bars: false,
@@ -165,7 +163,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
         gpu_memory_mb: 128,
         disk_cache_mb: 1024,
         default_window_s: 5.0,
-        antialias: true,
         trace_width: TraceWidth::Thick,
         status_bar: false,
         scale_bars: false,
@@ -210,13 +207,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.default_window_s",
             Settings {
                 default_window_s: defaults.default_window_s,
-                ..saved.clone()
-            },
-        ),
-        (
-            "kymo.antialias",
-            Settings {
-                antialias: defaults.antialias,
                 ..saved.clone()
             },
         ),
@@ -318,7 +308,6 @@ fn values_out_of_range_are_clamped() {
         gpu_memory_mb: u32::MAX,
         disk_cache_mb: u32::MAX,
         default_window_s: 1e9,
-        antialias: false,
         trace_width: TraceWidth::Thin,
         status_bar: true,
         scale_bars: true,
@@ -658,6 +647,18 @@ fn the_old_system_font_setting_is_ignored_and_removed() {
     assert_eq!(loaded, Settings::default());
     loaded.save(&mut storage);
     assert!(!storage.0.contains_key("kymo.system_font"));
+}
+
+/// The Anti-Aliasing setting, gone since traces are always anti-aliased: a stored one
+/// changes nothing, and saving removes it.
+#[test]
+fn the_old_antialias_setting_is_ignored_and_removed() {
+    let mut storage = Memory::default();
+    storage.set_string("kymo.antialias", "false".into());
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded, Settings::default());
+    loaded.save(&mut storage);
+    assert!(!storage.0.contains_key("kymo.antialias"));
 }
 
 #[test]

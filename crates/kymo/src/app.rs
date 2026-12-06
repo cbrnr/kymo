@@ -352,8 +352,8 @@ impl KymoApp {
     }
 
     /// Changes the settings and applies them at once: the tile cache and GPU budgets (a
-    /// smaller one evicts), anti-aliasing, and the default window for ⌘0 and recordings
-    /// opened from now on; the theme from the next frame.
+    /// smaller one evicts) and the default window for ⌘0 and recordings opened from now
+    /// on; the theme from the next frame.
     pub fn set_settings(&mut self, settings: Settings) {
         let settings = settings.clamped();
         self.options.settings = settings.clone();
@@ -361,7 +361,6 @@ impl KymoApp {
         if let State::Ready(viewer) = &mut self.state {
             viewer.cache().set_budget(settings.tile_cache_bytes());
             viewer.set_default_span(settings.default_window_s);
-            viewer.set_antialias(settings.antialias);
             viewer.set_trace_width(settings.trace_width);
             viewer.set_animations(settings.animations);
             viewer.set_scale_bars(settings.scale_bars);
@@ -617,7 +616,6 @@ impl KymoApp {
             can_redo: viewer.is_some_and(|v| v.history().can_redo()),
             sidebar: self.show_sidebar,
             status_bar: self.options.settings.status_bar,
-            antialias: self.options.settings.antialias,
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
             clock_time: self.options.settings.clock_time,
@@ -660,6 +658,14 @@ impl KymoApp {
     /// The recording on screen, if there is one.
     pub fn viewer(&self) -> Option<&Viewer> {
         match &self.state {
+            State::Ready(viewer) => Some(viewer),
+            _ => None,
+        }
+    }
+
+    /// The recording on screen, if there is one, to change.
+    pub fn viewer_mut(&mut self) -> Option<&mut Viewer> {
+        match &mut self.state {
             State::Ready(viewer) => Some(viewer),
             _ => None,
         }
@@ -1078,10 +1084,6 @@ impl KymoApp {
             }),
             Action::ToggleClockTime => self.set_settings(Settings {
                 clock_time: !self.options.settings.clock_time,
-                ..self.options.settings.clone()
-            }),
-            Action::ToggleAntialias => self.set_settings(Settings {
-                antialias: !self.options.settings.antialias,
                 ..self.options.settings.clone()
             }),
             // In front too if it was open, behind Channel Types, which opens over it.
@@ -1747,7 +1749,6 @@ impl KymoApp {
                     self.options.settings.default_window_s,
                     self.stim_options,
                 );
-                viewer.set_antialias(self.options.settings.antialias);
                 viewer.set_trace_width(self.options.settings.trace_width);
                 viewer.set_animations(self.options.settings.animations);
                 viewer.set_scale_bars(self.options.settings.scale_bars);
@@ -1844,7 +1845,6 @@ struct AppMenuState {
     clock_time: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
-    antialias: bool,
     /// Whether the recording has stim channels, whose codes the rule annotates.
     stim: bool,
     /// Whether any annotations are shown, for Export Shown Annotations to write.
@@ -1893,7 +1893,6 @@ impl MenuState for AppMenuState {
             Action::ToggleMinimap => Some(self.minimap),
             // Off where it can't apply.
             Action::ToggleClockTime => Some(self.clock_time && self.start_time),
-            Action::ToggleAntialias => Some(self.antialias),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }

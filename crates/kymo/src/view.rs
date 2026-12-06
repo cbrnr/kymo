@@ -714,7 +714,6 @@ impl ViewState {
             | Action::ToggleScaleBars
             | Action::ToggleMinimap
             | Action::ToggleClockTime
-            | Action::ToggleAntialias
             | Action::AutoScale
             | Action::StimEveryChange
             | Action::StimFromZero

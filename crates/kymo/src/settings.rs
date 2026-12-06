@@ -34,7 +34,9 @@ const TILE_CACHE_KEY: &str = "kymo.tile_cache_mb";
 const GPU_MEMORY_KEY: &str = "kymo.gpu_memory_mb";
 const DISK_CACHE_KEY: &str = "kymo.disk_cache_mb";
 const DEFAULT_WINDOW_KEY: &str = "kymo.default_window_s";
-const ANTIALIAS_KEY: &str = "kymo.antialias";
+/// Where the Anti-Aliasing setting was kept, before traces were always anti-aliased; removed
+/// on save.
+const OLD_ANTIALIAS_KEY: &str = "kymo.antialias";
 const TRACE_WIDTH_KEY: &str = "kymo.trace_width";
 const SCALE_BARS_KEY: &str = "kymo.scale_bars";
 const MINIMAP_KEY: &str = "kymo.minimap";
@@ -178,8 +180,6 @@ pub struct Settings {
     pub disk_cache_mb: u32,
     /// Seconds shown when a recording opens and after Default Window (⌘0).
     pub default_window_s: f64,
-    /// Whether traces are anti-aliased.
-    pub antialias: bool,
     /// How wide traces are drawn.
     pub trace_width: TraceWidth,
     /// Whether the status line is shown below the traces.
@@ -217,7 +217,6 @@ impl Default for Settings {
             gpu_memory_mb: (DEFAULT_GPU_BUDGET >> 20) as u32,
             disk_cache_mb: 5120,
             default_window_s: DEFAULT_SPAN,
-            antialias: false,
             trace_width: TraceWidth::default(),
             status_bar: true,
             scale_bars: true,
@@ -253,9 +252,6 @@ impl Settings {
             default_window_s: get(DEFAULT_WINDOW_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.default_window_s),
-            antialias: get(ANTIALIAS_KEY)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(defaults.antialias),
             trace_width: get(TRACE_WIDTH_KEY)
                 .and_then(|v| TraceWidth::parse(&v))
                 .unwrap_or(defaults.trace_width),
@@ -303,7 +299,7 @@ impl Settings {
         storage.set_string(GPU_MEMORY_KEY, self.gpu_memory_mb.to_string());
         storage.set_string(DISK_CACHE_KEY, self.disk_cache_mb.to_string());
         storage.set_string(DEFAULT_WINDOW_KEY, self.default_window_s.to_string());
-        storage.set_string(ANTIALIAS_KEY, self.antialias.to_string());
+        storage.remove_string(OLD_ANTIALIAS_KEY);
         storage.set_string(TRACE_WIDTH_KEY, self.trace_width.key().to_owned());
         storage.set_string(STATUS_BAR_KEY, self.status_bar.to_string());
         storage.set_string(SCALE_BARS_KEY, self.scale_bars.to_string());
@@ -343,7 +339,6 @@ impl Settings {
                 mb => nearest(mb, &DISK_CACHE_MB[2..DISK_CACHE_MB.len() - 1]),
             },
             default_window_s: seconds.clamp(*DEFAULT_WINDOW_S.start(), *DEFAULT_WINDOW_S.end()),
-            antialias: self.antialias,
             trace_width: self.trace_width,
             status_bar: self.status_bar,
             scale_bars: self.scale_bars,
