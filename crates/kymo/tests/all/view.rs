@@ -1621,3 +1621,32 @@ fn channels_scaled_alone_take_their_time_alone() {
         before[3] / SCALE_STEP
     ));
 }
+
+#[test]
+fn row_actions_are_jumps_the_rows_slide_in() {
+    let (_, mut view) = state();
+    // 32 rows, 20 on screen.
+    for action in [
+        Action::LastChannels,
+        Action::ChannelUp,
+        Action::ChannelPageUp,
+        Action::ChannelDown,
+        Action::FirstChannels,
+        Action::ChannelPageDown,
+        Action::MoreChannels,
+        Action::FewerChannels,
+    ] {
+        let jumps = view.jumps();
+        act(&mut view, action);
+        assert_eq!(view.jumps(), jumps + 1, "{action:?}");
+    }
+    // Not where the rows stay.
+    act(&mut view, Action::FirstChannels);
+    let jumps = view.jumps();
+    act(&mut view, Action::FirstChannels);
+    act(&mut view, Action::ChannelUp);
+    assert_eq!(view.jumps(), jumps);
+    // Nor scrolling, which follows the pointer.
+    view.scroll_points(-30.0, 400.0);
+    assert_eq!(view.jumps(), jumps);
+}

@@ -5,7 +5,7 @@
 - Add toolbar buttons for zooming, scaling, editing annotations, the minimap and recording info to the title bar on macOS, which also shows the recording's name while the sidebar is hidden ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
-- Animate zooming, scaling and moving through the recording with keys, menus and buttons, unless animations are off ([#77](https://github.com/cbrnr/kymo/pull/77) by [Clemens Brunner](https://github.com/cbrnr)).
+- Animate zooming, scaling, showing more or fewer channels, and moving through the recording and the channels with keys, menus and buttons, unless animations are off ([#77](https://github.com/cbrnr/kymo/pull/77) by [Clemens Brunner](https://github.com/cbrnr)).
 - Raise the window's minimum size to 640 × 480 ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 - Slide the sidebar in and out when showing or hiding it, unless animations are off ([#69](https://github.com/cbrnr/kymo/pull/69) by [Clemens Brunner](https://github.com/cbrnr)).
 - Remove the Clear button from the start screen; File → Open Recent → Clear Menu still clears the list ([#72](https://github.com/cbrnr/kymo/pull/72) by [Clemens Brunner](https://github.com/cbrnr)).

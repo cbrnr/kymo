@@ -4585,7 +4585,9 @@ fn auto_scale_waits_for_the_windows_tiles() {
     }
     let defaults = amplitudes(&harness);
     // The whole recording, from the pyramid's top levels, which the build makes last; Fit
-    // and Auto Scale in one frame, so the tiles can't arrive between them.
+    // and Auto Scale in one frame, so the tiles can't arrive between them. At once: zooming
+    // out, the window would show others first.
+    set_animations(&mut harness, false);
     let input = harness.input_mut();
     for key in [Key::Num9, Key::R] {
         input.events.push(egui::Event::Key {
@@ -11050,8 +11052,6 @@ fn zooming_and_scaling_take_a_moment_unless_animations_are_off() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_with_short_frames(file.path());
     ready(&mut harness);
-    // Until Auto Scale on opening has scaled the traces.
-    harness.run_steps(30);
     let ctx = harness.ctx.clone();
     let shown = |h: &Harness<'_, KymoApp>| {
         let view = viewer(h).view();

@@ -187,7 +187,7 @@ pub struct ViewState {
     top: f64,
     /// Rows on screen as last chosen; fewer while fewer channels are shown.
     rows: usize,
-    /// Counts the jumps to a channel's row (see [`jumps`](Self::jumps)).
+    /// Counts the moves of the rows they may slide in (see [`jumps`](Self::jumps)).
     jumps: u64,
     /// Amplitude per channel spacing (SI units) of the scale groups Auto Scale fitted, before
     /// `scale`; the others have their defaults ([`group_default`]).
@@ -360,6 +360,11 @@ impl ViewState {
         if arrived {
             self.transition = None;
         }
+        self.transition.is_some()
+    }
+
+    /// Whether a change is on its way (see [`advance`](Self::advance)).
+    pub fn changing(&self) -> bool {
         self.transition.is_some()
     }
 
@@ -881,20 +886,21 @@ impl ViewState {
                 self.span = self.duration;
                 self.clamp();
             }
-            // Row steps land on whole rows, also after smooth scrolling.
-            Action::ChannelUp => self.set_top((self.top - 1.0).ceil()),
-            Action::ChannelDown => self.set_top((self.top + 1.0).floor()),
-            Action::ChannelPageUp => self.set_top((self.top - rows).ceil()),
-            Action::ChannelPageDown => self.set_top((self.top + rows).floor()),
-            Action::FirstChannels => self.set_top(0.0),
-            Action::LastChannels => self.set_top(f64::INFINITY),
+            // Row steps land on whole rows, also after smooth scrolling. Rows slide to
+            // where row actions take them, as after a jump to a channel.
+            Action::ChannelUp => self.jump_to((self.top - 1.0).ceil()),
+            Action::ChannelDown => self.jump_to((self.top + 1.0).floor()),
+            Action::ChannelPageUp => self.jump_to((self.top - rows).ceil()),
+            Action::ChannelPageDown => self.jump_to((self.top + rows).floor()),
+            Action::FirstChannels => self.jump_to(0.0),
+            Action::LastChannels => self.jump_to(f64::INFINITY),
             Action::MoreChannels => {
                 let more = (rows * ROWS_STEP).round() as usize;
-                self.set_rows(more.max(self.rows() + 1));
+                self.jump(|view| view.set_rows(more.max(view.rows() + 1)));
             }
             Action::FewerChannels => {
                 let fewer = (rows / ROWS_STEP).round() as usize;
-                self.set_rows(fewer.min(self.rows().saturating_sub(1)));
+                self.jump(|view| view.set_rows(fewer.min(view.rows().saturating_sub(1))));
             }
             Action::ScaleUp => self.scale(SCALE_STEP),
             Action::ScaleDown => self.scale(1.0 / SCALE_STEP),
@@ -1157,17 +1163,24 @@ impl ViewState {
         true
     }
 
-    /// How many times [`scroll_to`](Self::scroll_to) and [`reveal`](Self::reveal) moved
-    /// the rows: jumps to a channel, which rows may move to smoothly, as they don't follow
-    /// the pointer.
+    /// How many times the rows moved in ways they may slide in, as they don't follow the
+    /// pointer: jumps to a channel ([`scroll_to`](Self::scroll_to),
+    /// [`reveal`](Self::reveal)), and the row actions ([`apply`](Self::apply): a row or a
+    /// screen up or down, to the first or last rows, more or fewer rows).
     pub fn jumps(&self) -> u64 {
         self.jumps
     }
 
     fn jump_to(&mut self, top: f64) {
-        let before = self.top;
-        self.set_top(top);
-        if self.top != before {
+        self.jump(|view| view.set_top(top));
+    }
+
+    /// Makes `change` to the rows a jump (see [`jumps`](Self::jumps)) if the rows on screen
+    /// moved or changed in number.
+    fn jump(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = (self.top, self.rows());
+        change(self);
+        if (self.top, self.rows()) != before {
             self.jumps += 1;
         }
     }

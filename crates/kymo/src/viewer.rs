@@ -756,10 +756,11 @@ impl Viewer {
         self.layout.is_some() && self.missing == 0
     }
 
-    /// Whether the last frame was final: every tile it wanted, and each row centered on
-    /// its baseline (see [`Viewer::baseline`]).
+    /// Whether the last frame was final: every tile it wanted, each row centered on its
+    /// baseline (see [`Viewer::baseline`]), and the window and the amplitudes where the
+    /// last changes sent them.
     pub fn settled(&self) -> bool {
-        self.complete() && !self.means_pending
+        self.complete() && !self.means_pending && !self.view.changing()
     }
 
     /// The layout of the last frame, once there was one with room for traces.
