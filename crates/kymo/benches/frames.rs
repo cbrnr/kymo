@@ -99,6 +99,10 @@ fn main() {
             TraceWidth::Medium
         },
         minimap: args.iter().any(|a| a == "--minimap"),
+        // A step goes on once its view is complete, often before an animation would have
+        // arrived; each Zoom Out would then start again from where the window is drawn, and
+        // the whole recording would take thousands of steps to show.
+        animations: false,
         ..Settings::default()
     };
     let files: Vec<PathBuf> = args
