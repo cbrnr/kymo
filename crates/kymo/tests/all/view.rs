@@ -1042,7 +1042,7 @@ fn set_amplitudes_takes_only_positive_finite_ones() {
         (ChannelKind::SEEG, 3e-6),
     ]
     .map(|(kind, amplitude)| (ScaleGroup::Shared(kind, volts()), amplitude));
-    view.set_amplitudes(amplitudes.into_iter().collect());
+    view.set_amplitudes(amplitudes.into_iter().collect(), true);
     for (i, kind) in KINDS.into_iter().enumerate() {
         let want = if kind == ChannelKind::SEEG {
             3e-6
@@ -1054,7 +1054,7 @@ fn set_amplitudes_takes_only_positive_finite_ones() {
     // Scaled up or down first, a fitted amplitude is still the one given.
     view.apply(Action::ScaleUp);
     let fitted = [(ScaleGroup::Shared(ChannelKind::EEG, volts()), 4e-6)];
-    view.set_amplitudes(fitted.into_iter().collect());
+    view.set_amplitudes(fitted.into_iter().collect(), true);
     assert!((view.amplitude(&ChannelKind::EEG) - 4e-6).abs() < 1e-18);
 }
 
@@ -1111,13 +1111,14 @@ fn a_channel_scaled_alone_leaves_its_group() {
     ));
     assert!(view.scaled_alone(ChannelId(3)));
     // Fitting its group leaves it alone; fitting it changes only it.
-    view.set_amplitudes([(eeg.clone(), 40e-6)].into_iter().collect());
+    view.set_amplitudes([(eeg.clone(), 40e-6)].into_iter().collect(), true);
     assert!(close(view.channel_amplitude(ChannelId(4)), 40.0));
     assert!(!close(view.channel_amplitude(ChannelId(3)), 40.0));
     view.set_amplitudes(
         [(ScaleGroup::Channel(ChannelId(3)), 5e-6)]
             .into_iter()
             .collect(),
+        true,
     );
     assert!(close(view.channel_amplitude(ChannelId(3)), 5.0));
     assert!(close(view.channel_amplitude(ChannelId(4)), 40.0));
@@ -1605,7 +1606,7 @@ fn channels_scaled_alone_take_their_time_alone() {
     }
     // Fitted amplitudes too.
     let eeg = ScaleGroup::Shared(ChannelKind::EEG, UnitKey::Quantity(Quantity::Voltage));
-    view.set_amplitudes([(eeg, 1e-3)].into_iter().collect());
+    view.set_amplitudes([(eeg, 1e-3)].into_iter().collect(), true);
     assert_eq!(amplitudes(&rec, &view), midway);
     view.advance(1.0, SECONDS);
     view.advance(1.0 + SECONDS / 2.0, SECONDS);

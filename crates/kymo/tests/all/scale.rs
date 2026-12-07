@@ -537,14 +537,14 @@ fn only_channels_of_a_type_and_quantity_share_an_amplitude() {
     let got = fitted(&fx, &view, 1000);
     // Scaling up and back to the defaults applies to every group, fitted or not.
     let mut scaled = view.clone();
-    scaled.set_amplitudes(got.clone());
+    scaled.set_amplitudes(got.clone(), true);
     let fitted_hr = scaled.channel_amplitude(ChannelId(3));
     assert!((fitted_hr - 70.0).abs() <= 0.05 * 70.0, "{fitted_hr}");
     scaled.apply(Action::ScaleUp);
     for c in 0..6 {
         let before = {
             let mut v = view.clone();
-            v.set_amplitudes(got.clone());
+            v.set_amplitudes(got.clone(), true);
             v.channel_amplitude(ChannelId(c))
         };
         let after = scaled.channel_amplitude(ChannelId(c));
@@ -600,7 +600,7 @@ fn a_channel_scaled_alone_is_fitted_alone() {
     assert!((19e-6..=21e-6).contains(&eeg), "EEG {eeg}");
     let own = got[&ScaleGroup::Channel(ChannelId(2))];
     assert!((19e-6..=21e-6).contains(&own), "EEG 2 {own}");
-    view.set_amplitudes(got);
+    view.set_amplitudes(got, true);
     assert!((view.channel_amplitude(ChannelId(2)) - own * 1e6).abs() < 1e-9);
     assert!(view.scaled_alone(ChannelId(2)));
     // Default Scale returns it to its type's default.

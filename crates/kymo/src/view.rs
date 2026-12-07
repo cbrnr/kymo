@@ -609,16 +609,21 @@ impl ViewState {
     }
 
     /// Sets the amplitude per channel spacing (SI units) of each scale group given; the
-    /// others, and values that aren't positive and finite, stay as they are. The traces
-    /// take their time to get there (see [`advance`](Self::advance)).
-    pub fn set_amplitudes(&mut self, amplitudes: HashMap<ScaleGroup, f64>) {
-        self.animated(|view| {
+    /// others, and values that aren't positive and finite, stay as they are. If `animate`,
+    /// the traces take their time to get there (see [`advance`](Self::advance)).
+    pub fn set_amplitudes(&mut self, amplitudes: HashMap<ScaleGroup, f64>, animate: bool) {
+        let change = |view: &mut Self| {
             for (group, amplitude) in amplitudes {
                 if amplitude.is_finite() && amplitude > 0.0 {
                     view.fitted.insert(group, amplitude / view.scale);
                 }
             }
-        });
+        };
+        if animate {
+            self.animated(change);
+        } else {
+            self.at_once(change);
+        }
     }
 
     /// The channel's type (misc for a channel not in the recording).

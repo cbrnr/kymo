@@ -253,7 +253,7 @@ fn a_bar_of_millivolts_says_so() {
     assert_eq!(reading_unit(&rec, &view, status), (String::new(), 1.0));
     let volts = UnitKey::Quantity(kymo_core::Quantity::Voltage);
     let eeg = ScaleGroup::Shared(ChannelKind::EEG, volts);
-    view.set_amplitudes([(eeg, 2e-3)].into_iter().collect());
+    view.set_amplitudes([(eeg, 2e-3)].into_iter().collect(), true);
     let bar = scale_bars(&rec, &view).into_iter().next().unwrap();
     assert_eq!((bar.value, bar.unit.as_str()), (2.0, "mV"));
     assert_eq!(bar.label(), "2 mV");

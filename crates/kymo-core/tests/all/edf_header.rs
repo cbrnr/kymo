@@ -227,6 +227,24 @@ fn a_channel_without_a_prefix_is_eeg_only_in_volts() {
     assert_eq!(kinds, [Misc, Eeg, ChannelKind::named("Temp"), Misc, Eeg]);
 }
 
+/// BioSemi's external electrodes (EXG and a number) are Misc, in volts too; other labels
+/// starting with EXG are not.
+#[test]
+fn biosemi_external_electrodes_are_misc() {
+    let s = spec(Format::Bdf);
+    let mut bytes = generated(&s);
+    let ns = s.signal_count();
+    let labels: [&[u8]; 5] = [b"EXG1", b"exg8", b"EXG12", b"EXG", b"EXGA"];
+    for (i, label) in labels.iter().enumerate() {
+        set_signal(&mut bytes, ns, 0, i, label);
+        set_signal(&mut bytes, ns, 2, i, b"uV");
+    }
+    let h = parse(&bytes).header;
+    let kinds: Vec<ChannelKind> = h.channels.iter().map(|c| c.kind.clone()).collect();
+    use crate::kinds::*;
+    assert_eq!(kinds, [Misc, Misc, Misc, Eeg, Eeg]);
+}
+
 #[test]
 fn unknown_record_count_is_taken_from_the_file_size() {
     let mut bytes = generated(&spec(Format::EdfPlusC));

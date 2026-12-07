@@ -372,11 +372,12 @@ fn usable_records(
 
 /// Channel type from the label's type prefix ("EEG Fpz-Cz", "SaO2 finger"): EDF+'s (EEG, ECG,
 /// EOG, ERG, EMG, MCG, EP, Temp, Resp, SaO2, Light, Sound, Event) and MNE's others (EKG,
-/// sEEG, ECoG, DBS, Bio, Misc, Stim), in any case, and BioSemi's status channel. A magnetic
-/// unit makes a MEG channel whatever the label (T: magnetometer, T/m: gradiometer). Anything
-/// else is EEG if its unit is a voltage and Misc otherwise (a pulse in BPM, a saturation in
-/// %, an accelerometer in G, a channel without a unit), as BrainVision's and EEGLAB's
-/// channels are; MNE makes them all EEG.
+/// sEEG, ECoG, DBS, Bio, Misc, Stim), in any case, and BioSemi's status channel and external
+/// electrodes (EXG and a number, EXG1 to EXG8 on the ActiveTwo: Misc, as they may record
+/// anything, from EOG to a reference). A magnetic unit makes a MEG channel whatever the
+/// label (T: magnetometer, T/m: gradiometer). Anything else is EEG if its unit is a voltage
+/// and Misc otherwise (a pulse in BPM, a saturation in %, an accelerometer in G, a channel
+/// without a unit), as BrainVision's and EEGLAB's channels are; MNE makes them all EEG.
 ///
 /// TODO(later): also recognize the type prefix without a space ("EOG-L", "EMG_chin",
 /// "ECGII"), and decide whether the channel name keeps the full label or drops the prefix
@@ -390,6 +391,12 @@ pub(crate) fn kind(label: &str, unit: &Unit) -> ChannelKind {
     let upper = label.trim().to_ascii_uppercase();
     if upper == "STATUS" || upper == "TRIGGER" {
         return ChannelKind::STIM;
+    }
+    if upper
+        .strip_prefix("EXG")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return ChannelKind::MISC;
     }
     match upper.split(' ').next() {
         Some(

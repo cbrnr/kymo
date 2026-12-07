@@ -96,10 +96,6 @@ pub fn settings_window(
                             .labelled_by(label.id);
                             ui.end_row();
                             hint(ui, "Seconds shown when a recording opens.");
-                            ui.label("Scale");
-                            ui.checkbox(&mut settings.auto_scale_on_open, "Automatic on Opening");
-                            ui.end_row();
-                            hint(ui, "Fit the amplitudes to the first window of a recording.");
                             ui.label("Minimap");
                             ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS);
                             ui.end_row();
