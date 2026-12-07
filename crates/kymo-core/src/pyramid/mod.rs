@@ -2,7 +2,7 @@
 //!
 //! Level `L ≥ 1` holds the minimum and maximum of every bucket of `32 · 4^(L-1)` samples,
 //! in the grid's native type, over present samples only: gaps never count, and a bucket that
-//! lies entirely in a gap keeps the empty sentinel (`min > max`, see [`Sample::EMPTY_MIN`]).
+//! lies entirely in a gap keeps the empty sentinel (`min > max`).
 //! Levels are stored as tiles of the fixed grid ([`crate::tile`]), all channels of the grid
 //! together, so one read serves a whole screen of channels.
 //!
@@ -13,8 +13,6 @@
 //! never change a minimum or maximum either, as the renderer skips them.
 //!
 //! The same pass records the value changes of the grid's stim channels ([`crate::stim`]).
-//!
-//! [`Sample::EMPTY_MIN`]: crate::Sample::EMPTY_MIN
 
 mod build;
 mod mean;
@@ -24,7 +22,7 @@ mod spread;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 pub use build::PyramidBuilder;
 pub use sidecar::{Sidecar, SidecarError, pyramid_bytes};
@@ -34,7 +32,7 @@ use crate::stim::{Change, StimChanges};
 use crate::tile::{
     CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileData, TileKey, max_level,
 };
-use crate::{ChannelId, ChannelKind, Grid, GridId, ReadError, Recording};
+use crate::{ChannelId, ChannelKind, Grid, GridId, ReadError, Recording, lock};
 
 /// Where a pyramid is kept. A builder writes into it while any number of [`Pyramid`]s read
 /// from it, possibly on other threads.
@@ -111,12 +109,12 @@ impl MemStorage {
 
 impl PyramidStorage for MemStorage {
     fn put_tile(&self, level: Level, time: u64, data: TileData) {
-        let mut tiles = self.tiles.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut tiles = lock(&self.tiles);
         tiles.insert((level, time), data);
     }
 
     fn put_sums(&self, block: u64, sums: &[BlockSum]) {
-        let mut all = self.sums.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = lock(&self.sums);
         let block = block as usize;
         if all.len() <= block {
             all.resize(block + 1, None);
@@ -139,24 +137,24 @@ impl PyramidStorage for MemStorage {
         rows: Range<usize>,
         len: usize,
     ) -> Option<TileData> {
-        let tiles = self.tiles.lock().unwrap_or_else(PoisonError::into_inner);
-        let data = tiles.get(&(level, time))?.as_slice();
+        let tiles = lock(&self.tiles);
+        let data = tiles.get(&(level, time))?;
         let range = rows.start * len * 2..rows.end * len * 2;
-        (range.end <= data.len()).then(|| data.to_data(range))
+        (range.end <= data.len()).then(|| data.slice(range))
     }
 
     fn sum(&self, block: u64, row: usize) -> Option<BlockSum> {
-        let sums = self.sums.lock().unwrap_or_else(PoisonError::into_inner);
+        let sums = lock(&self.sums);
         sums.get(block as usize)?.as_ref()?.get(row).copied()
     }
 
     fn put_changes(&self, row: usize, changes: &[Change]) {
-        let mut all = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = lock(&self.changes);
         all.entry(row).or_default().extend_from_slice(changes);
     }
 
     fn changes(&self, row: usize) -> Vec<Change> {
-        let all = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = lock(&self.changes);
         all.get(&row).cloned().unwrap_or_default()
     }
 }

@@ -9,9 +9,9 @@
 use std::ops::Range;
 
 use super::Pyramid;
-use crate::sample::NativeSample;
+use crate::sample::Sample;
 use crate::tile::{
-    CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TileKey, TileSlice,
+    CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TileData, TileKey,
     compute_raw,
 };
 use crate::{ChannelId, Grid, Recording, TileError, Timebase};
@@ -70,19 +70,19 @@ impl Spread {
             if top == Level::RAW {
                 let tile = compute_raw(recording, key)?;
                 let valid = tile.valid();
-                match tile.data().as_slice() {
-                    TileSlice::I16(d) => raw_ranges(d, tile.len(), valid, rows),
-                    TileSlice::I32(d) => raw_ranges(d, tile.len(), valid, rows),
-                    TileSlice::F32(d) => raw_ranges(d, tile.len(), valid, rows),
+                match tile.data() {
+                    TileData::I16(d) => raw_ranges(d, tile.len(), valid, rows),
+                    TileData::I32(d) => raw_ranges(d, tile.len(), valid, rows),
+                    TileData::F32(d) => raw_ranges(d, tile.len(), valid, rows),
                 }
             } else {
                 let Some(tile) = pyramid.tile(key) else {
                     return Ok(None);
                 };
-                match tile.data().as_slice() {
-                    TileSlice::I16(d) => level_ranges(d, rows),
-                    TileSlice::I32(d) => level_ranges(d, rows),
-                    TileSlice::F32(d) => level_ranges(d, rows),
+                match tile.data() {
+                    TileData::I16(d) => level_ranges(d, rows),
+                    TileData::I32(d) => level_ranges(d, rows),
+                    TileData::F32(d) => level_ranges(d, rows),
                 }
             }
         }
@@ -154,7 +154,7 @@ fn column_span(time: &Range<f64>, duration: f64, width: u32) -> Range<usize> {
 
 /// The ranges of a level tile's (min, max) pairs into `rows`, a channel's buckets each;
 /// an empty bucket (`min > max`) stays NaN.
-fn level_ranges<T: NativeSample>(pairs: &[T], rows: &mut [f32]) {
+fn level_ranges<T: Sample>(pairs: &[T], rows: &mut [f32]) {
     for (pair, out) in pairs.as_chunks::<2>().0.iter().zip(rows) {
         if pair[0] <= pair[1] {
             *out = (pair[1].to_f64() - pair[0].to_f64()) as f32;
@@ -164,7 +164,7 @@ fn level_ranges<T: NativeSample>(pairs: &[T], rows: &mut [f32]) {
 
 /// The ranges of a raw tile's samples, `len` per channel with `valid` present, in buckets of
 /// [`LEVEL1_BUCKET`] into `rows`; missing samples left out.
-fn raw_ranges<T: NativeSample>(samples: &[T], len: usize, valid: &[Range<u32>], rows: &mut [f32]) {
+fn raw_ranges<T: Sample>(samples: &[T], len: usize, valid: &[Range<u32>], rows: &mut [f32]) {
     if len == 0 {
         return;
     }

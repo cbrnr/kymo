@@ -511,17 +511,6 @@ impl Channel {
         }
     }
 
-    /// The unit of the values shown from this channel's tiles: [`unit`](Self::unit)'s
-    /// label, or none for stim channels, whose tiles hold codes (BioSemi files call the unit
-    /// of their Status channel "Boolean").
-    pub fn tile_unit(&self) -> &str {
-        if self.kind == ChannelKind::STIM {
-            ""
-        } else {
-            &self.unit.label
-        }
-    }
-
     /// A channel of kind `Misc` with unit gain, zero offset and empty metadata.
     pub fn new(name: impl Into<String>, grid: GridId) -> Self {
         Channel {

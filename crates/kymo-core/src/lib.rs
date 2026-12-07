@@ -26,6 +26,7 @@ mod sample;
 pub mod service;
 pub mod stim;
 pub mod tile;
+mod time_zone;
 mod timetable;
 pub mod xdf;
 
@@ -40,7 +41,8 @@ pub use error::{AnnotationError, ModelError, OpenError, ReadError, TileError};
 pub use grid::{Grid, GridId, Piece, RegularRun, Timebase};
 pub use open::{open, open_with};
 pub use recording::{BlockReader, Header, Opened, Recording, Stream, StreamContent};
-pub use sample::{Sample, SampleType, SamplesMut};
+pub(crate) use sample::Sample;
+pub use sample::{SampleType, SamplesMut};
 pub use timetable::{TimeTable, TimeTableError, TimeTableWriter};
 
 /// Locks `mutex`, poisoned or not: every critical section in this crate leaves its state

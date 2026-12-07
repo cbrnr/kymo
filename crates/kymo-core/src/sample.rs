@@ -54,17 +54,10 @@ impl SamplesMut<'_> {
     }
 }
 
-mod sealed {
-    pub trait Sealed {}
-    impl Sealed for i16 {}
-    impl Sealed for i32 {}
-    impl Sealed for f32 {}
-}
-
-/// A native sample type (`i16`, `i32` or `f32`).
-///
-/// Lets pyramid and tile code be generic and dispatch on [`SampleType`] once at the top.
-pub trait Sample: sealed::Sealed + Copy + Default + PartialOrd + Send + Sync + 'static {
+/// A native sample type (`i16`, `i32` or `f32`): what pyramid, tile and reader code needs of
+/// each, one implementation per type so that the build's kernels vectorize. Generic code
+/// dispatches on [`SampleType`] once at the top.
+pub(crate) trait Sample: Copy + Default + PartialOrd + Send + Sync + 'static {
     const TYPE: SampleType;
     /// Initial minimum of a bucket. An empty bucket keeps `min > max`.
     const EMPTY_MIN: Self;
@@ -72,46 +65,10 @@ pub trait Sample: sealed::Sealed + Copy + Default + PartialOrd + Send + Sync + '
     const EMPTY_MAX: Self;
 
     fn to_f64(self) -> f64;
-
+    /// `v` cast to this type (saturating, truncating toward zero for integers).
+    fn from_f64(v: f64) -> Self;
     /// Wraps a typed slice as a [`SamplesMut`].
     fn as_samples_mut(buf: &mut [Self]) -> SamplesMut<'_>;
-
-    /// The typed slice inside `samples`, or `None` if it holds a different type.
-    fn from_samples_mut(samples: SamplesMut<'_>) -> Option<&mut [Self]>;
-}
-
-macro_rules! impl_sample {
-    ($t:ty, $variant:ident, $empty_min:expr, $empty_max:expr) => {
-        impl Sample for $t {
-            const TYPE: SampleType = SampleType::$variant;
-            const EMPTY_MIN: Self = $empty_min;
-            const EMPTY_MAX: Self = $empty_max;
-
-            fn to_f64(self) -> f64 {
-                f64::from(self)
-            }
-
-            fn as_samples_mut(buf: &mut [Self]) -> SamplesMut<'_> {
-                SamplesMut::$variant(buf)
-            }
-
-            fn from_samples_mut(samples: SamplesMut<'_>) -> Option<&mut [Self]> {
-                match samples {
-                    SamplesMut::$variant(buf) => Some(buf),
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-impl_sample!(i16, I16, i16::MAX, i16::MIN);
-impl_sample!(i32, I32, i32::MAX, i32::MIN);
-impl_sample!(f32, F32, f32::INFINITY, f32::NEG_INFINITY);
-
-/// What tiles, the pyramid build and stim scans need of each native sample type, one
-/// implementation per type so that the build's kernels vectorize.
-pub(crate) trait NativeSample: Sample {
     fn into_data(values: Box<[Self]>) -> TileData;
     /// The value with only the bits of `mask` kept, as a stim code.
     fn masked(self, mask: u32) -> Self;
@@ -126,7 +83,23 @@ pub(crate) trait NativeSample: Sample {
     fn min_max(xs: &[Self], min: Self, max: Self) -> (Self, Self);
 }
 
-impl NativeSample for i16 {
+impl Sample for i16 {
+    const TYPE: SampleType = SampleType::I16;
+    const EMPTY_MIN: Self = i16::MAX;
+    const EMPTY_MAX: Self = i16::MIN;
+
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn from_f64(v: f64) -> Self {
+        v as i16
+    }
+
+    fn as_samples_mut(buf: &mut [Self]) -> SamplesMut<'_> {
+        SamplesMut::I16(buf)
+    }
+
     fn into_data(values: Box<[Self]>) -> TileData {
         TileData::I16(values)
     }
@@ -156,7 +129,23 @@ impl NativeSample for i16 {
     }
 }
 
-impl NativeSample for i32 {
+impl Sample for i32 {
+    const TYPE: SampleType = SampleType::I32;
+    const EMPTY_MIN: Self = i32::MAX;
+    const EMPTY_MAX: Self = i32::MIN;
+
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn from_f64(v: f64) -> Self {
+        v as i32
+    }
+
+    fn as_samples_mut(buf: &mut [Self]) -> SamplesMut<'_> {
+        SamplesMut::I32(buf)
+    }
+
     fn into_data(values: Box<[Self]>) -> TileData {
         TileData::I32(values)
     }
@@ -185,7 +174,23 @@ impl NativeSample for i32 {
     }
 }
 
-impl NativeSample for f32 {
+impl Sample for f32 {
+    const TYPE: SampleType = SampleType::F32;
+    const EMPTY_MIN: Self = f32::INFINITY;
+    const EMPTY_MAX: Self = f32::NEG_INFINITY;
+
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn from_f64(v: f64) -> Self {
+        v as f32
+    }
+
+    fn as_samples_mut(buf: &mut [Self]) -> SamplesMut<'_> {
+        SamplesMut::F32(buf)
+    }
+
     fn into_data(values: Box<[Self]>) -> TileData {
         TileData::F32(values)
     }

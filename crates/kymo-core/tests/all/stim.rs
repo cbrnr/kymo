@@ -589,13 +589,10 @@ fn edf_stim_channels_show_their_digital_codes() {
     assert_eq!(channel.trigger_mask, None);
     assert!((channel.gain - 2.0).abs() < 1e-9 && (channel.offset - 100.0).abs() < 1e-6);
     assert_eq!(channel.tile_scaling(), (1.0, 0.0));
-    assert_eq!(channel.tile_unit(), "");
     assert_eq!(channel.unit.label, "Boolean");
     let eeg = rec.channel(ChannelId(0));
     assert_eq!(eeg.kind, ChannelKind::EEG);
     assert_eq!(eeg.tile_scaling(), (eeg.gain, eeg.offset));
-    assert_eq!(eeg.tile_unit(), eeg.unit.label);
-    assert!(!eeg.tile_unit().is_empty());
 
     let grid = rec.grid(channel.grid);
     let row = grid.channels().iter().position(|&x| x == id).unwrap();

@@ -39,13 +39,13 @@ objc2-foundation.workspace = true
 objc2-quartz-core.workspace = true
 winit.workspace = true
 
-# The System theme on Linux (and the other Unix systems winit runs on): the desktop portal's
-# color-scheme over D-Bus. Already pulled in by eframe (accessibility).
 # The test of the open-files method sends it to a class of its own.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2.workspace = true
 objc2-foundation.workspace = true
 
+# The System theme on Linux (and the other Unix systems winit runs on): the desktop portal's
+# color-scheme over D-Bus. Already pulled in by eframe (accessibility).
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus.workspace = true
 

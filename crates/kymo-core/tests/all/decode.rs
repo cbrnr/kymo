@@ -1,7 +1,7 @@
 //! Decoding stored samples into native types, against a plain conversion of each value.
 
 use kymo_core::decode::{ByteOrder, Decoder, Encoding, REFERENCE_SEARCH, strided};
-use kymo_core::{ReadError, Sample, SampleType};
+use kymo_core::{ReadError, SampleType, SamplesMut};
 use proptest::prelude::*;
 
 /// The stored value of `bytes` in f64, decoded by hand: the reference the decoder is checked
@@ -83,22 +83,24 @@ fn orders() -> impl Strategy<Value = ByteOrder> {
 
 /// Decodes `n` samples every `stride` bytes into the native type, as f64.
 fn decoded(decoder: &Decoder, src: &[u8], stride: usize, n: usize) -> Result<Vec<f64>, ReadError> {
-    fn run<T: Sample>(
-        d: &Decoder,
-        src: &[u8],
-        stride: usize,
-        n: usize,
-    ) -> Result<Vec<f64>, ReadError> {
-        let mut out = vec![T::default(); n];
-        d.decode(src, stride, &mut out)?;
-        Ok(out.into_iter().map(Sample::to_f64).collect())
-    }
-    match decoder.native() {
-        SampleType::I16 => run::<i16>(decoder, src, stride, n),
-        SampleType::I32 => run::<i32>(decoder, src, stride, n),
-        SampleType::F32 => run::<f32>(decoder, src, stride, n),
+    Ok(match decoder.native() {
+        SampleType::I16 => {
+            let mut out = vec![0i16; n];
+            decoder.decode(src, stride, SamplesMut::I16(&mut out))?;
+            out.into_iter().map(f64::from).collect()
+        }
+        SampleType::I32 => {
+            let mut out = vec![0i32; n];
+            decoder.decode(src, stride, SamplesMut::I32(&mut out))?;
+            out.into_iter().map(f64::from).collect()
+        }
+        SampleType::F32 => {
+            let mut out = vec![0f32; n];
+            decoder.decode(src, stride, SamplesMut::F32(&mut out))?;
+            out.into_iter().map(f64::from).collect()
+        }
         other => panic!("unexpected native type {other:?}"),
-    }
+    })
 }
 
 /// Two values are the same, NaN included.
@@ -178,8 +180,8 @@ proptest! {
             prop_assert!(decoded(&decoder, &bytes, size - 1, n).is_err());
         }
         let result = match decoder.native() {
-            SampleType::I16 => decoder.decode(&bytes, size, &mut vec![0i32; n]),
-            _ => decoder.decode(&bytes, size, &mut vec![0i16; n]),
+            SampleType::I16 => decoder.decode(&bytes, size, SamplesMut::I32(&mut vec![0i32; n])),
+            _ => decoder.decode(&bytes, size, SamplesMut::I16(&mut vec![0i16; n])),
         };
         let mismatch = matches!(result, Err(ReadError::BufferMismatch { .. }));
         prop_assert!(mismatch);
@@ -238,7 +240,8 @@ fn values_at_or_beyond_the_limits_are_missing() {
             assert_eq!(d.native(), SampleType::F32, "{encoding:?}");
             let d = d.with_reference(d.reference_among(strided(&bytes, encoding.size(), 9)));
             let mut out = vec![0f32; kept.len()];
-            d.decode(&bytes, encoding.size(), &mut out).unwrap();
+            d.decode(&bytes, encoding.size(), SamplesMut::F32(&mut out))
+                .unwrap();
             for (k, (&v, &got)) in kept.iter().zip(&out).enumerate() {
                 let missing = !(10.5 < v && v < 20.0);
                 let at = &bytes[k * encoding.size()..];
@@ -261,7 +264,8 @@ fn values_at_or_beyond_the_limits_are_missing() {
                 .flat_map(|&v| [put(v), vec![7, 7]].concat())
                 .collect();
             let mut again = vec![0f32; kept.len()];
-            d.decode(&spaced, encoding.size() + 2, &mut again).unwrap();
+            d.decode(&spaced, encoding.size() + 2, SamplesMut::F32(&mut again))
+                .unwrap();
             assert!(
                 out.iter()
                     .zip(&again)
@@ -332,7 +336,9 @@ fn a_reference_keeps_precision_far_from_zero() {
     let decoder = Decoder::new(Encoding::F64, ByteOrder::Little);
     let decoder = decoder.with_reference(decoder.reference_from(&bytes));
     let mut out = [0f32; 4];
-    decoder.decode(&bytes, 8, &mut out).unwrap();
+    decoder
+        .decode(&bytes, 8, SamplesMut::F32(&mut out))
+        .unwrap();
     for (got, want) in out.iter().zip(values) {
         assert_eq!(f64::from(*got) + decoder.reference(), want);
     }
@@ -358,7 +364,7 @@ fn int64_differences_round_once() {
         let bytes = values.concat();
         let d = d.with_reference(d.reference_from(&bytes));
         let mut out = [0f32; 3];
-        d.decode(&bytes, 8, &mut out).unwrap();
+        d.decode(&bytes, 8, SamplesMut::F32(&mut out)).unwrap();
         // Differences to the first value, each exact in f32.
         let first = out[0];
         assert_eq!(

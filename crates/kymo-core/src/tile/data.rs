@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::TileKey;
 use crate::SampleType;
-use crate::sample::NativeSample;
+use crate::sample::Sample;
 
 /// The values of a tile in the grid's native sample type, channel-major.
 ///
@@ -43,52 +43,22 @@ impl TileData {
         self.len() == 0
     }
 
-    pub fn as_slice(&self) -> TileSlice<'_> {
-        match self {
-            TileData::I16(d) => TileSlice::I16(d),
-            TileData::I32(d) => TileSlice::I32(d),
-            TileData::F32(d) => TileSlice::F32(d),
-        }
-    }
-}
-
-/// Borrowed tile values, laid out as in [`TileData`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TileSlice<'a> {
-    I16(&'a [i16]),
-    I32(&'a [i32]),
-    F32(&'a [f32]),
-}
-
-impl TileSlice<'_> {
-    pub fn len(&self) -> usize {
-        match self {
-            TileSlice::I16(d) => d.len(),
-            TileSlice::I32(d) => d.len(),
-            TileSlice::F32(d) => d.len(),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Copies `range` of the values.
+    /// A copy of `range` of the values.
     ///
     /// # Panics
     /// If `range` is out of bounds.
-    pub fn to_data(&self, range: Range<usize>) -> TileData {
+    pub fn slice(&self, range: Range<usize>) -> TileData {
         match self {
-            TileSlice::I16(d) => TileData::I16(d[range].into()),
-            TileSlice::I32(d) => TileData::I32(d[range].into()),
-            TileSlice::F32(d) => TileData::F32(d[range].into()),
+            TileData::I16(d) => TileData::I16(d[range].into()),
+            TileData::I32(d) => TileData::I32(d[range].into()),
+            TileData::F32(d) => TileData::F32(d[range].into()),
         }
     }
 }
 
 /// Masks the rows (`len` values each) of the channels in `channels` that have a
 /// [`trigger_mask`](crate::Channel::trigger_mask).
-pub(crate) fn mask_rows<T: NativeSample>(
+pub(crate) fn mask_rows<T: Sample>(
     recording: &crate::Recording,
     channels: &[crate::ChannelId],
     rows: &mut [T],

@@ -354,7 +354,18 @@ impl Decoder {
     /// for contiguous samples, the frame size for interleaved ones), starting at `src[0]`.
     ///
     /// Fails if `dst` is not of the native type or `src` is too short.
-    pub fn decode<T: Sample>(
+    pub fn decode(&self, src: &[u8], stride: usize, dst: SamplesMut<'_>) -> Result<(), ReadError> {
+        match dst {
+            SamplesMut::I16(d) => self.decode_into(src, stride, d),
+            SamplesMut::I32(d) => self.decode_into(src, stride, d),
+            SamplesMut::F32(d) => self.decode_into(src, stride, d),
+        }
+    }
+
+    /// [`decode`](Self::decode) into a typed slice. Its type is checked as a constant and the
+    /// slice wrapped only in the `match`, so each copy keeps only its own loops: checked at
+    /// run time, int24 decodes about 1.5% slower.
+    pub(crate) fn decode_into<T: Sample>(
         &self,
         src: &[u8],
         stride: usize,
@@ -599,7 +610,8 @@ pub(crate) fn frames_into<T: Sample>(
                 .get_mut(k * stride + at + done..)
                 .and_then(|d| d.get_mut(..take))
                 .ok_or_else(|| ReadError::Corrupt("output buffer too short".into()))?;
-            decoder.decode(bytes.get(*column..).ok_or_else(outside)?, frame, samples)?;
+            let src = bytes.get(*column..).ok_or_else(outside)?;
+            decoder.decode_into(src, frame, samples)?;
         }
         done += take;
     }

@@ -12,6 +12,7 @@ use super::tag::{self, Node, Tag, block, kind, types};
 use super::{FiffError, annotations};
 use crate::decode::{ByteOrder, Decoder, Encoding, frames_into, strided};
 use crate::mapped::{self, map_read_only};
+use crate::time_zone::{parse_offset, zone_entry};
 use crate::{
     BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, OpenError, Opened,
     ReadError, Sample, SampleType, SamplesMut, Timebase,
@@ -39,7 +40,6 @@ pub struct FiffReader {
     /// Sorted by start, not overlapping.
     buffers: Vec<Buffer>,
     channels: usize,
-    native: SampleType,
     decoding: Decoding,
 }
 
@@ -277,7 +277,6 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
             parts,
             buffers,
             channels: n,
-            native,
             decoding,
         }),
     })
@@ -734,7 +733,7 @@ fn start_time(
     let offset = match info.utc_offset.as_deref() {
         None => Some(jiff::tz::Offset::UTC),
         Some(text) => {
-            let parsed = utc_offset(text);
+            let parsed = parse_offset(text);
             if parsed.is_none() {
                 warnings.push(format!(
                     "the UTC offset {text:?} is not +HH:MM; the start time is in UTC"
@@ -751,96 +750,22 @@ fn start_time(
         .ok()?
         .checked_add(jiff::SignedDuration::from_nanos(nanos as i64))
         .ok()?;
-    let seconds = offset.seconds();
-    let zone = if seconds == 0 {
-        "UTC".to_owned()
-    } else {
-        let sign = if seconds < 0 { '-' } else { '+' };
-        let minutes = seconds.unsigned_abs() / 60;
-        format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60)
-    };
-    extra.push(("time zone".to_owned(), zone));
+    extra.push(zone_entry(offset.seconds()));
     Some((offset.to_datetime(time), offset))
-}
-
-/// `+HH:MM`, `+HHMM` or `+HH` as an offset.
-fn utc_offset(text: &str) -> Option<jiff::tz::Offset> {
-    let (sign, rest) = match text.as_bytes().first()? {
-        b'+' => (1, &text[1..]),
-        b'-' => (-1, &text[1..]),
-        _ => return None,
-    };
-    let digits: String = rest.chars().filter(|c| *c != ':').collect();
-    if !digits.chars().all(|c| c.is_ascii_digit()) || ![2, 4].contains(&digits.len()) {
-        return None;
-    }
-    let hours: i32 = digits[..2].parse().ok()?;
-    let minutes: i32 = digits
-        .get(2..)
-        .filter(|m| !m.is_empty())
-        .map_or(Ok(0), str::parse)
-        .ok()?;
-    if hours > 23 || minutes > 59 {
-        return None;
-    }
-    jiff::tz::Offset::from_seconds(sign * (hours * 3600 + minutes * 60)).ok()
-}
-
-/// Values cast from f64 to a native type, for buffers of mixed encodings.
-trait Cast: Sample {
-    fn cast(v: f64) -> Self;
-}
-
-impl Cast for i16 {
-    fn cast(v: f64) -> Self {
-        v as i16
-    }
-}
-
-impl Cast for i32 {
-    fn cast(v: f64) -> Self {
-        v as i32
-    }
-}
-
-impl Cast for f32 {
-    fn cast(v: f64) -> Self {
-        v as f32
-    }
 }
 
 impl BlockReader for FiffReader {
     fn read(
         &self,
-        grid: GridId,
+        _: GridId,
         channels: &[ChannelId],
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        if grid != GridId(0) {
-            return Err(ReadError::UnknownGrid(grid));
-        }
-        if let Some(&channel) = channels.iter().find(|c| c.0 as usize >= self.channels) {
-            return Err(ReadError::ChannelNotInGrid { channel, grid });
-        }
-        let n = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
-        let expected = channels.len().saturating_mul(n);
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected && self.native == SampleType::I16 => {
-                self.copy(channels, range, dst)
-            }
-            SamplesMut::I32(dst) if dst.len() == expected && self.native == SampleType::I32 => {
-                self.copy(channels, range, dst)
-            }
-            SamplesMut::F32(dst) if dst.len() == expected && self.native == SampleType::F32 => {
-                self.copy(channels, range, dst)
-            }
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: self.native,
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
+            SamplesMut::I16(dst) => self.copy(channels, range, dst),
+            SamplesMut::I32(dst) => self.copy(channels, range, dst),
+            SamplesMut::F32(dst) => self.copy(channels, range, dst),
         }
     }
 
@@ -871,7 +796,7 @@ impl BlockReader for FiffReader {
 
 impl FiffReader {
     /// Decodes `range` of `channels` into `dst`, channel-major, buffer by buffer.
-    fn copy<T: Cast>(
+    fn copy<T: Sample>(
         &self,
         channels: &[ChannelId],
         range: Range<u64>,
@@ -920,7 +845,7 @@ impl FiffReader {
                             let v = decoder
                                 .value(data.get(pos..).ok_or_else(outside)?)
                                 .ok_or_else(outside)?;
-                            dst[k * n + at + s] = T::cast(v - references[c]);
+                            dst[k * n + at + s] = T::from_f64(v - references[c]);
                         }
                     }
                 }

@@ -27,8 +27,6 @@ pub struct EeglabReader {
     start: usize,
     /// One per channel: float64 data needs each channel's own reference.
     decoders: Vec<Decoder>,
-    /// Samples per channel.
-    samples: u64,
 }
 
 /// Opens an EEGLAB dataset from its `.set` file. The samples are memory-mapped, never
@@ -132,7 +130,6 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
             file,
             start,
             decoders,
-            samples,
         }),
     })
 }
@@ -172,38 +169,15 @@ fn fdt_samples(len: u64, channels: usize, pnts: u64, warnings: &mut Vec<String>)
 impl BlockReader for EeglabReader {
     fn read(
         &self,
-        grid: GridId,
+        _: GridId,
         channels: &[ChannelId],
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        if grid != GridId(0) {
-            return Err(ReadError::UnknownGrid(grid));
-        }
-        if let Some(&channel) = channels
-            .iter()
-            .find(|c| c.0 as usize >= self.decoders.len())
-        {
-            return Err(ReadError::ChannelNotInGrid { channel, grid });
-        }
-        if range.end > self.samples || range.start > range.end {
-            return Err(ReadError::OutOfRange {
-                range,
-                len: self.samples,
-            });
-        }
-        let n = (range.end - range.start) as usize;
-        let expected = channels.len().saturating_mul(n);
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            SamplesMut::I32(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            SamplesMut::F32(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: self.native(),
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
+            SamplesMut::I16(dst) => self.copy(channels, range, dst),
+            SamplesMut::I32(dst) => self.copy(channels, range, dst),
+            SamplesMut::F32(dst) => self.copy(channels, range, dst),
         }
     }
 
@@ -222,12 +196,6 @@ impl BlockReader for EeglabReader {
 }
 
 impl EeglabReader {
-    fn native(&self) -> crate::SampleType {
-        self.decoders
-            .first()
-            .map_or(crate::SampleType::F32, Decoder::native)
-    }
-
     fn frame(&self) -> usize {
         let size = self.decoders.first().map_or(4, |d| d.encoding().size());
         self.decoders.len() * size

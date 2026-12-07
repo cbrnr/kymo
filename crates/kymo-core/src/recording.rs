@@ -97,7 +97,7 @@ pub trait BlockReader: Send + Sync {
     ///
     /// [`Recording`] guarantees that the grid and channels exist, that `range` is non-empty and
     /// lies inside one segment of the grid, and that `out` holds `channels.len() * range.len()`
-    /// samples of the grid's sample type.
+    /// samples of the grid's sample type; readers rely on that and don't check it again.
     fn read(
         &self,
         grid: GridId,
