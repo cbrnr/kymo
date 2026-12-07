@@ -62,7 +62,7 @@ fn interleaved<T>(
     src: &[u8],
     channels: usize,
     out: &mut [T],
-    wrap: fn(&mut [T]) -> SamplesMut<'_>,
+    wrap: impl Fn(&mut [T]) -> SamplesMut<'_>,
 ) {
     let size = decoder.encoding().size();
     let n = out.len() / channels;

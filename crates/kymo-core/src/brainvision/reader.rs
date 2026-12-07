@@ -270,7 +270,7 @@ impl BrainVisionReader {
                         (channel.0 as usize * self.samples as usize + range.start as usize) * size;
                     let bytes = self.map.get(start..start + n * size).ok_or_else(outside)?;
                     self.decoder
-                        .decode(bytes, size, T::as_samples_mut(&mut dst[k * n..][..n]))?;
+                        .decode_into(bytes, size, &mut dst[k * n..][..n])?;
                 }
             }
         }

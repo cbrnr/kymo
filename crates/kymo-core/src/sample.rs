@@ -58,6 +58,7 @@ impl SamplesMut<'_> {
 /// each, one implementation per type so that the build's kernels vectorize. Generic code
 /// dispatches on [`SampleType`] once at the top.
 pub(crate) trait Sample: Copy + Default + PartialOrd + Send + Sync + 'static {
+    const TYPE: SampleType;
     /// Initial minimum of a bucket. An empty bucket keeps `min > max`.
     const EMPTY_MIN: Self;
     /// Initial maximum of a bucket.
@@ -83,6 +84,7 @@ pub(crate) trait Sample: Copy + Default + PartialOrd + Send + Sync + 'static {
 }
 
 impl Sample for i16 {
+    const TYPE: SampleType = SampleType::I16;
     const EMPTY_MIN: Self = i16::MAX;
     const EMPTY_MAX: Self = i16::MIN;
 
@@ -128,6 +130,7 @@ impl Sample for i16 {
 }
 
 impl Sample for i32 {
+    const TYPE: SampleType = SampleType::I32;
     const EMPTY_MIN: Self = i32::MAX;
     const EMPTY_MAX: Self = i32::MIN;
 
@@ -172,6 +175,7 @@ impl Sample for i32 {
 }
 
 impl Sample for f32 {
+    const TYPE: SampleType = SampleType::F32;
     const EMPTY_MIN: Self = f32::INFINITY;
     const EMPTY_MAX: Self = f32::NEG_INFINITY;
 
