@@ -28,6 +28,7 @@ use crate::opened::Inbox;
 use crate::recent::Recent;
 use crate::settings::{Settings, Theme, load_annotation_colors, save_annotation_colors};
 use crate::ui::Overlay;
+use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
 use crate::ui::go_to::{GoToField, go_to_window};
 use crate::ui::gpu::Gpu;
@@ -169,6 +170,8 @@ pub struct KymoApp {
     /// Go to Time…, and what its field holds.
     go_to_open: bool,
     go_to: GoToField,
+    /// The window that has the keyboard, and the focus each window had.
+    windows: Windows,
     /// The window without a recording.
     start: StartScreen,
     /// The window title last set.
@@ -277,6 +280,7 @@ impl KymoApp {
             channel_types_filter: String::new(),
             go_to_open: false,
             go_to: GoToField::default(),
+            windows: Windows::default(),
             start: StartScreen::default(),
             // As the window opens.
             title: APP_NAME.to_owned(),
@@ -643,7 +647,7 @@ impl KymoApp {
         AppMenuState {
             ready: matches!(self.state, State::Ready(_)),
             dialog: self.file_dialog.is_some(),
-            overlay: !self.open_overlays().is_empty(),
+            overlay: self.windows.active().is_some(),
             typing: ctx.text_edit_focused(),
             editing: viewer.is_some_and(Viewer::editing),
             selected: viewer.is_some_and(|v| v.selected().is_some()),
@@ -683,6 +687,18 @@ impl KymoApp {
                 Overlay::ChannelTypes => self.channel_types_open,
             })
             .collect()
+    }
+
+    /// Brings `overlay`'s window in front and makes it the active one, as choosing an open
+    /// window again does.
+    fn bring_to_front(&mut self, ctx: &egui::Context, overlay: Overlay) {
+        overlay.bring_to_front(ctx);
+        self.windows.activate(Some(overlay));
+    }
+
+    /// The window that has the keyboard: one over the recording, or the main window (`None`).
+    pub fn active_window(&self) -> Option<Overlay> {
+        self.windows.active()
     }
 
     fn overlay_open(&mut self, overlay: Overlay) -> &mut bool {
@@ -827,7 +843,8 @@ impl KymoApp {
     pub fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         // Before any control is shown, so the focus moves before they read it.
-        crate::ui::focus::keep_in_window(&ctx);
+        let open = self.open_overlays();
+        self.windows.begin_frame(&ctx, &open);
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if focused && !self.focused {
             self.app_mode.refresh_accent();
@@ -964,7 +981,7 @@ impl KymoApp {
             && !self.asking()
             && !ctx.text_edit_focused()
             && !egui::Popup::is_any_open(&ctx)
-            && Overlay::front(&ctx, self.open_overlays()).is_none();
+            && self.windows.active().is_none();
         // Whatever is opening or open, the list changes order: the row the arrow keys moved
         // to goes, even where a recording opened too fast for a frame of Opening… to show.
         if !matches!(self.state, State::Empty | State::Failed { .. }) {
@@ -1082,11 +1099,12 @@ impl KymoApp {
 
     /// Carries out `action`, unless it is disabled now.
     pub fn perform(&mut self, ctx: &egui::Context, action: Action) {
-        // Esc and ⌘W close the window in front first; Esc takes back a drag before that.
+        // Esc and ⌘W close the active window, if it is one over the recording; Esc takes
+        // back a drag before that.
         let dragging = self.viewer().is_some_and(Viewer::dragging);
         let closes = action == Action::Close || action == Action::Deselect && !dragging;
-        if closes && let Some(front) = Overlay::front(ctx, self.open_overlays()) {
-            *self.overlay_open(front) = false;
+        if closes && let Some(active) = self.windows.active() {
+            *self.overlay_open(active) = false;
             return;
         }
         let state = self.menu_state(ctx);
@@ -1138,7 +1156,7 @@ impl KymoApp {
             Action::RecordingInfo => self.info_open = !self.info_open,
             Action::About => {
                 self.about_open = true;
-                Overlay::About.bring_to_front(ctx);
+                self.bring_to_front(ctx, Overlay::About);
             }
             Action::CheckForUpdates => self.check_for_updates(ctx, true),
             Action::ToggleSidebar => self.show_sidebar = !self.show_sidebar,
@@ -1166,7 +1184,7 @@ impl KymoApp {
             // In front too if it was open, behind Channel Types, which opens over it.
             Action::Settings => {
                 self.settings_open = true;
-                Overlay::Settings.bring_to_front(ctx);
+                self.bring_to_front(ctx, Overlay::Settings);
             }
             Action::GoToTime => {
                 if let Some(viewer) = self.viewer() {
@@ -1175,7 +1193,7 @@ impl KymoApp {
                     let text = wall.map_or_else(|| format_duration(start), |w| w.text(start));
                     self.go_to = GoToField::new(text, wall);
                     self.go_to_open = true;
-                    Overlay::GoToTime.bring_to_front(ctx);
+                    self.bring_to_front(ctx, Overlay::GoToTime);
                 }
             }
             _ => {
@@ -1192,11 +1210,17 @@ impl KymoApp {
     }
 
     /// The actions of this frame's key presses, unless a text field has the keyboard. Esc
-    /// with a menu or popup open only closes it.
+    /// with a menu or popup open only closes it. While a window over the recording is
+    /// active, it has the keys without ⌘ (Ctrl), as the system's active window does, but Esc
+    /// (which closes it) and F10 (the menus').
     fn key_actions(&self, ctx: &egui::Context) -> Vec<Action> {
         if ctx.text_edit_focused() || self.asking() {
             return Vec::new();
         }
+        let window = self.windows.active().is_some();
+        let to_window = |action: Action, modifiers: egui::Modifiers| {
+            window && !modifiers.command && !matches!(action, Action::Deselect | Action::ShowMenu)
+        };
         // Esc in a text field: egui took the keyboard back before this frame's widgets.
         let popup = egui::Popup::is_any_open(ctx) || self.viewer().is_some_and(Viewer::was_typing);
         let actions: Vec<Action> = ctx.input(|i| {
@@ -1208,13 +1232,19 @@ impl KymoApp {
                         pressed: true,
                         modifiers,
                         ..
-                    } if self.menu_takes_keys() => self.keymap.egui_action(key, modifiers),
+                    } if self.menu_takes_keys() => self
+                        .keymap
+                        .egui_action(key, modifiers)
+                        .filter(|&a| !to_window(a, modifiers)),
                     Event::Key {
                         key,
                         pressed: true,
                         modifiers,
                         ..
-                    } => self.keymap.action(key, modifiers),
+                    } => self
+                        .keymap
+                        .action(key, modifiers)
+                        .filter(|&a| !to_window(a, modifiers)),
                     _ => None,
                 })
                 .collect()
@@ -1900,7 +1930,7 @@ struct AppMenuState {
     ready: bool,
     /// Whether a file dialog is open, which leaves every action off until it answers.
     dialog: bool,
-    /// Whether Settings, Keyboard Shortcuts or About is open, for Close to close it.
+    /// Whether a window over the recording is active, for Close to close it.
     overlay: bool,
     /// Whether a text field has the keyboard, for Undo and Redo to act on.
     typing: bool,
@@ -1945,7 +1975,7 @@ impl MenuState for AppMenuState {
             return false;
         }
         let now = match action {
-            // Closes the window in front, without a recording too.
+            // Closes the active window, without a recording too.
             Action::Close if self.overlay => return true,
             // Selects a text field's text, without a recording too.
             Action::SelectAllChannels if self.typing => return true,
