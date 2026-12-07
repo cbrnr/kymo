@@ -1,5 +1,5 @@
 //! Pieces of the window: the start screen, the header bar on macOS and its toolbar buttons, the time axis,
-//! scrollbars, the minimap, the status line, the sidebar, trace colors, the light and dark looks and the color picker,
+//! scrollbars, the minimap, the status line, the sidebar, trace colors, the light and dark looks, push buttons and the color picker,
 //! the egui-drawn menus and windows, the Settings and Recording Info windows, the renderer
 //! inside egui, and which of the windows is in front.
 
@@ -14,6 +14,7 @@ pub mod info;
 pub mod menus;
 pub mod minimap;
 pub mod palette;
+pub mod push_button;
 pub mod readout;
 pub mod scrollbar;
 pub mod settings;

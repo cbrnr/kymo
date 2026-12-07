@@ -9,14 +9,14 @@
 use std::path::Path;
 
 use eframe::egui::{
-    self, Align, Button, Color32, CursorIcon, EventFilter, FontId, Id, Key, Layout, Modifiers,
-    Rect, RichText, Role, ScrollArea, Sense, TextStyle, TextureHandle, Ui, UiBuilder, WidgetInfo,
-    vec2,
+    self, Align, Color32, CursorIcon, EventFilter, FontId, Id, Key, Layout, Modifiers, Rect,
+    RichText, Role, ScrollArea, Sense, TextStyle, TextureHandle, Ui, UiBuilder, WidgetInfo, vec2,
 };
 
 use super::{elide_middle, text_button};
 use crate::document::home_shortened;
 use crate::recent::Recent;
+use crate::ui::push_button::PushButton;
 
 /// The title without a recording.
 pub const TITLE: &str = "Kymo";
@@ -194,7 +194,7 @@ impl StartScreen {
             }
         }
         ui.add_space(32.0);
-        let open = ui.add(Button::new("Open…").min_size(vec2(96.0, 0.0)));
+        let open = ui.add(PushButton::new("Open…").default_button().dialog());
         self.open = Some(open.id);
         if open.clicked() {
             *picked = Some(Picked::Open);

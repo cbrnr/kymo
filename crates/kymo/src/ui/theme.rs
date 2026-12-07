@@ -176,9 +176,21 @@ pub fn content_fill(visuals: &Visuals) -> Color32 {
 /// Sets the light and the dark look on `ctx`, the selection in `accent` (the system's, or
 /// [`DEFAULT_ACCENT`]).
 pub fn apply(ctx: &egui::Context, accent: Option<Color32>) {
+    ctx.data_mut(|d| d.insert_temp(accent_id(), accent.unwrap_or(DEFAULT_ACCENT)));
     ctx.all_styles_mut(|style| style.spacing.window_margin = WINDOW_MARGIN);
     ctx.set_visuals_of(egui::Theme::Light, light(accent));
     ctx.set_visuals_of(egui::Theme::Dark, dark(accent));
+}
+
+/// The accent color [`apply`] last set the looks in, [`DEFAULT_ACCENT`] before it ran: the
+/// default button's fill (see [`super::push_button`]).
+pub fn accent(ctx: &egui::Context) -> Color32 {
+    ctx.data(|d| d.get_temp(accent_id()))
+        .unwrap_or(DEFAULT_ACCENT)
+}
+
+fn accent_id() -> egui::Id {
+    egui::Id::unique("kymo accent")
 }
 
 /// The light look.

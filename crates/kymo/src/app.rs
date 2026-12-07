@@ -33,6 +33,7 @@ use crate::ui::go_to::{GoToField, go_to_window};
 use crate::ui::gpu::Gpu;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
+use crate::ui::push_button::PushButton;
 use crate::ui::settings::settings_window;
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
@@ -535,13 +536,19 @@ impl KymoApp {
                 ui.add_space(8.0);
                 // The default, Download, at the right edge.
                 theme::button_row(ui, |ui| {
-                    if ui.button("Download").clicked() {
+                    if ui
+                        .add(PushButton::new("Download").default_button().dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Download);
                     }
-                    if ui.button("Skip This Version").clicked() {
+                    if ui
+                        .add(PushButton::new("Skip This Version").dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Skip);
                     }
-                    if ui.button("Later").clicked() {
+                    if ui.add(PushButton::new("Later").dialog()).clicked() {
                         answer = Some(Answer::Later);
                     }
                 });
@@ -1554,13 +1561,16 @@ impl KymoApp {
                 ui.add_space(8.0);
                 theme::button_row(ui, |ui| {
                     // From the right: Save…, Cancel, then Don't Save, as macOS orders them.
-                    if ui.button("Save…").clicked() {
+                    if ui
+                        .add(PushButton::new("Save…").default_button().dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Save);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(PushButton::new("Cancel").dialog()).clicked() {
                         answer = Some(Answer::Cancel);
                     }
-                    if ui.button("Don't Save").clicked() {
+                    if ui.add(PushButton::new("Don't Save").dialog()).clicked() {
                         answer = Some(Answer::DontSave);
                     }
                 });
@@ -1589,7 +1599,11 @@ impl KymoApp {
         let modal = theme::modal(ctx, egui::Id::unique("kymo notice"), title, 360.0, |ui| {
             ui.label(text.as_str());
             ui.add_space(8.0);
-            theme::button_row(ui, |ui| ok = ui.button("OK").clicked());
+            theme::button_row(ui, |ui| {
+                ok = ui
+                    .add(PushButton::new("OK").default_button().dialog())
+                    .clicked()
+            });
         });
         if ok || modal.close {
             self.notice = None;

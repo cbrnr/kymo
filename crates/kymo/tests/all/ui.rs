@@ -11722,3 +11722,50 @@ fn home_shortened_paths_start_with_a_tilde() {
         assert_eq!(home_shortened(&file), "~/eeg/a.edf");
     }
 }
+
+/// On macOS, a push button that Tab moves to gets the system's focus ring, bluish around its
+/// edge; one clicked with the mouse gets none, as clicking leaves the focus where it was.
+#[test]
+fn push_buttons_get_a_focus_ring_from_the_keyboard() {
+    use kymo::ui::push_button::{FOCUS_RING_WIDTH, NATIVE, PushButton};
+    if !NATIVE {
+        return;
+    }
+    let harness = |tab: bool| {
+        let mut harness = builder()
+            .with_size(egui::vec2(300.0, 100.0))
+            .with_theme(egui::Theme::Light)
+            .with_step_dt(0.05)
+            .with_context_setup(|ctx| kymo::ui::theme::apply(ctx, None))
+            .build_ui(|ui| {
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    ui.add(PushButton::new("Cancel").dialog());
+                });
+            });
+        harness.run_steps(2);
+        if tab {
+            harness.key_press(egui::Key::Tab);
+        } else {
+            harness.get_by_label("Cancel").click();
+        }
+        // Past the ring's zoom.
+        harness.run_steps(10);
+        let rect = harness.get_by_label("Cancel").rect();
+        let image = harness.render().unwrap();
+        let ppp = harness.ctx.pixels_per_point();
+        let y = rect.top() - FOCUS_RING_WIDTH / 2.0;
+        let [r, g, b, _] = image
+            .get_pixel((rect.center().x * ppp) as u32, (y * ppp) as u32)
+            .0;
+        (r, g, b)
+    };
+    let (r, _, b) = harness(true);
+    assert!(
+        i32::from(b) > i32::from(r) + 60,
+        "a ring after Tab: {r}, {b}"
+    );
+    let (r, g, b) = harness(false);
+    assert!(r == g && g == b, "no ring after a click: {r}, {g}, {b}");
+}

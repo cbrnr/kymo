@@ -6,6 +6,7 @@ use eframe::egui::{self, Align, Label, Layout, RichText, TextStyle};
 
 use crate::action::Action;
 use crate::document::{GridSummary, InfoRow, Summary, info_text};
+use crate::ui::push_button::PushButton;
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// What the Copy button is named, also for tests.
@@ -61,7 +62,7 @@ pub fn info_window(ctx: &egui::Context, open: &mut bool, path: &Path, summary: &
                 .show(ui, |ui| rows_ui(ui, path, summary, key_width));
             ui.add_space(6.0);
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                if ui.button(COPY).clicked() {
+                if ui.add(PushButton::new(COPY)).clicked() {
                     ui.ctx().copy_text(info_text(path, summary));
                 }
             });
