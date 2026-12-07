@@ -30,8 +30,8 @@ pub enum PyramidStore {
     /// A sidecar file in `dir`, found by the recording's source files and reused when
     /// complete (see [`Sidecar`]).
     Sidecar { dir: PathBuf },
-    /// In memory, about a twelfth of the recording's samples: for tests and recordings
-    /// without a file.
+    /// In memory, about a twelfth of the recording's samples: with the disk cache off or
+    /// without a cache directory, and for tests and recordings without a file.
     Memory,
 }
 
