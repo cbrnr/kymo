@@ -5,29 +5,15 @@ use std::ops::Range;
 use kymo::action::{Action, Gesture};
 use kymo::types;
 use kymo::view::{Area, DEFAULT_ROWS, SCALE_STEP, ScaleGroup, UnitKey, ViewState};
+use kymo_core::testing::NoReader;
 use kymo_core::tile::{Direction, prefetch, tiles_for_view};
 use kymo_core::{
-    BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Quantity,
-    ReadError, Recording, SampleType, SamplesMut, Stream, StreamContent, Timebase, Unit,
+    Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Quantity, Recording, SampleType,
+    Stream, StreamContent, Timebase, Unit,
 };
 use proptest::prelude::*;
 
 use crate::common::KINDS;
-
-/// The view never reads samples.
-struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("the view state never reads samples")
-    }
-}
 
 /// `eeg` EEG channels in µV at 1000 Hz, plus an EOG channel in mV and a stim channel at
 /// 250 Hz, over `seconds`.

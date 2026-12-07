@@ -1,10 +1,6 @@
 use kymo_core::edf::{Block, EdfError, ParsedHeader, parse_header};
-use std::ops::Range;
-
-use kymo_core::{
-    BlockReader, ChannelId, ChannelKind, GridId, Opened, ReadError, Recording, SampleType,
-    SamplesMut,
-};
+use kymo_core::testing::NoReader;
+use kymo_core::{ChannelId, ChannelKind, GridId, Opened, Recording, SampleType};
 use kymo_testgen::{ChannelSpec, Format, GapSpec, Spec, Tal};
 use proptest::prelude::*;
 
@@ -478,21 +474,6 @@ fn rejects_malformed_headers() {
         patch(&mut bytes);
         let e = error(&bytes);
         assert!(check(&e), "case {i}: {e}");
-    }
-}
-
-/// A reader that is never called: the header tests only build recordings.
-struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("header tests never read samples")
     }
 }
 

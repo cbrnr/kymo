@@ -7,28 +7,14 @@ use kymo::action::Action;
 use kymo::scale_bar::{ScaleBar, fitted, reading_unit, round_below, scale_bars};
 use kymo::view::UnitKey;
 use kymo::view::{ScaleGroup, ViewState};
+use kymo_core::testing::NoReader;
 use kymo_core::{
-    BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, ReadError,
-    Recording, SampleType, SamplesMut, Stream, StreamContent, Timebase, Unit,
+    Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Recording, SampleType, Stream,
+    StreamContent, Timebase, Unit,
 };
 use proptest::prelude::*;
 
 use crate::view::recording;
-
-/// Scale bars never read samples.
-struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("scale bars never read samples")
-    }
-}
 
 /// A channel of each of `kinds`, in that order, all in µV at 100 Hz for a minute, in
 /// streams of the channels in `streams` (none: no streams).

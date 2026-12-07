@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::atomic::Ordering;
 
-use kymo_core::testing::{MemData, opened};
+use kymo_core::testing::{MemData, NoReader, opened};
 use kymo_core::tile::{SignalVersion, TileData, View};
 use kymo_core::{
     BlockReader, Channel, ChannelId, Grid, GridId, Header, Opened, ReadError, Recording,
@@ -170,21 +170,6 @@ pub fn sample_types() -> impl Strategy<Value = SampleType> {
         Just(SampleType::I32),
         Just(SampleType::F32)
     ]
-}
-
-/// Tile math needs grid shapes only, never samples.
-pub struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("tile math never reads samples")
-    }
 }
 
 /// A recording of grids given as (rate, start, len, channel count), without data.
