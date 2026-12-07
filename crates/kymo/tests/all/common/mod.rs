@@ -9,7 +9,7 @@ use kymo::render::{Row, Scene, select_adapter};
 use kymo_core::pyramid::Pyramid;
 use kymo_core::testing::{MemData, opened};
 use kymo_core::tile::{Level, SignalVersion, Tile, TileCache, TileKey, View, compute_raw};
-use kymo_core::{Channel, ChannelId, Grid, GridId, Recording, SampleType, Timebase};
+use kymo_core::{Channel, ChannelId, ChannelKind, Grid, GridId, Recording, SampleType, Timebase};
 
 /// The wgpu device on Metal, DX12 or Vulkan (traces need storage buffers in vertex shaders,
 /// which OpenGL lacks; `WGPU_BACKEND` picks another), on the adapter and as the viewer would
@@ -361,4 +361,27 @@ fn extend(range: &mut Option<(f64, f64)>, y: f64) {
         None => (y, y),
         Some((lo, hi)) => (lo.min(y), hi.max(y)),
     });
+}
+
+/// The types kymo had before types were names, as Settings listed them then.
+pub const KINDS: [ChannelKind; 14] = [
+    ChannelKind::EEG,
+    ChannelKind::MAG,
+    ChannelKind::GRAD,
+    ChannelKind::REF_MEG,
+    ChannelKind::EOG,
+    ChannelKind::ECG,
+    ChannelKind::EMG,
+    ChannelKind::SEEG,
+    ChannelKind::ECOG,
+    ChannelKind::DBS,
+    ChannelKind::RESP,
+    ChannelKind::BIO,
+    ChannelKind::MISC,
+    ChannelKind::STIM,
+];
+
+/// The index of `kind` in [`KINDS`].
+pub fn kind_index(kind: ChannelKind) -> usize {
+    KINDS.iter().position(|k| *k == kind).expect("one of KINDS")
 }

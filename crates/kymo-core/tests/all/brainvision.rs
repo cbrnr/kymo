@@ -196,24 +196,28 @@ fn presets_open_with_their_channels_markers_and_start() {
             .map(|c| (c.kind.clone(), c.unit.to_si))
             .collect::<Vec<_>>()
     };
-    use crate::kinds::*;
     let uv = Some(1e-6);
     assert_eq!(
         kinds("bv-int16-multiplexed"),
         [
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eog, uv),
-            (Ecg, uv),
-            (Misc, None)
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EOG, uv),
+            (ChannelKind::ECG, uv),
+            (ChannelKind::MISC, None)
         ]
     );
     assert_eq!(
         kinds("bv-float32-multiplexed"),
-        [(Eeg, uv), (Eeg, uv), (Eog, uv), (Emg, uv)]
+        [
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EOG, uv),
+            (ChannelKind::EMG, uv)
+        ]
     );
 }
 
@@ -321,29 +325,28 @@ fn channel_lines_give_names_units_scaling_and_kinds() {
             )
         })
         .collect();
-    use crate::kinds::*;
     assert_eq!(
         got,
         [
-            ("Fp1,a", Eeg, "\u{b5}V", Some(1e-6), 0.5),
+            ("Fp1,a", ChannelKind::EEG, "\u{b5}V", Some(1e-6), 0.5),
             // No resolution and unit: 1 µV per step, as the spec defaults; the byte 0x01
             // is a comma, as the spec's placeholder.
-            ("C,z", Eeg, "\u{b5}V", Some(1e-6), 1.0),
-            ("Dummy", Eeg, "\u{b5}V", Some(1e-6), 1.0),
-            ("Temp", Misc, "\u{b0}C", None, 2.0),
-            ("VEOGb", Eog, "uV", Some(1e-6), 1.0),
-            ("EKG", Ecg, "mV", Some(1e-3), 1.0),
-            ("EMG1", Emg, "nV", Some(1e-9), 1.0),
+            ("C,z", ChannelKind::EEG, "\u{b5}V", Some(1e-6), 1.0),
+            ("Dummy", ChannelKind::EEG, "\u{b5}V", Some(1e-6), 1.0),
+            ("Temp", ChannelKind::MISC, "\u{b0}C", None, 2.0),
+            ("VEOGb", ChannelKind::EOG, "uV", Some(1e-6), 1.0),
+            ("EKG", ChannelKind::ECG, "mV", Some(1e-3), 1.0),
+            ("EMG1", ChannelKind::EMG, "nV", Some(1e-9), 1.0),
             // A name means nothing without a voltage.
-            ("EOG", Misc, "AU", None, 1.0),
+            ("EOG", ChannelKind::MISC, "AU", None, 1.0),
             // The Greek mu is a micro too.
-            ("B2A", Eeg, "\u{3bc}V", Some(1e-6), 1.0),
-            ("Ch10", Eeg, "V", Some(1.0), 1.0),
+            ("B2A", ChannelKind::EEG, "\u{3bc}V", Some(1e-6), 1.0),
+            ("Ch10", ChannelKind::EEG, "V", Some(1.0), 1.0),
             // Placed at the origin by the montage: not on the scalp.
-            ("Out", Misc, "V", Some(1.0), 1.0),
+            ("Out", ChannelKind::MISC, "V", Some(1.0), 1.0),
             // A magnetic unit makes a MEG channel.
-            ("MEG 0111", Mag, "fT", Some(1e-15), 1.0),
-            ("MEG 0112", Grad, "fT/cm", Some(1e-13), 1.0),
+            ("MEG 0111", ChannelKind::MAG, "fT", Some(1e-15), 1.0),
+            ("MEG 0112", ChannelKind::GRAD, "fT/cm", Some(1e-13), 1.0),
         ]
     );
     assert!(rec.channels().iter().all(|c| c.offset == 0.0));
@@ -985,10 +988,15 @@ fn a_montage_without_positions_says_nothing_about_kinds() {
             .map(|c| c.kind.clone())
             .collect::<Vec<_>>()
     };
-    use crate::kinds::*;
     // Radius 0 is an unknown position (the spec's A2-Radius): where the montage places other
     // channels, a channel it can't place isn't on the scalp; where it places none, the radii
     // say nothing.
-    assert_eq!(kinds("Ch1=1,-90,-72\r\nCh2=0,0,0\r\n"), [Eeg, Misc]);
-    assert_eq!(kinds("Ch1=0,0,0\r\nCh2=0,0,0\r\n"), [Eeg, Eeg]);
+    assert_eq!(
+        kinds("Ch1=1,-90,-72\r\nCh2=0,0,0\r\n"),
+        [ChannelKind::EEG, ChannelKind::MISC]
+    );
+    assert_eq!(
+        kinds("Ch1=0,0,0\r\nCh2=0,0,0\r\n"),
+        [ChannelKind::EEG, ChannelKind::EEG]
+    );
 }

@@ -80,7 +80,6 @@ fn delta_e(a: Color32, b: Color32, vision: &[[f64; 3]; 3]) -> f64 {
 
 #[test]
 fn types_are_told_apart_in_both_themes() {
-    use crate::kinds::*;
     let kind = ChannelKind::named;
     for visuals in [theme::light(None), theme::dark(None)] {
         let background = visuals.extreme_bg_color;
@@ -92,9 +91,9 @@ fn types_are_told_apart_in_both_themes() {
         let color = |kind: &ChannelKind| trace_color(kind, &visuals);
         // EEG, misc and every type without a hue of its own in gray.
         for k in [
-            Eeg,
-            Misc,
-            Bio,
+            ChannelKind::EEG,
+            ChannelKind::MISC,
+            ChannelKind::BIO,
             kind("Temperature"),
             kind("Gaze"),
             kind("SaO2"),
@@ -102,10 +101,20 @@ fn types_are_told_apart_in_both_themes() {
             assert_eq!(color(&k), text, "{k:?}");
         }
         // HEOG and VEOG as EOG.
-        assert_eq!(color(&kind("HEOG")), color(&Eog));
-        assert_eq!(color(&kind("VEOG")), color(&Eog));
+        assert_eq!(color(&kind("HEOG")), color(&ChannelKind::EOG));
+        assert_eq!(color(&kind("VEOG")), color(&ChannelKind::EOG));
         let colored = [
-            Mag, Grad, RefMeg, Eog, Ecg, Emg, Seeg, Ecog, Dbs, Resp, Stim,
+            ChannelKind::MAG,
+            ChannelKind::GRAD,
+            ChannelKind::REF_MEG,
+            ChannelKind::EOG,
+            ChannelKind::ECG,
+            ChannelKind::EMG,
+            ChannelKind::SEEG,
+            ChannelKind::ECOG,
+            ChannelKind::DBS,
+            ChannelKind::RESP,
+            ChannelKind::STIM,
         ];
         let bad = over(bad_color(&visuals), background);
         for k in &colored {
@@ -116,7 +125,15 @@ fn types_are_told_apart_in_both_themes() {
         }
         // One hue per family, in the sidebar's order: neighbors apart for normal vision and
         // with protanopia or deuteranopia.
-        let hues = [Mag, Eog, Ecg, Emg, Seeg, Resp, Stim];
+        let hues = [
+            ChannelKind::MAG,
+            ChannelKind::EOG,
+            ChannelKind::ECG,
+            ChannelKind::EMG,
+            ChannelKind::SEEG,
+            ChannelKind::RESP,
+            ChannelKind::STIM,
+        ];
         for pair in hues.windows(2) {
             let (a, b) = (color(&pair[0]), color(&pair[1]));
             let normal = delta_e(a, b, &NORMAL);
@@ -128,7 +145,12 @@ fn types_are_told_apart_in_both_themes() {
             );
         }
         // Within a family, shades told apart.
-        for pair in [[Mag, Grad], [Grad, RefMeg], [Seeg, Ecog], [Ecog, Dbs]] {
+        for pair in [
+            [ChannelKind::MAG, ChannelKind::GRAD],
+            [ChannelKind::GRAD, ChannelKind::REF_MEG],
+            [ChannelKind::SEEG, ChannelKind::ECOG],
+            [ChannelKind::ECOG, ChannelKind::DBS],
+        ] {
             let normal = delta_e(color(&pair[0]), color(&pair[1]), &NORMAL);
             assert!(normal >= 8.0, "{pair:?}: ΔE {normal:.1}");
         }

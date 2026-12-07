@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::common::shared_gpu;
-use crate::kinds::{KINDS, kind_index};
+use crate::common::{KINDS, kind_index};
 use eframe::egui::{self, Key, Modifiers};
 use eframe::egui_wgpu;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -3520,8 +3520,14 @@ fn scale_bars_show_beside_their_rows_and_hide() {
             .map(|(b, _)| (b.kind.clone(), b.channel.0))
             .collect::<Vec<_>>()
     };
-    use crate::kinds::{Ecg, Eeg, Eog};
-    assert_eq!(kinds(&harness), [(Eeg, 0), (Eog, 2), (Ecg, 3)]);
+    assert_eq!(
+        kinds(&harness),
+        [
+            (ChannelKind::EEG, 0),
+            (ChannelKind::EOG, 2),
+            (ChannelKind::ECG, 3)
+        ]
+    );
     let traces = viewer(&harness).layout().unwrap().traces;
     let view = viewer(&harness).view();
     let row_height = view.row_height(f64::from(traces.height())) as f32;

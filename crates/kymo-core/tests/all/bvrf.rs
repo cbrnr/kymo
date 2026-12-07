@@ -231,7 +231,6 @@ fn presets_open_with_their_channels_markers_and_start() {
     // Kinds from the types, the photo sensor in mV through its coefficient, the offset.
     let file = TempFile::preset("bvrf-int16");
     let rec = open(file.path()).0;
-    use crate::kinds::*;
     let summary: Vec<(ChannelKind, Option<f64>, f64)> = rec
         .channels()
         .iter()
@@ -241,13 +240,13 @@ fn presets_open_with_their_channels_markers_and_start() {
     assert_eq!(
         summary[..8],
         [
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eog, uv, 0.0),
-            (Ecg, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EOG, uv, 0.0),
+            (ChannelKind::ECG, uv, 0.0),
             (ChannelKind::named("PHOTO"), Some(1e-3), 0.0),
         ]
     );
@@ -383,25 +382,24 @@ fn channels_give_names_units_scaling_and_kinds() {
             )
         })
         .collect();
-    use crate::kinds::*;
     assert_eq!(
         summary,
         [
-            ("Fz", Eeg, "µV", 0.5, 0.0),
+            ("Fz", ChannelKind::EEG, "µV", 0.5, 0.0),
             // Types as written.
             ("Photo", ChannelKind::named("PHOTO"), "mV", 0.3 * 0.001, 2.0),
             ("SpO2", ChannelKind::named("SPO2"), "%", 1.0, 0.0),
             ("GSR", ChannelKind::named("gsr"), "mV", 0.1, 0.0),
-            ("Odd", Misc, "", 1.0, 0.0),
-            ("VEOG", Eog, "µV", 1.0, 0.0),
-            ("EKG", Ecg, "mV", 1.0, 0.0),
-            ("Chin", Emg, "µV", 1.0, 0.0),
-            ("Trig", Stim, "", 1.0, 0.0),
+            ("Odd", ChannelKind::MISC, "", 1.0, 0.0),
+            ("VEOG", ChannelKind::EOG, "µV", 1.0, 0.0),
+            ("EKG", ChannelKind::ECG, "mV", 1.0, 0.0),
+            ("Chin", ChannelKind::EMG, "µV", 1.0, 0.0),
+            ("Trig", ChannelKind::STIM, "", 1.0, 0.0),
             ("Acc", ChannelKind::named("ACC"), "g", 1.0, 0.0),
-            ("Untyped", Misc, "µV", 1.0, 0.0),
-            ("MEG1", Mag, "fT", 1.0, 0.0),
-            ("Ch13", Eeg, "µV", 1.0, 0.0),
-            ("Cz", Eeg, "µV", 1.0, 0.0),
+            ("Untyped", ChannelKind::MISC, "µV", 1.0, 0.0),
+            ("MEG1", ChannelKind::MAG, "fT", 1.0, 0.0),
+            ("Ch13", ChannelKind::EEG, "µV", 1.0, 0.0),
+            ("Cz", ChannelKind::EEG, "µV", 1.0, 0.0),
         ]
     );
     assert_eq!(rec.grid(GridId(0)).len(), 3);

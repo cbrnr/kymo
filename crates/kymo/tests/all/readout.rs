@@ -310,32 +310,31 @@ fn stim_channels_read_their_codes() {
 /// it measures the same quantity; other channels keep their own unit.
 #[test]
 fn readings_show_each_types_unit() {
-    use crate::kinds::*;
     use kymo::ui::readout::display_unit;
     use kymo_core::Unit;
     let cases: [(ChannelKind, &str, &str, f64); 19] = [
-        (Mag, "T", "fT", 1e15),
-        (Mag, "pT", "fT", 1e3),
-        (RefMeg, "T", "fT", 1e15),
-        (RefMeg, "T/m", "fT/cm", 1e13),
-        (Grad, "T/m", "fT/cm", 1e13),
-        (Grad, "fT/cm", "fT/cm", 1.0),
-        (Eeg, "V", "\u{b5}V", 1e6),
-        (Eeg, "uV", "\u{b5}V", 1.0),
-        (Eog, "mV", "\u{b5}V", 1e3),
-        (Bio, "\u{3bc}V", "\u{b5}V", 1.0),
-        (Seeg, "uV", "mV", 1e-3),
+        (ChannelKind::MAG, "T", "fT", 1e15),
+        (ChannelKind::MAG, "pT", "fT", 1e3),
+        (ChannelKind::REF_MEG, "T", "fT", 1e15),
+        (ChannelKind::REF_MEG, "T/m", "fT/cm", 1e13),
+        (ChannelKind::GRAD, "T/m", "fT/cm", 1e13),
+        (ChannelKind::GRAD, "fT/cm", "fT/cm", 1.0),
+        (ChannelKind::EEG, "V", "\u{b5}V", 1e6),
+        (ChannelKind::EEG, "uV", "\u{b5}V", 1.0),
+        (ChannelKind::EOG, "mV", "\u{b5}V", 1e3),
+        (ChannelKind::BIO, "\u{3bc}V", "\u{b5}V", 1.0),
+        (ChannelKind::SEEG, "uV", "mV", 1e-3),
         // Types of their own whose own quantity is voltage.
         (ChannelKind::named("HEOG"), "mV", "\u{b5}V", 1e3),
         (ChannelKind::named("SaO2"), "V", "\u{b5}V", 1e6),
         // A type kymo doesn't know keeps its unit.
         (ChannelKind::named("Gaze"), "mV", "mV", 1.0),
         // Units of another quantity, or none MNE has for the type: kept.
-        (Eeg, "AU", "AU", 1.0),
-        (Bio, "%", "%", 1.0),
-        (Resp, "mV", "mV", 1.0),
-        (Misc, "V", "V", 1.0),
-        (Stim, "Boolean", "", 1.0),
+        (ChannelKind::EEG, "AU", "AU", 1.0),
+        (ChannelKind::BIO, "%", "%", 1.0),
+        (ChannelKind::RESP, "mV", "mV", 1.0),
+        (ChannelKind::MISC, "V", "V", 1.0),
+        (ChannelKind::STIM, "Boolean", "", 1.0),
     ];
     for (kind, unit, label, factor) in cases {
         let (got, f) = display_unit(&kind, &Unit::from_label(unit));

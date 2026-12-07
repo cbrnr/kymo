@@ -6,23 +6,22 @@ use kymo_testgen::{Spec, TempFile};
 
 #[test]
 fn type_names_are_known_by_any_spelling_and_case() {
-    use crate::kinds::*;
     // MNE's names of the types kymo knows, and their names as shown.
     let named = [
-        ("eeg", Eeg, "EEG"),
-        ("eog", Eog, "EOG"),
-        ("ecg", Ecg, "ECG"),
-        ("emg", Emg, "EMG"),
-        ("stim", Stim, "Stim"),
-        ("misc", Misc, "Misc"),
-        ("mag", Mag, "MEG Mag"),
-        ("grad", Grad, "MEG Grad"),
-        ("ref_meg", RefMeg, "MEG Ref"),
-        ("seeg", Seeg, "sEEG"),
-        ("ecog", Ecog, "ECoG"),
-        ("dbs", Dbs, "DBS"),
-        ("resp", Resp, "Resp"),
-        ("bio", Bio, "Bio"),
+        ("eeg", ChannelKind::EEG, "EEG"),
+        ("eog", ChannelKind::EOG, "EOG"),
+        ("ecg", ChannelKind::ECG, "ECG"),
+        ("emg", ChannelKind::EMG, "EMG"),
+        ("stim", ChannelKind::STIM, "Stim"),
+        ("misc", ChannelKind::MISC, "Misc"),
+        ("mag", ChannelKind::MAG, "MEG Mag"),
+        ("grad", ChannelKind::GRAD, "MEG Grad"),
+        ("ref_meg", ChannelKind::REF_MEG, "MEG Ref"),
+        ("seeg", ChannelKind::SEEG, "sEEG"),
+        ("ecog", ChannelKind::ECOG, "ECoG"),
+        ("dbs", ChannelKind::DBS, "DBS"),
+        ("resp", ChannelKind::RESP, "Resp"),
+        ("bio", ChannelKind::BIO, "Bio"),
     ];
     for (mne, kind, shown) in named {
         assert_eq!(kind.mne_name(), mne);
@@ -35,7 +34,7 @@ fn type_names_are_known_by_any_spelling_and_case() {
         assert_eq!(ChannelKind::named(&mne.to_uppercase()), kind, "{mne}");
         assert_eq!(ChannelKind::named(shown), kind, "{mne}");
     }
-    assert_eq!(ChannelKind::named(" EEG "), Eeg);
+    assert_eq!(ChannelKind::named(" EEG "), ChannelKind::EEG);
     // MNE's other types are types of their own, shown as kymo spells them.
     for (mne, shown) in [
         ("chpi", "cHPI"),
@@ -60,14 +59,14 @@ fn type_names_are_known_by_any_spelling_and_case() {
             (shown, mne, mne)
         );
         assert!(kind.known().is_some(), "{mne}");
-        assert_ne!(kind, Misc, "{mne}");
+        assert_ne!(kind, ChannelKind::MISC, "{mne}");
     }
     // Other spellings: BIDS', EDF+'s and others.
     for (other, kind) in [
-        ("MEGMAG", Mag),
-        ("MEGGRADPLANAR", Grad),
-        ("MEGREFMAG", RefMeg),
-        ("EKG", Ecg),
+        ("MEGMAG", ChannelKind::MAG),
+        ("MEGGRADPLANAR", ChannelKind::GRAD),
+        ("MEGREFMAG", ChannelKind::REF_MEG),
+        ("EKG", ChannelKind::ECG),
         ("TEMP", ChannelKind::named("temperature")),
     ] {
         assert_eq!(ChannelKind::named(other), kind, "{other}");
@@ -104,11 +103,11 @@ fn type_names_are_known_by_any_spelling_and_case() {
             ChannelKind::named(&name.to_lowercase()).name(),
             name.to_lowercase()
         );
-        assert_ne!(kind, Misc, "{name}");
+        assert_ne!(kind, ChannelKind::MISC, "{name}");
     }
     // No name is misc.
-    assert_eq!(ChannelKind::named(""), Misc);
-    assert_eq!(ChannelKind::named("  "), Misc);
+    assert_eq!(ChannelKind::named(""), ChannelKind::MISC);
+    assert_eq!(ChannelKind::named("  "), ChannelKind::MISC);
 }
 
 #[test]
@@ -255,7 +254,6 @@ fn units_show_as_symbols() {
 fn edf_labels_and_units_give_kinds() {
     let file = TempFile::written(&Spec::preset("edf+c-kinds").unwrap());
     let (rec, _) = Recording::new(kymo_core::open(file.path()).unwrap()).unwrap();
-    use crate::kinds::*;
     let kinds: Vec<(&str, ChannelKind)> = rec
         .channels()
         .iter()
@@ -264,18 +262,18 @@ fn edf_labels_and_units_give_kinds() {
     assert_eq!(
         kinds,
         [
-            ("EEG Fz", Eeg),
-            ("SEEG LA1", Seeg),
-            ("ECOG G1", Ecog),
-            ("DBS L1", Dbs),
-            ("EOG L", Eog),
-            ("ECG", Ecg),
-            ("EMG chin", Emg),
-            ("Resp chest", Resp),
+            ("EEG Fz", ChannelKind::EEG),
+            ("SEEG LA1", ChannelKind::SEEG),
+            ("ECOG G1", ChannelKind::ECOG),
+            ("DBS L1", ChannelKind::DBS),
+            ("EOG L", ChannelKind::EOG),
+            ("ECG", ChannelKind::ECG),
+            ("EMG chin", ChannelKind::EMG),
+            ("Resp chest", ChannelKind::RESP),
             ("SaO2 finger", ChannelKind::named("SaO2")),
-            ("MEG 0111", Mag),
-            ("MEG 0112", Grad),
-            ("TRIGGER", Stim),
+            ("MEG 0111", ChannelKind::MAG),
+            ("MEG 0112", ChannelKind::GRAD),
+            ("TRIGGER", ChannelKind::STIM),
         ]
     );
     let grad = &rec.channels()[10];

@@ -237,7 +237,6 @@ proptest! {
 
 #[test]
 fn presets_open_with_their_channels() {
-    use crate::kinds::*;
     for preset in [
         "fif-float32-meg",
         "fif-int16-skips",
@@ -319,30 +318,30 @@ fn presets_open_with_their_channels() {
     assert_eq!(
         kinds("fif-float32-meg"),
         [
-            k(Mag, "T"),
-            k(Grad, "T/m"),
-            k(Grad, "T/m"),
-            k(Mag, "T"),
-            k(Eeg, "V"),
-            k(Eeg, "V"),
-            k(Eeg, "V"),
-            k(Eeg, "V"),
-            k(Eog, "V"),
-            k(Ecg, "V"),
+            k(ChannelKind::MAG, "T"),
+            k(ChannelKind::GRAD, "T/m"),
+            k(ChannelKind::GRAD, "T/m"),
+            k(ChannelKind::MAG, "T"),
+            k(ChannelKind::EEG, "V"),
+            k(ChannelKind::EEG, "V"),
+            k(ChannelKind::EEG, "V"),
+            k(ChannelKind::EEG, "V"),
+            k(ChannelKind::EOG, "V"),
+            k(ChannelKind::ECG, "V"),
             // A stim channel whose calibration isn't 1: a line in volts, read as misc.
-            k(Misc, "V"),
-            k(Stim, ""),
+            k(ChannelKind::MISC, "V"),
+            k(ChannelKind::STIM, ""),
         ]
     );
     assert_eq!(
         kinds("fif-int32-varying"),
         [
-            k(Eeg, "V"),
-            k(Eeg, "V"),
-            k(Seeg, "V"),
-            k(Ecog, "V"),
-            k(Emg, "V"),
-            k(Ecg, "V"),
+            k(ChannelKind::EEG, "V"),
+            k(ChannelKind::EEG, "V"),
+            k(ChannelKind::SEEG, "V"),
+            k(ChannelKind::ECOG, "V"),
+            k(ChannelKind::EMG, "V"),
+            k(ChannelKind::ECG, "V"),
         ]
     );
     let rec = open(TempFile::preset("fif-float32-meg").path());
@@ -703,30 +702,29 @@ fn coils_tell_types_of_one_kind_apart() {
 
 #[test]
 fn channel_kinds_units_and_names() {
-    use crate::kinds::*;
     // (FIFF kind, unit, calibration) and the expected kind and unit.
     let cases = [
-        (1, 112, 1.0, Mag, "T"),
-        (1, 201, 1.0, Grad, "T/m"),
-        (301, 112, 1.0, RefMeg, "T"),
-        (2, 107, 1.0, Eeg, "V"),
-        (3, 107, 1.0, Stim, "V"),
+        (1, 112, 1.0, ChannelKind::MAG, "T"),
+        (1, 201, 1.0, ChannelKind::GRAD, "T/m"),
+        (301, 112, 1.0, ChannelKind::REF_MEG, "T"),
+        (2, 107, 1.0, ChannelKind::EEG, "V"),
+        (3, 107, 1.0, ChannelKind::STIM, "V"),
         // A stim channel whose calibration isn't 1 is a line in volts or an analog input.
-        (3, 107, 3.0517578e-4, Misc, "V"),
-        (102, 0, 1.0, Bio, ""),
-        (202, 107, 1.0, Eog, "V"),
-        (302, 107, 1.0, Emg, "V"),
-        (402, 107, 1.0, Ecg, "V"),
-        (502, 107, 1.0, Misc, "V"),
-        (602, 107, 1.0, Resp, "V"),
-        (802, 107, 1.0, Seeg, "V"),
-        (803, 107, 1.0, Dbs, "V"),
-        (902, 107, 1.0, Ecog, "V"),
-        (201, 112, 1.0, Misc, "T"),
+        (3, 107, 3.0517578e-4, ChannelKind::MISC, "V"),
+        (102, 0, 1.0, ChannelKind::BIO, ""),
+        (202, 107, 1.0, ChannelKind::EOG, "V"),
+        (302, 107, 1.0, ChannelKind::EMG, "V"),
+        (402, 107, 1.0, ChannelKind::ECG, "V"),
+        (502, 107, 1.0, ChannelKind::MISC, "V"),
+        (602, 107, 1.0, ChannelKind::RESP, "V"),
+        (802, 107, 1.0, ChannelKind::SEEG, "V"),
+        (803, 107, 1.0, ChannelKind::DBS, "V"),
+        (902, 107, 1.0, ChannelKind::ECOG, "V"),
+        (201, 112, 1.0, ChannelKind::MISC, "T"),
         (900, -1, 1.0, ChannelKind::named("syst"), ""),
         // fNIRS without a coil MNE knows.
-        (1100, 114, 1.0, Misc, "\u{b0}C"),
-        (502, 118, 1.0, Misc, "s\u{b2}"),
+        (1100, 114, 1.0, ChannelKind::MISC, "\u{b0}C"),
+        (502, 118, 1.0, ChannelKind::MISC, "s\u{b2}"),
         // Eye tracking positions, in pixels.
         (1400, 210, 1.0, ChannelKind::named("eyegaze"), "px"),
         (1200, 114, 1.0, ChannelKind::named("temperature"), "\u{b0}C"),
@@ -766,7 +764,7 @@ fn channel_kinds_units_and_names() {
     );
     let rec = Built::new(&bytes).open();
     assert_eq!(rec.channels()[0].name, long);
-    assert_eq!(rec.channels()[0].kind, Eog);
+    assert_eq!(rec.channels()[0].kind, ChannelKind::EOG);
     let bytes = file(
         |t| {
             t.int(kind::NCHAN, 3).float(kind::SFREQ, 100.0);
@@ -1275,9 +1273,8 @@ fn only_the_combined_stim_channel_has_events() {
             .map(|c| (c.kind.clone(), c.events, c.trigger_mask))
             .collect::<Vec<_>>()
     };
-    use crate::kinds::*;
-    let combined = || (Stim, true, Some(0xffff));
-    let line = || (Stim, false, None);
+    let combined = || (ChannelKind::STIM, true, Some(0xffff));
+    let line = || (ChannelKind::STIM, false, None);
     // STI101 wins over STI 014, which is then one more line() it combines.
     assert_eq!(
         stim(&[("STI001", 1.0), ("STI 014", 1.0), ("STI101", 1.0)]),
@@ -1291,7 +1288,10 @@ fn only_the_combined_stim_channel_has_events() {
     // channel has events, unmasked.
     assert_eq!(
         stim(&[("DIN1", 1.0), ("STI 014", 0.5)]),
-        [(Stim, true, None), (Misc, true, None)]
+        [
+            (ChannelKind::STIM, true, None),
+            (ChannelKind::MISC, true, None)
+        ]
     );
 }
 

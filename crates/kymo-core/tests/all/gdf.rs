@@ -263,7 +263,6 @@ proptest! {
 
 #[test]
 fn presets_open_with_their_channels_and_events() {
-    use crate::kinds::*;
     for preset in ["gdf1-float64", "gdf2-int32", "gdf2-mixed"] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
@@ -346,14 +345,14 @@ fn presets_open_with_their_channels_and_events() {
     assert_eq!(
         gdf1,
         [
-            ch(Eeg, "uV", &filtered),
-            ch(Eeg, "uV", &filtered),
-            ch(Eeg, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
             // "EOG:L" reads as EDF's "EOG L".
-            ch(Eog, "uV", &filtered),
-            ch(Eeg, "uV", &filtered),
-            ch(Ecg, "mV", &filtered),
-            ch(Stim, "Boolean", "No filtering"),
+            ch(ChannelKind::EOG, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
+            ch(ChannelKind::ECG, "mV", &filtered),
+            ch(ChannelKind::STIM, "Boolean", "No filtering"),
         ]
     );
     // The DC channel is read relative to its first sample, folded into the offset; the
@@ -368,15 +367,15 @@ fn presets_open_with_their_channels_and_events() {
     assert_eq!(
         gdf2,
         [
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            ch(Ecg, "mV", &filtered),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            ch(ChannelKind::ECG, "mV", &filtered),
             // Not a voltage, without a type prefix: Misc.
-            ch(Misc, "%", "LP:1Hz"),
-            ch(Stim, "Boolean", ""),
+            ch(ChannelKind::MISC, "%", "LP:1Hz"),
+            ch(ChannelKind::STIM, "Boolean", ""),
         ]
     );
     assert_eq!(rec.channels()[0].unit.to_si, Some(1e-6));
@@ -674,16 +673,15 @@ fn status_channels_are_masked() {
 
 #[test]
 fn kinds_from_labels() {
-    use crate::kinds::*;
     let labels = [
-        ("EEG:C3", Eeg),
-        ("EOG:ch01", Eog),
-        ("EOG L", Eog),
-        ("EMG:chin", Emg),
-        ("ECG", Ecg),
-        ("STATUS", Stim),
-        ("Trigger", Stim),
-        ("C3", Eeg),
+        ("EEG:C3", ChannelKind::EEG),
+        ("EOG:ch01", ChannelKind::EOG),
+        ("EOG L", ChannelKind::EOG),
+        ("EMG:chin", ChannelKind::EMG),
+        ("ECG", ChannelKind::ECG),
+        ("STATUS", ChannelKind::STIM),
+        ("Trigger", ChannelKind::STIM),
+        ("C3", ChannelKind::EEG),
     ];
     let channels = labels
         .iter()

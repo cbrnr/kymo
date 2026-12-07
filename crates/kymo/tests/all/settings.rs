@@ -564,30 +564,29 @@ fn recent_recordings_are_kept_in_storage() {
 /// those are centered on the whole recording and scaled each channel on its own.
 #[test]
 fn per_type_defaults() {
-    use crate::kinds::*;
     let types = Settings::default().types;
     let named = ChannelKind::named;
     let shared = [
-        Eeg,
-        Mag,
-        Grad,
-        RefMeg,
-        Eog,
+        ChannelKind::EEG,
+        ChannelKind::MAG,
+        ChannelKind::GRAD,
+        ChannelKind::REF_MEG,
+        ChannelKind::EOG,
         named("HEOG"),
-        Ecg,
-        Emg,
-        Seeg,
-        Ecog,
-        Dbs,
+        ChannelKind::ECG,
+        ChannelKind::EMG,
+        ChannelKind::SEEG,
+        ChannelKind::ECOG,
+        ChannelKind::DBS,
     ];
     for kind in &shared {
         assert!(types.remove_drift(kind), "{kind:?}");
         assert!(!types.own_scale(kind), "{kind:?}");
     }
     for kind in [
-        Resp,
-        Misc,
-        Bio,
+        ChannelKind::RESP,
+        ChannelKind::MISC,
+        ChannelKind::BIO,
         named("SaO2"),
         named("Temperature"),
         named("Gaze"),
@@ -595,12 +594,12 @@ fn per_type_defaults() {
         assert!(!types.remove_drift(&kind), "{kind:?}");
         assert!(types.own_scale(&kind), "{kind:?}");
     }
-    assert!(!types.remove_drift(&Stim) && !types.own_scale(&Stim));
+    assert!(!types.remove_drift(&ChannelKind::STIM) && !types.own_scale(&ChannelKind::STIM));
     // Ticked, stim stays as it is.
     let mut ticked = TypeSettings::default();
-    ticked.set_remove_drift(&Stim, true);
-    ticked.set_own_scale(&Stim, true);
-    assert!(!ticked.remove_drift(&Stim) && !ticked.own_scale(&Stim));
+    ticked.set_remove_drift(&ChannelKind::STIM, true);
+    ticked.set_own_scale(&ChannelKind::STIM, true);
+    assert!(!ticked.remove_drift(&ChannelKind::STIM) && !ticked.own_scale(&ChannelKind::STIM));
 }
 
 /// Settings per type kept before types were names, a key per setting and type by MNE's

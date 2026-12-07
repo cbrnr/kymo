@@ -84,11 +84,15 @@ fn recording_in(kinds: &[ChannelKind], streams: &[Range<u32>]) -> Recording {
 /// second starting at the second EEG block, as a type's channels stay together within a
 /// stream.
 fn blocks() -> (Recording, ViewState) {
-    use crate::kinds::{Eeg, Eog, Stim};
-    let kinds: Vec<_> = [(Eeg, 10), (Eog, 2), (Eeg, 10), (Stim, 1)]
-        .into_iter()
-        .flat_map(|(kind, n)| std::iter::repeat_n(kind, n))
-        .collect();
+    let kinds: Vec<_> = [
+        (ChannelKind::EEG, 10),
+        (ChannelKind::EOG, 2),
+        (ChannelKind::EEG, 10),
+        (ChannelKind::STIM, 1),
+    ]
+    .into_iter()
+    .flat_map(|(kind, n)| std::iter::repeat_n(kind, n))
+    .collect();
     let rec = recording_in(&kinds, &[0..12, 12..23]);
     let mut view = ViewState::new(&rec);
     view.set_rows(4);
@@ -137,37 +141,44 @@ fn each_type_on_screen_gets_one_but_stim() {
 
 #[test]
 fn a_bar_stays_put_while_its_block_scrolls_and_leaves_with_it() {
-    use crate::kinds::{Eeg, Eog};
     let (rec, mut view) = blocks();
     // Within the first EEG block, at the top row's middle wherever the rows are.
     for step in 0..=80 {
         view.set_top(f64::from(step) / 10.0);
         assert_eq!(
             placed(&rec, &view)[0],
-            (Eeg, view.visible_channels()[0].0, 0.5)
+            (ChannelKind::EEG, view.visible_channels()[0].0, 0.5)
         );
     }
     // The block's last row rises above the top row's middle and pushes it up, until less
     // than the bar's half (a quarter row) is left above; then the next EEG block has it.
-    let eeg = |view: &ViewState| placed(&rec, view).into_iter().find(|b| b.0 == Eeg);
+    let eeg = |view: &ViewState| {
+        placed(&rec, view)
+            .into_iter()
+            .find(|b| b.0 == ChannelKind::EEG)
+    };
     for (top, middle) in [(9.0, 0.5), (9.1, 0.4), (9.2, 0.3), (9.25, 0.25)] {
         view.set_top(top);
-        assert_eq!(eeg(&view), Some((Eeg, 9, middle)), "top {top}");
+        assert_eq!(eeg(&view), Some((ChannelKind::EEG, 9, middle)), "top {top}");
     }
     view.set_top(9.3);
     // Rows 12.. are EEG again: its first row's middle, 12.5 − 9.3.
-    assert_eq!(eeg(&view), Some((Eeg, 12, 3.2)));
+    assert_eq!(eeg(&view), Some((ChannelKind::EEG, 12, 3.2)));
     // The EOG block, at its first row's middle once all of the bar shows.
-    let eog = |view: &ViewState| placed(&rec, view).into_iter().find(|b| b.0 == Eog);
+    let eog = |view: &ViewState| {
+        placed(&rec, view)
+            .into_iter()
+            .find(|b| b.0 == ChannelKind::EOG)
+    };
     view.set_top(6.0);
     assert_eq!(eog(&view), None, "below the screen");
     view.set_top(6.8);
     // Row 10's middle, 3.7 rows down, leaves too little room for a bar of 2/3 row.
     assert_eq!(eog(&view), None);
     view.set_top(7.0);
-    assert_eq!(eog(&view), Some((Eog, 10, 3.5)));
+    assert_eq!(eog(&view), Some((ChannelKind::EOG, 10, 3.5)));
     view.set_top(11.0);
-    assert_eq!(eog(&view), Some((Eog, 11, 0.5)));
+    assert_eq!(eog(&view), Some((ChannelKind::EOG, 11, 0.5)));
     // Stim, the last row, never.
     view.apply(Action::LastChannels);
     assert!(placed(&rec, &view).iter().all(|b| b.0 != ChannelKind::STIM));
@@ -175,17 +186,16 @@ fn a_bar_stays_put_while_its_block_scrolls_and_leaves_with_it() {
 
 #[test]
 fn bad_rows_keep_it_and_hidden_ones_join_blocks() {
-    use crate::kinds::Eeg;
     let (rec, mut view) = blocks();
     view.set_bad(ChannelId(0), true);
-    assert_eq!(placed(&rec, &view)[0], (Eeg, 0, 0.5));
+    assert_eq!(placed(&rec, &view)[0], (ChannelKind::EEG, 0, 0.5));
     view.set_bad(ChannelId(0), false);
     // Without the EOG rows the two EEG blocks are one, which keeps the bar at the top.
     view.set_shown(ChannelId(10), false);
     view.set_shown(ChannelId(11), false);
     view.set_top(9.3);
     assert_eq!(view.top(), 9.3);
-    assert_eq!(placed(&rec, &view)[0], (Eeg, 9, 0.5));
+    assert_eq!(placed(&rec, &view)[0], (ChannelKind::EEG, 9, 0.5));
 }
 
 #[test]
