@@ -15,7 +15,7 @@ use crate::types::{self, TypeSettings};
 
 /// Seconds shown at first and after [`Action::DefaultWindow`], unless set otherwise.
 pub const DEFAULT_SPAN: f64 = 20.0;
-/// Channel rows shown at first, as MNE's `n_channels`.
+/// Channel rows shown at first, unless set otherwise; as MNE's `n_channels`.
 pub const DEFAULT_ROWS: usize = 20;
 /// The shortest window, in samples of the fastest grid.
 pub const MIN_SPAN_SAMPLES: f64 = 10.0;
@@ -229,6 +229,12 @@ impl ViewState {
     /// As [`new`](Self::new), showing `seconds` at first and after
     /// [`Action::DefaultWindow`].
     pub fn with_default_span(recording: &Recording, seconds: f64) -> Self {
+        Self::with_defaults(recording, seconds, DEFAULT_ROWS)
+    }
+
+    /// As [`with_default_span`](Self::with_default_span), with `rows` rows at first (at
+    /// least 1; all of them if there are fewer).
+    pub fn with_defaults(recording: &Recording, seconds: f64, rows: usize) -> Self {
         let channels = recording.channels();
         let rate = recording.sfreq();
         let stream_of = stream_of(recording);
@@ -261,7 +267,7 @@ impl ViewState {
             span: DEFAULT_SPAN,
             default_span: DEFAULT_SPAN,
             top: 0.0,
-            rows: DEFAULT_ROWS,
+            rows: rows.max(1),
             jumps: 0,
             fitted: HashMap::new(),
             scale: 1.0,

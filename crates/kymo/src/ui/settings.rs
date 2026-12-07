@@ -4,8 +4,8 @@ use eframe::egui::{self, Ui};
 
 use crate::disk_cache::{DiskCache, format_bytes};
 use crate::settings::{
-    DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings, TILE_CACHE_MB, Theme,
-    TraceWidth, UNLIMITED,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
+    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
 };
 use crate::ui::minimap;
 use crate::ui::stepper::stepper;
@@ -96,6 +96,21 @@ pub fn settings_window(
                             .labelled_by(label.id);
                             ui.end_row();
                             hint(ui, "Seconds shown when a recording opens.");
+                            let label = ui.label("Default Channels");
+                            // Whole rows: a typed fraction rounds.
+                            let mut rows = settings.default_channels as f64;
+                            stepper(
+                                ui,
+                                &mut rows,
+                                *DEFAULT_CHANNELS.start() as f64..=*DEFAULT_CHANNELS.end() as f64,
+                                1.0,
+                                "",
+                                "Default Channels",
+                            )
+                            .labelled_by(label.id);
+                            settings.default_channels = rows.round() as usize;
+                            ui.end_row();
+                            hint(ui, "Channels shown when a recording opens.");
                             ui.label("Minimap");
                             ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS);
                             ui.end_row();
@@ -177,11 +192,12 @@ pub fn settings_window(
 const GAP: f32 = 12.0;
 
 /// The settings' row labels, in the first column.
-const LABELS: [&str; 10] = [
+const LABELS: [&str; 11] = [
     "Theme",
     "Traces",
     "Channel Types",
     "Default Window",
+    "Default Channels",
     "Scale",
     "Minimap",
     "Tile Cache",

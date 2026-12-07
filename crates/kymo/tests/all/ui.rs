@@ -4147,6 +4147,13 @@ fn settings_apply_at_once() {
     harness.step();
     assert_eq!(viewer(&harness).view().time(), 5.0..17.5);
 
+    // The default channels: whole rows, for recordings opened from now on; the rows on
+    // screen stay.
+    let rows = viewer(&harness).view().rows();
+    set_field(&mut harness, "Default Channels", 7.6);
+    assert_eq!(harness.state().settings().default_channels, 8);
+    assert_eq!(viewer(&harness).view().rows(), rows);
+
     pick_budget(&mut harness, "GPU Memory", "1 GB");
     assert_eq!(harness.state().settings().gpu_memory_mb, 1024);
     // The default is offered, and marked.
@@ -4179,12 +4186,14 @@ fn default_window_steps_and_takes_typed_values() {
     harness.key_press_modifiers(command(), Key::Comma);
     harness.step();
     let seconds = |harness: &Harness<'_, KymoApp>| harness.state().settings().default_window_s;
-    let arrow = |harness: &Harness<'_, KymoApp>, name: &str| {
+    // The Default Window's arrows: the first stepper's.
+    fn first<'h>(harness: &'h Harness<'_, KymoApp>, name: &'h str) -> egui_kittest::Node<'h> {
         harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, name)
-            .rect()
-            .center()
-    };
+            .query_all_by_role_and_label(egui::accesskit::Role::Button, name)
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap()
+    }
+    let arrow = |harness: &Harness<'_, KymoApp>, name: &str| first(harness, name).rect().center();
 
     let up = arrow(&harness, "Up");
     harness.hover_at(up);
@@ -4227,13 +4236,9 @@ fn default_window_steps_and_takes_typed_values() {
     harness.run_steps(2);
     assert_eq!(seconds(&harness), off);
     set_field(&mut harness, "Default Window", 21.0);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Down")
-        .click();
+    first(&harness, "Down").click();
     harness.run_steps(2);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Down")
-        .click();
+    first(&harness, "Down").click();
     harness.run_steps(2);
     assert_eq!(seconds(&harness), 19.0);
 
@@ -4899,17 +4904,21 @@ fn settings_are_kept_between_runs() {
         harness.key_press_modifiers(command(), Key::Comma);
         harness.step();
         set_field(&mut harness, "Default Window", 8.0);
+        set_field(&mut harness, "Default Channels", 5.0);
         pick_budget(&mut harness, "Tile Cache", "1 GB");
         eframe::App::save(harness.state_mut(), &mut storage);
     }
 
-    // The next run starts with them: a recording opens with an 8 s window and a 1 GB cache.
+    // The next run starts with them: a recording opens with an 8 s window, 5 rows and a
+    // 1 GB cache.
     let settings = Settings::load(Some(&storage));
     assert_eq!(settings.default_window_s, 8.0);
+    assert_eq!(settings.default_channels, 5);
     assert_eq!(settings.tile_cache_mb, 1024);
     let mut harness = window_with(file.path(), settings);
     ready(&mut harness);
     assert_eq!(viewer(&harness).view().time(), 0.0..8.0);
+    assert_eq!(viewer(&harness).view().rows(), 5);
     assert_eq!(viewer(&harness).cache().budget(), 1024 << 20);
     assert!(!harness.state().settings_open());
 }
@@ -7206,6 +7215,7 @@ fn settings_put_appearance_first_and_memory_last() {
         "Theme",
         "Channel Types",
         "Default Window",
+        "Default Channels",
         "Minimap",
         "Tile Cache",
         "GPU Memory",

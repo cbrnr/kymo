@@ -1815,6 +1815,7 @@ impl KymoApp {
                     document,
                     service,
                     self.options.settings.default_window_s,
+                    self.options.settings.default_channels,
                     self.stim_options,
                 );
                 viewer.set_trace_width(self.options.settings.trace_width);
