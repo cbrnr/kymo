@@ -65,28 +65,86 @@ impl Widget for PushButton {
         } else {
             (vec2(0.0, ui.spacing().interact_size.y), 5.0)
         };
-        ui.scope(|ui| {
-            let w = &mut ui.visuals_mut().widgets;
-            for (visuals, fill) in [
-                (&mut w.noninteractive, colors.fill),
-                (&mut w.inactive, colors.fill),
-                // No change while hovered, as on macOS; darker while pressed.
-                (&mut w.hovered, colors.fill),
-                (&mut w.active, colors.pressed),
-            ] {
-                visuals.weak_bg_fill = fill;
-                visuals.bg_fill = fill;
-                visuals.bg_stroke = Stroke::NONE;
-                visuals.corner_radius = egui::CornerRadius::from(radius);
-                visuals.expansion = 0.0;
-                if let Some(text) = colors.text {
-                    visuals.fg_stroke.color = text;
+        let response = ui
+            .scope(|ui| {
+                // The id the button takes: a button with the keyboard's focus is drawn as
+                // pressed by egui, but on macOS keeps its fill and gets a ring.
+                let id = ui.next_auto_id();
+                let ctx = ui.ctx().clone();
+                let pressed = ctx
+                    .read_response(id)
+                    .is_some_and(|r| r.is_pointer_button_down_on());
+                let active = if ctx.memory(|m| m.has_focus(id)) && !pressed {
+                    colors.fill
+                } else {
+                    colors.pressed
+                };
+                let w = &mut ui.visuals_mut().widgets;
+                for (visuals, fill) in [
+                    (&mut w.noninteractive, colors.fill),
+                    (&mut w.inactive, colors.fill),
+                    // No change while hovered, as on macOS; darker while pressed.
+                    (&mut w.hovered, colors.fill),
+                    (&mut w.active, active),
+                ] {
+                    visuals.weak_bg_fill = fill;
+                    visuals.bg_fill = fill;
+                    visuals.bg_stroke = Stroke::NONE;
+                    visuals.corner_radius = egui::CornerRadius::from(radius);
+                    visuals.expansion = 0.0;
+                    if let Some(text) = colors.text {
+                        visuals.fg_stroke.color = text;
+                    }
                 }
-            }
-            ui.add(egui::Button::new(self.text).min_size(min_size))
-        })
-        .inner
+                let response = ui.add(egui::Button::new(self.text).min_size(min_size));
+                debug_assert_eq!(response.id, id, "the button's id was foreseen");
+                response
+            })
+            .inner;
+        focus_ring(ui, &response, radius, accent);
+        response
     }
+}
+
+/// The width of the ring around a control with the keyboard's focus, outside its edge, as
+/// macOS's.
+pub const FOCUS_RING_WIDTH: f32 = 3.5;
+
+/// How long the focus ring takes to zoom in, in seconds.
+pub const FOCUS_RING_TIME: f32 = 0.2;
+
+/// How far outside its place the focus ring starts as it zooms in.
+const FOCUS_RING_ZOOM: f32 = 12.0;
+
+/// The ring macOS draws around a control with the keyboard's focus, `response`'s with corners
+/// of `radius`: [`FOCUS_RING_WIDTH`] wide outside its edge, in `accent` at half opacity. As
+/// macOS's, it zooms in, from a larger ring fading in, when the control gains focus, and is
+/// gone at once when it loses it.
+pub fn focus_ring(ui: &Ui, response: &Response, radius: f32, accent: Color32) {
+    let id = response.id.with("kymo focus ring");
+    let ctx = ui.ctx();
+    if !response.has_focus() {
+        ctx.data_mut(|d| d.remove_temp::<f64>(id));
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
+    let t = ((now - since) as f32 / FOCUS_RING_TIME).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    // Eased out: fast at first, settling into place.
+    let eased = 1.0 - (1.0 - t).powi(3);
+    let grow = FOCUS_RING_WIDTH / 2.0 + FOCUS_RING_ZOOM * (1.0 - eased);
+    let rect = response.rect.expand(grow);
+    let color = accent.gamma_multiply(0.5 * eased);
+    let corners = egui::CornerRadius::from(radius + grow);
+    ui.painter().rect_stroke(
+        rect,
+        corners,
+        Stroke::new(FOCUS_RING_WIDTH, color),
+        egui::StrokeKind::Middle,
+    );
 }
 
 /// A push button's colors on macOS.

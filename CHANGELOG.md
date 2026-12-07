@@ -2,7 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-07
 ### 🌀 Changed
-- Draw buttons on macOS as macOS does, the default button of a dialog in the accent color ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
+- Draw buttons on macOS as macOS does: the default button of a dialog in the accent color, and a focus ring around the button the keyboard is on ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
 - Show which toolbar buttons are on (Edit Annotations, Minimap) in light mode as well ([#84](https://github.com/cbrnr/kymo/pull/84) by [Clemens Brunner](https://github.com/cbrnr)).
