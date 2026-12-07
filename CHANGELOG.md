@@ -2,6 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-06
 ### ✨ Added
+- Hide the menu bar on Windows and Linux by default, with its menus under a menu button at the toolbar's left end (or F10); View → Show Menu Bar brings it back ([#80](https://github.com/cbrnr/kymo/pull/80) by [Clemens Brunner](https://github.com/cbrnr)).
 - Add a toolbar under the menu bar on Windows and Linux, with the same buttons as on macOS ([#78](https://github.com/cbrnr/kymo/pull/78) by [Clemens Brunner](https://github.com/cbrnr)).
 - Add toolbar buttons for zooming, scaling, editing annotations, the minimap and recording info to the title bar on macOS, which also shows the recording's name while the sidebar is hidden ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 

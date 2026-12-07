@@ -164,6 +164,7 @@ pub fn settings_window(
                 // What the View menu sets stays as it is, and the minimap's height, set
                 // where it is.
                 *settings = Settings {
+                    menu_bar: settings.menu_bar,
                     scale_bars: settings.scale_bars,
                     minimap: settings.minimap,
                     clock_time: settings.clock_time,

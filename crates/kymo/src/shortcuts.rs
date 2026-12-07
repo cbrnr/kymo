@@ -44,7 +44,7 @@ pub fn overview(platform: Platform) -> Vec<Section> {
     }
     let mut others: Vec<Action> = Vec::new();
     for (action, _) in BINDINGS {
-        if !listed.contains(action) && !others.contains(action) {
+        if action.available(platform) && !listed.contains(action) && !others.contains(action) {
             others.push(*action);
         }
     }

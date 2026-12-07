@@ -276,7 +276,8 @@ fn only_command_shortcuts_are_attached() {
                     checkable,
                     matches!(
                         action,
-                        Action::ToggleSidebar
+                        Action::ToggleMenuBar
+                            | Action::ToggleSidebar
                             | Action::ToggleStatusBar
                             | Action::ToggleScaleBars
                             | Action::ToggleMinimap
@@ -315,6 +316,7 @@ fn grays_out_what_needs_a_recording() {
         .into();
         if platform != Platform::Mac {
             expected.insert(Action::About);
+            expected.insert(Action::ToggleMenuBar);
         }
         assert_eq!(enabled, expected, "{platform:?}");
         assert!(menu_actions(platform).iter().all(|a| a.enabled(true)));

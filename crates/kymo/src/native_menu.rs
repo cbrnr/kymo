@@ -42,6 +42,9 @@ pub struct NativeMenu {
     /// The window the menu bar is attached to.
     #[cfg(windows)]
     hwnd: Option<isize>,
+    /// Whether the menu bar is on the window, as [`show_bar`](Self::show_bar) last set it.
+    #[cfg(windows)]
+    bar_shown: bool,
 }
 
 enum Entry {
@@ -70,6 +73,7 @@ pub fn key_accelerator(chord: Chord) -> Option<KeyAccelerator> {
         EguiKey::Backspace => Some(Key::Named(NamedKey::Backspace)),
         EguiKey::Delete => Some(Key::Named(NamedKey::Delete)),
         EguiKey::Escape => Some(Key::Named(NamedKey::Escape)),
+        EguiKey::F10 => Some(Key::Named(NamedKey::F10)),
         EguiKey::Plus => character("+"),
         EguiKey::Minus => character("-"),
         EguiKey::Equals => character("="),
@@ -171,6 +175,8 @@ impl NativeMenu {
             recent_shown: None,
             #[cfg(windows)]
             hwnd: None,
+            #[cfg(windows)]
+            bar_shown: true,
         })
     }
 
@@ -236,6 +242,56 @@ impl NativeMenu {
         // sends it a message to redraw the bar.
         #[allow(unsafe_code)]
         let _ = unsafe { self.menu.set_theme_for_hwnd(hwnd, bar) };
+    }
+
+    /// Shows the menu bar on the window, or takes it off (its menus stay usable through
+    /// [`popup`](Self::popup)); macOS's is always there.
+    #[cfg(target_os = "macos")]
+    pub fn show_bar(&mut self, _: bool) {}
+
+    /// Shows the menu bar on the window, or takes it off (its menus stay usable through
+    /// [`popup`](Self::popup)). Touches the window only when that changes.
+    #[cfg(windows)]
+    pub fn show_bar(&mut self, shown: bool) {
+        let Some(hwnd) = self.hwnd else { return };
+        if self.bar_shown == shown {
+            return;
+        }
+        // SAFETY: `hwnd` is eframe's live window, which `install` attached the menu to;
+        // muda sets the window's menu and redraws its bar.
+        #[allow(unsafe_code)]
+        let result = unsafe {
+            if shown {
+                self.menu.show_for_hwnd(hwnd)
+            } else {
+                self.menu.hide_for_hwnd(hwnd)
+            }
+        };
+        if result.is_ok() {
+            self.bar_shown = shown;
+        }
+    }
+
+    /// Opens the menu bar's menus as one menu, its top left corner at `at`, in logical
+    /// pixels from the window's top left; returns once it closes. A chosen item arrives
+    /// through [`poll`](Self::poll). Only on Windows, where the menu bar can be hidden.
+    #[cfg(target_os = "macos")]
+    pub fn popup(&self, _: egui::Pos2) {}
+
+    /// Opens the menu bar's menus as one menu, its top left corner at `at`, in logical
+    /// pixels from the window's top left; returns once it closes. A chosen item arrives
+    /// through [`poll`](Self::poll).
+    #[cfg(windows)]
+    pub fn popup(&self, at: egui::Pos2) {
+        use muda::ContextMenu as _;
+        let Some(hwnd) = self.hwnd else { return };
+        let at = muda::dpi::LogicalPosition::new(f64::from(at.x), f64::from(at.y));
+        // SAFETY: `hwnd` is eframe's live window, which `install` attached the menu to;
+        // muda tracks the menu on it until it closes.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.menu.show_context_menu_for_hwnd(hwnd, Some(at.into()));
+        }
     }
 
     /// The actions of the menu items chosen since the last call.

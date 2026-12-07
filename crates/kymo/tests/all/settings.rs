@@ -47,6 +47,8 @@ fn defaults_without_storage_or_values() {
     assert!(defaults.auto_scale_on_open);
     assert!(defaults.minimap && defaults.minimap_signals);
     assert!(defaults.status_bar);
+    // Its menus under the toolbar's menu button (Windows, Linux).
+    assert!(!defaults.menu_bar);
     assert!(!defaults.clock_time);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
@@ -84,6 +86,7 @@ fn saved_settings_read_back() {
         default_window_s: 7.5,
         trace_width: TraceWidth::Thick,
         status_bar: false,
+        menu_bar: true,
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
@@ -165,6 +168,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         default_window_s: 5.0,
         trace_width: TraceWidth::Thick,
         status_bar: false,
+        menu_bar: true,
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
@@ -214,6 +218,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.trace_width",
             Settings {
                 trace_width: defaults.trace_width,
+                ..saved.clone()
+            },
+        ),
+        (
+            "kymo.menu_bar",
+            Settings {
+                menu_bar: defaults.menu_bar,
                 ..saved.clone()
             },
         ),
@@ -310,6 +321,7 @@ fn values_out_of_range_are_clamped() {
         default_window_s: 1e9,
         trace_width: TraceWidth::Thin,
         status_bar: true,
+        menu_bar: false,
         scale_bars: true,
         minimap: false,
         minimap_height: 1.0,

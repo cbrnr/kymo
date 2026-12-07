@@ -11,6 +11,11 @@ fn every_binding_is_listed_once_with_its_action() {
         let rows: Vec<_> = sections.iter().skip(1).flat_map(|s| &s.rows).collect();
         for (action, chord) in BINDINGS {
             let listed: Vec<_> = rows.iter().filter(|r| r.action == action.label()).collect();
+            // F10 for the menu button's menu, which macOS has none of.
+            if !action.available(platform) {
+                assert!(listed.is_empty(), "{platform:?}: {action:?}");
+                continue;
+            }
             assert_eq!(
                 listed.len(),
                 1,

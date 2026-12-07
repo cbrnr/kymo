@@ -17,6 +17,14 @@ impl NativeMenu {
         match *self {}
     }
 
+    pub fn show_bar(&mut self, _: bool) {
+        match *self {}
+    }
+
+    pub fn popup(&self, _: eframe::egui::Pos2) {
+        match *self {}
+    }
+
     pub fn poll(&self) -> Vec<Action> {
         match *self {}
     }
