@@ -1828,9 +1828,6 @@ impl KymoApp {
                     self.options.settings.minimap_signals,
                 );
                 viewer.set_type_settings(self.options.settings.types.clone());
-                if self.options.settings.auto_scale_on_open {
-                    viewer.apply(Action::AutoScale);
-                }
                 State::Ready(Box::new(viewer))
             }
             Err(error) => State::Failed {

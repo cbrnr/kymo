@@ -48,7 +48,9 @@ const CLOCK_TIME_KEY: &str = "kymo.clock_time";
 /// Where the global Remove DC switch was kept, before each type alone decided; removed on
 /// save.
 const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
-const AUTO_SCALE_KEY: &str = "kymo.auto_scale_on_open";
+/// Where the Automatic on Opening setting was kept, before every recording opened with Auto
+/// Scale; removed on save.
+const OLD_AUTO_SCALE_KEY: &str = "kymo.auto_scale_on_open";
 const THEME_KEY: &str = "kymo.theme";
 /// Where the System Font setting was kept, before Kymo always used the system's font where
 /// it has one; removed on save.
@@ -202,8 +204,6 @@ pub struct Settings {
     pub clock_time: bool,
     /// Per channel type: its color, Remove Drift, and scaling each channel on its own.
     pub types: TypeSettings,
-    /// Whether a recording opens with Auto Scale instead of the default amplitudes.
-    pub auto_scale_on_open: bool,
     pub theme: Theme,
     /// Whether Kymo's own animations play (for now, rows moving to their new places when
     /// channels are shown, hidden or scrolled to from the sidebar) instead of changes
@@ -230,7 +230,6 @@ impl Default for Settings {
             minimap_signals: true,
             clock_time: false,
             types: TypeSettings::default(),
-            auto_scale_on_open: true,
             theme: Theme::System,
             animations: true,
             check_updates: true,
@@ -285,9 +284,6 @@ impl Settings {
                 Some(text) => parse_types(&text),
                 None => old_types(&get),
             },
-            auto_scale_on_open: get(AUTO_SCALE_KEY)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(defaults.auto_scale_on_open),
             theme: get(THEME_KEY)
                 .and_then(|v| Theme::parse(&v))
                 .unwrap_or(defaults.theme),
@@ -323,7 +319,7 @@ impl Settings {
                 storage.remove_string(&key);
             }
         }
-        storage.set_string(AUTO_SCALE_KEY, self.auto_scale_on_open.to_string());
+        storage.remove_string(OLD_AUTO_SCALE_KEY);
         storage.set_string(THEME_KEY, self.theme.key().to_owned());
         storage.remove_string(OLD_SYSTEM_FONT_KEY);
         storage.set_string(ANIMATIONS_KEY, self.animations.to_string());
@@ -361,7 +357,6 @@ impl Settings {
             minimap_signals: self.minimap_signals,
             clock_time: self.clock_time,
             types: self.types,
-            auto_scale_on_open: self.auto_scale_on_open,
             theme: self.theme,
             animations: self.animations,
             check_updates: self.check_updates,

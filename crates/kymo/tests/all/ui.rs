@@ -2489,16 +2489,26 @@ fn rows_show_their_values() {
 /// recording out of its rows. Removing drift centers it on the window, back in its row.
 #[test]
 fn traces_beyond_their_row_are_marked_at_its_edge() {
+    // The EEG rows' markers (EXG1, Misc, keeps its values throughout).
+    let eeg_edges = |harness: &Harness<'_, KymoApp>| {
+        let viewer = viewer(harness);
+        viewer
+            .edges()
+            .iter()
+            .filter(|(c, _)| *viewer.view().kind_of(*c) == ChannelKind::EEG)
+            .copied()
+            .collect::<Vec<_>>()
+    };
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
-    assert!(viewer(&harness).edges().is_empty());
+    assert!(eeg_edges(&harness).is_empty());
     remove_eeg_drift(&mut harness, false);
     for _ in 0..4 {
         press(&mut harness, command(), Key::Equals);
     }
     let mut presses = 0;
-    while viewer(&harness).edges().is_empty() {
+    while eeg_edges(&harness).is_empty() {
         assert!(presses < 20, "no trace left its row");
         press(&mut harness, command() | Modifiers::ALT, Key::Equals);
         ready(&mut harness);
@@ -2512,11 +2522,7 @@ fn traces_beyond_their_row_are_marked_at_its_edge() {
     remove_eeg_drift(&mut harness, true);
     step_until(&mut harness, "the window means", baselines_are_means);
     harness.run_steps(2);
-    assert!(
-        viewer(&harness).edges().is_empty(),
-        "{:?}",
-        viewer(&harness).edges()
-    );
+    assert!(eeg_edges(&harness).is_empty(), "{:?}", eeg_edges(&harness));
 }
 
 /// Each channel of a type scaled each channel on its own has a scale bar (the photo sensor in
@@ -3054,11 +3060,12 @@ fn a_stim_channel_made_misc_loses_its_annotations_until_from_file() {
     let status = channel_named(&harness, "Status");
     let before = stim_annotations(&harness);
     assert!(!before.is_empty());
+    // The Status channel's own.
     let bars = |h: &Harness<'_, KymoApp>| {
         viewer(h)
             .scale_bars()
             .iter()
-            .filter(|(b, _)| b.kind == ChannelKind::MISC)
+            .filter(|(b, _)| b.channel == status)
             .count()
     };
     assert_eq!(bars(&harness), 0);
@@ -3366,10 +3373,11 @@ fn recording_info_tables_the_channels() {
     // Folded at first.
     assert_eq!(cells(&harness, &COLUMNS), [0; 7]);
     unfold_grids(&mut harness);
-    // Every column, once each; four EEG channels in µV from AgAgCl electrodes, with the
-    // file's prefilter and range; the Status channel as the file describes it.
+    // Every column, once each; three EEG channels and an external electrode (Misc) in µV
+    // from AgAgCl electrodes, with the file's prefilter and range; the Status channel as the
+    // file describes it.
     assert_eq!(cells(&harness, &COLUMNS), [1; 7]);
-    assert_eq!(cells(&harness, &["EEG", "AgAgCl electrode"]), [4, 4]);
+    assert_eq!(cells(&harness, &["EEG", "AgAgCl electrode"]), [3, 4]);
     assert_eq!(
         cells(&harness, &["HP:0.1Hz LP:100Hz", "-262144 \u{2026} 262143"]),
         [4, 3]
@@ -4548,23 +4556,21 @@ fn amplitudes(harness: &Harness<'_, KymoApp>) -> [f64; KINDS.len()] {
 }
 
 #[test]
-fn auto_scale_fits_the_window_from_the_menu_keys_and_setting() {
+fn auto_scale_fits_the_window_from_the_menu_and_keys() {
     let file = typed_preset();
-    // Not on opening, which is the default: the fixed defaults first, then ⌘R.
-    let mut harness = window_with(
-        file.path(),
-        Settings {
-            auto_scale_on_open: false,
-            ..settings()
-        },
-    );
+    // A recording opens fitted; Default Scale (⌥⌘0) gives the fixed defaults.
+    let mut harness = window(file.path());
     ready(&mut harness);
+    let opened = amplitudes(&harness);
+    harness.key_press_modifiers(command() | Modifiers::ALT, Key::Num0);
+    harness.step();
     let defaults = amplitudes(&harness);
 
     // ⌘R: the generated signals reach 15 uV, their spikes (to the digital limits) are rare.
     harness.key_press_modifiers(command(), Key::R);
     harness.run_steps(2);
     let fitted = amplitudes(&harness);
+    assert_eq!(fitted, opened);
     let signal = kymo_testgen::EEG_AMPLITUDE * 1e-6;
     for kind in [ChannelKind::EEG, ChannelKind::EOG, ChannelKind::ECG] {
         let amplitude = fitted[kind_index(kind.clone())];
@@ -4592,7 +4598,7 @@ fn auto_scale_fits_the_window_from_the_menu_keys_and_setting() {
     harness.key_press(Key::ArrowLeft);
     harness.step();
 
-    // Default Scale (⌥⌘0) brings the defaults back; the menu item fits again.
+    // Default Scale brings the defaults back; the menu item fits again.
     harness.key_press_modifiers(command() | Modifiers::ALT, Key::Num0);
     harness.step();
     assert_eq!(amplitudes(&harness), defaults);
@@ -4600,26 +4606,45 @@ fn auto_scale_fits_the_window_from_the_menu_keys_and_setting() {
     harness.run_steps(2);
     assert_eq!(amplitudes(&harness), fitted);
     assert!(enabled(&mut harness, "View", "Default Scale"));
+}
 
-    // The setting: a recording opens fitted, as ⌘R fits it.
-    let settings = Settings {
-        auto_scale_on_open: true,
-        ..settings()
-    };
-    let mut harness = window_with(file.path(), settings);
-    ready(&mut harness);
-    assert_eq!(amplitudes(&harness), fitted);
-
-    // The Settings checkbox shows and changes it.
-    harness.key_press_modifiers(command(), Key::Comma);
-    harness.run_steps(3);
-    // Below the fold in a window this small; scrolled to once the window has its size,
-    // and clicked once the scroll's animation ends.
-    harness.get_by_label("Automatic on Opening").scroll_to_me();
-    harness.run_steps(10);
-    harness.get_by_label("Automatic on Opening").click();
-    harness.run_steps(2);
-    assert!(!harness.state().settings().auto_scale_on_open);
+/// A recording's traces appear fitted: none drawn before the fit on opening (no scale
+/// bars either), which applies at once rather than animating, animations on or not.
+#[test]
+fn a_recording_opens_fitted_at_once() {
+    // Long enough that its first window's tiles take a moment: 16 channels at 1000 Hz.
+    let mut spec = kymo_testgen::Spec::preset("edf-64ch-1h").unwrap();
+    spec.channels.truncate(16);
+    spec.n_records = 1800;
+    let file = TempFile::written(&spec);
+    // Steps of hardly any time, so the traces' wait for the fit doesn't run out.
+    let mut harness = window_from(builder().with_size(SIZE).with_step_dt(1e-4), file.path());
+    assert!(harness.state().settings().animations);
+    // Each frame: its amplitudes, whether they were on their way, and whether it drew.
+    let mut frames: Vec<(_, bool, bool)> = Vec::new();
+    let start = Instant::now();
+    while frames.last().is_none_or(|&(_, _, drawn)| !drawn) {
+        assert!(start.elapsed() < Duration::from_secs(60), "timed out");
+        harness.step();
+        if harness.state().viewer().is_some() {
+            let viewer = viewer(&harness);
+            frames.push((
+                amplitudes(&harness),
+                viewer.view().changing(),
+                !viewer.scale_bars().is_empty(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(viewer(&harness).complete());
+    let fitted = amplitudes(&harness);
+    harness.key_press_modifiers(command() | Modifiers::ALT, Key::Num0);
+    harness.step();
+    assert_ne!(amplitudes(&harness), fitted);
+    for (amplitudes, changing, drawn) in frames {
+        assert!(!changing);
+        assert!(!drawn || amplitudes == fitted);
+    }
 }
 
 #[test]
@@ -4679,14 +4704,10 @@ fn auto_scale_ignores_a_dc_offset() {
     let mut fitted = Vec::new();
     for offset in [0.0, 21_000.0] {
         let file = offset_preset("bdf+c-small", offset);
-        let mut harness = window_with(
-            file.path(),
-            Settings {
-                auto_scale_on_open: false,
-                ..settings()
-            },
-        );
+        let mut harness = window(file.path());
         ready(&mut harness);
+        harness.key_press_modifiers(command() | Modifiers::ALT, Key::Num0);
+        harness.step();
         let default = amplitudes(&harness)[eeg];
         harness.key_press_modifiers(command(), Key::R);
         harness.run_steps(2);
@@ -7185,7 +7206,7 @@ fn settings_put_appearance_first_and_memory_last() {
         "Theme",
         "Channel Types",
         "Default Window",
-        "Scale",
+        "Minimap",
         "Tile Cache",
         "GPU Memory",
     ]
@@ -7798,7 +7819,7 @@ fn settings_labels_are_level_with_their_first_control() {
     };
     for (label, control) in [
         ("Theme", "System"),
-        ("Scale", "Automatic on Opening"),
+        ("Animations", "Animate Changes"),
         ("Updates", "Check at Startup"),
     ] {
         assert!(
@@ -8586,7 +8607,11 @@ fn recordings_without_several_streams_show_no_groups() {
     assert!(harness.query_by_label("Streams").is_none());
     assert_eq!(
         folds(&harness),
-        ["Collapse EEG channels", "Collapse Stim channels"]
+        [
+            "Collapse EEG channels",
+            "Collapse Misc channels",
+            "Collapse Stim channels"
+        ]
     );
     // The types' rows have their rates, besides the summary's.
     let rates = |h: &Harness<'_, KymoApp>| h.query_all_by_label_contains(" Hz").count();

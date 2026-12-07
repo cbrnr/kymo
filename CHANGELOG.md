@@ -1,12 +1,14 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-06
+## [UNRELEASED] · 2026-12-07
 ### ✨ Added
 - Hide the menu bar on Windows and Linux by default, with its menus under a menu button at the toolbar's left end (or F10); View → Show Menu Bar brings it back ([#80](https://github.com/cbrnr/kymo/pull/80) by [Clemens Brunner](https://github.com/cbrnr)).
 - Add a toolbar under the menu bar on Windows and Linux, with the same buttons as on macOS ([#78](https://github.com/cbrnr/kymo/pull/78) by [Clemens Brunner](https://github.com/cbrnr)).
 - Add toolbar buttons for zooming, scaling, editing annotations, the minimap and recording info to the title bar on macOS, which also shows the recording's name while the sidebar is hidden ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
+- Always open a recording with Auto Scale, its traces appearing fitted rather than animating there, without a setting for it ([#81](https://github.com/cbrnr/kymo/pull/81) by [Clemens Brunner](https://github.com/cbrnr)).
+- Make BioSemi's external electrodes (EXG1, EXG2, …) in BDF files Misc channels instead of EEG ([#81](https://github.com/cbrnr/kymo/pull/81) by [Clemens Brunner](https://github.com/cbrnr)).
 - Animate zooming, scaling, showing more or fewer channels, and moving through the recording and the channels with keys, menus and buttons, unless animations are off ([#77](https://github.com/cbrnr/kymo/pull/77) by [Clemens Brunner](https://github.com/cbrnr)).
 - Raise the window's minimum size to 640 × 480 ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 - Slide the sidebar in and out when showing or hiding it, unless animations are off ([#69](https://github.com/cbrnr/kymo/pull/69) by [Clemens Brunner](https://github.com/cbrnr)).

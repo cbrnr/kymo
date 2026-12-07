@@ -71,6 +71,8 @@ const NAMES_EDGE_GRAB: f32 = 3.0;
 const NAMES_EDGE_SLACK: f32 = 2.0;
 /// Padding around channel names, in points.
 const NAME_PADDING: f32 = 6.0;
+/// The longest the traces wait for the fit on opening, in seconds.
+const OPENING_WAIT: f64 = 1.0;
 /// Length of the axis' tick marks, in points.
 const TICK: f32 = 4.0;
 /// Room between axis labels beyond the widest label, in points.
@@ -388,6 +390,11 @@ pub struct Viewer {
     minimap_pointer: Option<(f64, Option<ChannelId>, String)>,
     /// Whether [`Action::AutoScale`] waits for a complete frame.
     auto_scale: bool,
+    /// Whether that is the fit on opening, which applies at once, the traces not drawn
+    /// until then (for [`OPENING_WAIT`] at most), so that they appear fitted.
+    opening_fit: bool,
+    /// When the first frame was drawn.
+    first_frame: Option<f64>,
     /// What was set per channel type (colors here; the view has the rest).
     types: TypeSettings,
     /// Whether annotation mode is on: dragging creates annotations, clicking selects.
@@ -492,7 +499,10 @@ impl Viewer {
             minimap_signals: true,
             minimap: Minimap::default(),
             minimap_pointer: None,
-            auto_scale: false,
+            // A recording opens fitted.
+            auto_scale: true,
+            opening_fit: true,
+            first_frame: None,
             types: TypeSettings::default(),
             editing: false,
             selected: None,
@@ -929,6 +939,7 @@ impl Viewer {
         match action {
             Action::AutoScale => {
                 self.auto_scale = true;
+                self.opening_fit = false;
                 return true;
             }
             Action::ToggleEditing => {
@@ -1795,9 +1806,18 @@ impl Viewer {
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
-            self.view
-                .set_amplitudes(scale::fit(rec, &self.view, &query, size_px[0]));
+            let fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            self.view.set_amplitudes(fit, !self.opening_fit);
             self.auto_scale = false;
+        }
+        let first_frame = *self.first_frame.get_or_insert(now);
+        self.opening_fit &= self.auto_scale;
+        let waited = now - first_frame;
+        let hidden = self.opening_fit && waited < OPENING_WAIT;
+        if hidden {
+            painter
+                .ctx()
+                .request_repaint_after_secs((OPENING_WAIT - waited) as f32);
         }
         let text = rgba(visuals.text_color());
         let mut scene = Scene::from_slots(&self.view, &slots, size_px, text);
@@ -1806,6 +1826,9 @@ impl Viewer {
         for (row, (_, slot)) in scene.rows.iter_mut().zip(&slots) {
             row.color = faded(rgba(self.channel_color(row.channel, visuals)), slot.opacity);
             row.baseline = self.baseline(row.channel);
+        }
+        if hidden {
+            scene.rows.clear();
         }
         // What each row with absolute values spans, and a line where 0 falls in it, under
         // the traces as the grid is.
@@ -1906,7 +1929,7 @@ impl Viewer {
             overlay.galley(pos, galley, color);
         }
 
-        let bars = if self.show_scale_bars {
+        let bars = if self.show_scale_bars && !hidden {
             self.draw_scale_bars(&overlay, traces, &small, visuals)
         } else {
             Vec::new()

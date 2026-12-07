@@ -190,7 +190,11 @@ pub fn parse_header(bytes: &[u8], file_len: u64) -> Result<ParsedHeader, EdfErro
         let gain = (physical_max - physical_min) / (dmax - dmin);
         let offset = physical_min - gain * dmin;
         let unit = Unit::from_label(text(column(2, i)));
-        let kind = kind(&label, &unit);
+        let kind = if bdf && biosemi_external(&label) {
+            ChannelKind::MISC
+        } else {
+            kind(&label, &unit)
+        };
         let stim = kind.is_stim();
         channels.push(Channel {
             kind,
@@ -376,7 +380,8 @@ fn usable_records(
 /// unit makes a MEG channel whatever the label (T: magnetometer, T/m: gradiometer). Anything
 /// else is EEG if its unit is a voltage and Misc otherwise (a pulse in BPM, a saturation in
 /// %, an accelerometer in G, a channel without a unit), as BrainVision's and EEGLAB's
-/// channels are; MNE makes them all EEG.
+/// channels are; MNE makes them all EEG. In BDF, BioSemi's external electrodes are Misc too
+/// (see [`biosemi_external`]).
 ///
 /// TODO(later): also recognize the type prefix without a space ("EOG-L", "EMG_chin",
 /// "ECGII"), and decide whether the channel name keeps the full label or drops the prefix
@@ -400,6 +405,16 @@ pub(crate) fn kind(label: &str, unit: &Unit) -> ChannelKind {
         _ if unit.quantity() == Some(Quantity::Voltage) => ChannelKind::EEG,
         _ => ChannelKind::MISC,
     }
+}
+
+/// Whether a BDF channel is one of BioSemi's external electrodes (EXG and a number, EXG1 to
+/// EXG8 on the ActiveTwo), in any case. They are Misc, as they may record anything, from EOG
+/// to a reference; only in BDF, BioSemi's format, as other recordings may name channels so.
+fn biosemi_external(label: &str) -> bool {
+    let upper = label.trim().to_ascii_uppercase();
+    upper
+        .strip_prefix("EXG")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Parses `dd.mm.yy` and `hh.mm.ss`. Two-digit years are 1985-2084; for EDF+/BDF+ the

@@ -44,7 +44,6 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.disk_cache_mb, 5120);
     assert_eq!(defaults.default_window_s, 20.0);
     assert_eq!(defaults.trace_width, TraceWidth::Medium);
-    assert!(defaults.auto_scale_on_open);
     assert!(defaults.minimap && defaults.minimap_signals);
     assert!(defaults.status_bar);
     // Its menus under the toolbar's menu button (Windows, Linux).
@@ -113,7 +112,6 @@ fn saved_settings_read_back() {
                 ),
             ],
         ),
-        auto_scale_on_open: true,
         theme: Theme::Dark,
         animations: false,
         check_updates: false,
@@ -179,7 +177,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
             &[ChannelKind::MISC],
             &[(ChannelKind::GRAD, Color32::from_rgb(255, 0, 128))],
         ),
-        auto_scale_on_open: true,
         theme: Theme::Light,
         animations: false,
         check_updates: false,
@@ -264,13 +261,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
-            "kymo.auto_scale_on_open",
-            Settings {
-                auto_scale_on_open: defaults.auto_scale_on_open,
-                ..saved.clone()
-            },
-        ),
-        (
             "kymo.channel_types",
             Settings {
                 types: TypeSettings::default(),
@@ -328,7 +318,6 @@ fn values_out_of_range_are_clamped() {
         minimap_signals: true,
         clock_time: false,
         types: TypeSettings::default(),
-        auto_scale_on_open: false,
         theme: Theme::System,
         animations: false,
         check_updates: true,
@@ -659,6 +648,18 @@ fn the_old_system_font_setting_is_ignored_and_removed() {
     assert_eq!(loaded, Settings::default());
     loaded.save(&mut storage);
     assert!(!storage.0.contains_key("kymo.system_font"));
+}
+
+/// The Automatic on Opening setting, gone since every recording opens with Auto Scale: a
+/// stored one changes nothing, and saving removes it.
+#[test]
+fn the_old_auto_scale_setting_is_ignored_and_removed() {
+    let mut storage = Memory::default();
+    storage.set_string("kymo.auto_scale_on_open", "false".into());
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded, Settings::default());
+    loaded.save(&mut storage);
+    assert!(!storage.0.contains_key("kymo.auto_scale_on_open"));
 }
 
 /// The Anti-Aliasing setting, gone since traces are always anti-aliased: a stored one
