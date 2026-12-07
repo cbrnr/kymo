@@ -40,7 +40,6 @@ pub struct FiffReader {
     /// Sorted by start, not overlapping.
     buffers: Vec<Buffer>,
     channels: usize,
-    native: SampleType,
     decoding: Decoding,
 }
 
@@ -278,7 +277,6 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
             parts,
             buffers,
             channels: n,
-            native,
             decoding,
         }),
     })
@@ -759,35 +757,15 @@ fn start_time(
 impl BlockReader for FiffReader {
     fn read(
         &self,
-        grid: GridId,
+        _: GridId,
         channels: &[ChannelId],
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        if grid != GridId(0) {
-            return Err(ReadError::UnknownGrid(grid));
-        }
-        if let Some(&channel) = channels.iter().find(|c| c.0 as usize >= self.channels) {
-            return Err(ReadError::ChannelNotInGrid { channel, grid });
-        }
-        let n = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
-        let expected = channels.len().saturating_mul(n);
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected && self.native == SampleType::I16 => {
-                self.copy(channels, range, dst)
-            }
-            SamplesMut::I32(dst) if dst.len() == expected && self.native == SampleType::I32 => {
-                self.copy(channels, range, dst)
-            }
-            SamplesMut::F32(dst) if dst.len() == expected && self.native == SampleType::F32 => {
-                self.copy(channels, range, dst)
-            }
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: self.native,
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
+            SamplesMut::I16(dst) => self.copy(channels, range, dst),
+            SamplesMut::I32(dst) => self.copy(channels, range, dst),
+            SamplesMut::F32(dst) => self.copy(channels, range, dst),
         }
     }
 

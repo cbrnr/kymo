@@ -8,7 +8,7 @@ use memmap2::Mmap;
 
 use crate::decode::Decoder;
 use crate::mapped;
-use crate::{BlockReader, ChannelId, GridId, ReadError, Sample, SampleType, SamplesMut};
+use crate::{BlockReader, ChannelId, GridId, ReadError, Sample, SamplesMut};
 
 /// Where one channel's samples sit inside a data record, and how they are stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,34 +48,12 @@ impl BlockReader for RecordReader {
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        let blocks = channels
-            .iter()
-            .map(|&channel| match self.channel_grid.get(channel.0 as usize) {
-                Some(&g) if g == grid => Ok(self.blocks[channel.0 as usize]),
-                _ => Err(ReadError::ChannelNotInGrid { channel, grid }),
-            })
-            .collect::<Result<Vec<RecordBlock>, _>>()?;
-        let n = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
-        let expected = blocks.len().saturating_mul(n);
-        let native = blocks
-            .first()
-            .map_or(SampleType::I16, |b| b.decoder.native());
+        let blocks: Vec<RecordBlock> = channels.iter().map(|c| self.blocks[c.0 as usize]).collect();
+        let n = (range.end - range.start) as usize;
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected => {
-                self.copy(grid, &blocks, range, n, dst)
-            }
-            SamplesMut::I32(dst) if dst.len() == expected => {
-                self.copy(grid, &blocks, range, n, dst)
-            }
-            SamplesMut::F32(dst) if dst.len() == expected => {
-                self.copy(grid, &blocks, range, n, dst)
-            }
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: native,
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
+            SamplesMut::I16(dst) => self.copy(grid, &blocks, range, n, dst),
+            SamplesMut::I32(dst) => self.copy(grid, &blocks, range, n, dst),
+            SamplesMut::F32(dst) => self.copy(grid, &blocks, range, n, dst),
         }
     }
 

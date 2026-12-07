@@ -12,7 +12,7 @@ use crate::decode::{ByteOrder, Decoder, frames, strided};
 use crate::mapped::{self, map_read_only};
 use crate::{
     BlockReader, ChannelId, ChannelKind, Grid, GridId, Header, OpenError, Opened, ReadError,
-    Sample, SampleType, SamplesMut, Timebase,
+    Sample, SamplesMut, Timebase,
 };
 
 /// Reads samples straight from the memory-mapped data file, which is multiplexed: one frame
@@ -28,8 +28,6 @@ pub struct BvrfReader {
     columns: Vec<usize>,
     /// Bytes per frame.
     frame: usize,
-    /// Samples per channel.
-    samples: u64,
 }
 
 /// The UTF-8 byte-order mark, which the specification puts before every text file.
@@ -177,7 +175,6 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
             decoders,
             columns,
             frame,
-            samples,
         }),
     })
 }
@@ -185,38 +182,15 @@ pub fn open(path: &Path) -> Result<Opened, OpenError> {
 impl BlockReader for BvrfReader {
     fn read(
         &self,
-        grid: GridId,
+        _: GridId,
         channels: &[ChannelId],
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        if grid != GridId(0) {
-            return Err(ReadError::UnknownGrid(grid));
-        }
-        if let Some(&channel) = channels
-            .iter()
-            .find(|c| c.0 as usize >= self.decoders.len())
-        {
-            return Err(ReadError::ChannelNotInGrid { channel, grid });
-        }
-        if range.end > self.samples || range.start > range.end {
-            return Err(ReadError::OutOfRange {
-                range,
-                len: self.samples,
-            });
-        }
-        let n = (range.end - range.start) as usize;
-        let expected = channels.len().saturating_mul(n);
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            SamplesMut::I32(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            SamplesMut::F32(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: self.native(),
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
+            SamplesMut::I16(dst) => self.copy(channels, range, dst),
+            SamplesMut::I32(dst) => self.copy(channels, range, dst),
+            SamplesMut::F32(dst) => self.copy(channels, range, dst),
         }
     }
 
@@ -234,12 +208,6 @@ impl BlockReader for BvrfReader {
 }
 
 impl BvrfReader {
-    fn native(&self) -> SampleType {
-        self.decoders
-            .first()
-            .map_or(SampleType::F32, Decoder::native)
-    }
-
     /// Decodes `range` of `channels` into `dst`, channel-major.
     fn copy<T: Sample>(
         &self,

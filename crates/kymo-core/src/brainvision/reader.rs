@@ -208,35 +208,15 @@ fn samples(
 impl BlockReader for BrainVisionReader {
     fn read(
         &self,
-        grid: GridId,
+        _: GridId,
         channels: &[ChannelId],
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        if grid != GridId(0) {
-            return Err(ReadError::UnknownGrid(grid));
-        }
-        if let Some(&channel) = channels.iter().find(|c| c.0 as usize >= self.channels) {
-            return Err(ReadError::ChannelNotInGrid { channel, grid });
-        }
-        if range.end > self.samples || range.start > range.end {
-            return Err(ReadError::OutOfRange {
-                range,
-                len: self.samples,
-            });
-        }
-        let n = (range.end - range.start) as usize;
-        let expected = channels.len().saturating_mul(n);
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            SamplesMut::I32(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            SamplesMut::F32(dst) if dst.len() == expected => self.copy(channels, range, dst),
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: self.decoder.native(),
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
+            SamplesMut::I16(dst) => self.copy(channels, range, dst),
+            SamplesMut::I32(dst) => self.copy(channels, range, dst),
+            SamplesMut::F32(dst) => self.copy(channels, range, dst),
         }
     }
 

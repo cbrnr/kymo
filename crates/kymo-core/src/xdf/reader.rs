@@ -1074,31 +1074,16 @@ impl BlockReader for XdfReader {
         range: Range<u64>,
         out: SamplesMut<'_>,
     ) -> Result<(), ReadError> {
-        let stream = self
-            .grids
-            .get(grid.0 as usize)
-            .ok_or(ReadError::UnknownGrid(grid))?;
-        let locals = channels
+        let stream = &self.grids[grid.0 as usize];
+        let locals: Vec<usize> = channels
             .iter()
-            .map(|&channel| {
-                channel
-                    .0
-                    .checked_sub(stream.first_channel)
-                    .map(|c| c as usize)
-                    .filter(|&c| c < stream.decoders.len())
-                    .ok_or(ReadError::ChannelNotInGrid { channel, grid })
-            })
-            .collect::<Result<Vec<usize>, ReadError>>()?;
-        let n = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
-        let expected = channels.len().saturating_mul(n);
+            .map(|c| (c.0 - stream.first_channel) as usize)
+            .collect();
         match out {
-            SamplesMut::I16(dst) if dst.len() == expected && stream.native == SampleType::I16 => {
-                stream.copy(&self.map, grid, &locals, range, dst)
-            }
-            SamplesMut::I32(dst) if dst.len() == expected && stream.native == SampleType::I32 => {
-                stream.copy(&self.map, grid, &locals, range, dst)
-            }
-            SamplesMut::F32(dst) if dst.len() == expected && stream.native == SampleType::F32 => {
+            SamplesMut::I16(dst) => stream.copy(&self.map, grid, &locals, range, dst),
+            SamplesMut::I32(dst) => stream.copy(&self.map, grid, &locals, range, dst),
+            SamplesMut::F32(dst) => {
+                let n = (range.end - range.start) as usize;
                 stream.copy(&self.map, grid, &locals, range, dst)?;
                 // Stim channels' NaN is "no event".
                 for (k, &c) in locals.iter().enumerate() {
@@ -1112,12 +1097,6 @@ impl BlockReader for XdfReader {
                 }
                 Ok(())
             }
-            out => Err(ReadError::BufferMismatch {
-                expected,
-                expected_type: stream.native,
-                found: out.len(),
-                found_type: out.sample_type(),
-            }),
         }
     }
 
