@@ -111,7 +111,7 @@ impl Widget for PushButton {
 pub const FOCUS_RING_WIDTH: f32 = 3.0;
 
 /// How long the focus ring takes to zoom in, in seconds.
-pub const FOCUS_RING_TIME: f32 = 0.12;
+pub const FOCUS_RING_TIME: f32 = 0.15;
 
 /// How far outside its place the focus ring starts as it zooms in.
 const FOCUS_RING_ZOOM: f32 = 24.0;
