@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-07
+## [0.5.0] · 2026-12-07
 ### ✨ Added
 - Add a Default Channels setting for how many channels a recording opens with ([#82](https://github.com/cbrnr/kymo/pull/82) by [Clemens Brunner](https://github.com/cbrnr)).
 - Hide the menu bar on Windows and Linux by default, with its menus under a menu button at the toolbar's left end (or F10); View → Show Menu Bar brings it back ([#80](https://github.com/cbrnr/kymo/pull/80) by [Clemens Brunner](https://github.com/cbrnr)).
