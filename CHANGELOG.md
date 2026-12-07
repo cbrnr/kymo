@@ -8,7 +8,7 @@
 
 ### 🌀 Changed
 - Always open a recording with Auto Scale, its traces appearing fitted rather than animating there, without a setting for it ([#81](https://github.com/cbrnr/kymo/pull/81) by [Clemens Brunner](https://github.com/cbrnr)).
-- Make BioSemi's external electrodes (EXG1 to EXG8) Misc channels instead of EEG ([#81](https://github.com/cbrnr/kymo/pull/81) by [Clemens Brunner](https://github.com/cbrnr)).
+- Make BioSemi's external electrodes (EXG1 to EXG8) in BDF files Misc channels instead of EEG ([#81](https://github.com/cbrnr/kymo/pull/81) by [Clemens Brunner](https://github.com/cbrnr)).
 - Animate zooming, scaling, showing more or fewer channels, and moving through the recording and the channels with keys, menus and buttons, unless animations are off ([#77](https://github.com/cbrnr/kymo/pull/77) by [Clemens Brunner](https://github.com/cbrnr)).
 - Raise the window's minimum size to 640 × 480 ([#74](https://github.com/cbrnr/kymo/pull/74) by [Clemens Brunner](https://github.com/cbrnr)).
 - Slide the sidebar in and out when showing or hiding it, unless animations are off ([#69](https://github.com/cbrnr/kymo/pull/69) by [Clemens Brunner](https://github.com/cbrnr)).
