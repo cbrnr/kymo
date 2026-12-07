@@ -11,7 +11,7 @@ use std::ops::Range;
 use super::Pyramid;
 use crate::sample::Sample;
 use crate::tile::{
-    CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TileKey, TileSlice,
+    CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TileData, TileKey,
     compute_raw,
 };
 use crate::{ChannelId, Grid, Recording, TileError, Timebase};
@@ -70,19 +70,19 @@ impl Spread {
             if top == Level::RAW {
                 let tile = compute_raw(recording, key)?;
                 let valid = tile.valid();
-                match tile.data().as_slice() {
-                    TileSlice::I16(d) => raw_ranges(d, tile.len(), valid, rows),
-                    TileSlice::I32(d) => raw_ranges(d, tile.len(), valid, rows),
-                    TileSlice::F32(d) => raw_ranges(d, tile.len(), valid, rows),
+                match tile.data() {
+                    TileData::I16(d) => raw_ranges(d, tile.len(), valid, rows),
+                    TileData::I32(d) => raw_ranges(d, tile.len(), valid, rows),
+                    TileData::F32(d) => raw_ranges(d, tile.len(), valid, rows),
                 }
             } else {
                 let Some(tile) = pyramid.tile(key) else {
                     return Ok(None);
                 };
-                match tile.data().as_slice() {
-                    TileSlice::I16(d) => level_ranges(d, rows),
-                    TileSlice::I32(d) => level_ranges(d, rows),
-                    TileSlice::F32(d) => level_ranges(d, rows),
+                match tile.data() {
+                    TileData::I16(d) => level_ranges(d, rows),
+                    TileData::I32(d) => level_ranges(d, rows),
+                    TileData::F32(d) => level_ranges(d, rows),
                 }
             }
         }

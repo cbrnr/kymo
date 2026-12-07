@@ -14,7 +14,7 @@ use std::ops::Range;
 
 pub use cache::{DEFAULT_BUDGET, TileCache};
 pub(crate) use data::mask_rows;
-pub use data::{Tile, TileData, TileSlice};
+pub use data::{Tile, TileData};
 pub use prefetch::{Direction, prefetch, tile_bytes};
 pub use query::{Loading, Placed, Query, query};
 pub use raw::compute_raw;
