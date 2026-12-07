@@ -4142,6 +4142,15 @@ fn settings_apply_at_once() {
     // The default window: ⌘0 shows it from now on; the window on screen stays.
     set_field(&mut harness, "Default Window", 12.5);
     assert_eq!(viewer(&harness).view().time(), 0.0..20.0);
+    // → is Settings' while it is the active window; a click in the traces makes the main
+    // window active, Settings staying open.
+    let traces = viewer(&harness).layout().unwrap().traces;
+    click(
+        &mut harness,
+        egui::pos2(traces.right() - 10.0, traces.center().y),
+    );
+    assert_eq!(harness.state().active_window(), None);
+    assert!(harness.state().settings_open());
     harness.key_press(Key::ArrowRight);
     harness.key_press_modifiers(command(), Key::Num0);
     harness.step();
@@ -7741,6 +7750,183 @@ fn go_to_time_moves_the_window_there() {
     press(&mut harness, Modifiers::NONE, Key::Escape);
     assert!(!harness.state().go_to_open());
     assert_eq!(viewer(&harness).view().start(), 40.0);
+}
+
+/// The focused control and the layer it is on.
+fn focus(harness: &Harness<'_, KymoApp>) -> Option<(egui::Id, egui::LayerId)> {
+    let id = harness.ctx.memory(|m| m.focused())?;
+    Some((id, harness.ctx.read_response(id)?.layer_id))
+}
+
+/// The active window has the keyboard, as in the system's apps: Tab, Shift+Tab and the arrow
+/// keys keep the focus in it, going round its controls, never into another window (or the
+/// title bar's close button); it has the keys without ⌘, Esc closes it, and a click makes a
+/// window active, with the control it had.
+#[test]
+fn keyboard_focus_stays_in_its_window() {
+    use kymo::ui::Overlay;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let press = |h: &mut Harness<'_, KymoApp>, modifiers, key| {
+        h.key_press_modifiers(modifiers, key);
+        h.run_steps(2);
+    };
+    let layer = |overlay: Overlay| egui::LayerId::new(egui::Order::Middle, overlay.id());
+    // Presses `key` `times` times; the controls the focus went to, each in `overlay`.
+    let walk = |h: &mut Harness<'_, KymoApp>, overlay, modifiers, key, times| {
+        (0..times)
+            .map(|_| {
+                press(h, modifiers, key);
+                let (id, on) = focus(h).expect("a focused control");
+                assert_eq!(on, layer(overlay), "{key:?} left the window");
+                id
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Go to Time: its field and Go, round and round.
+    press(&mut harness, command(), Key::G);
+    let (field, _) = focus(&harness).unwrap();
+    let ids = walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::NONE,
+        Key::Tab,
+        4,
+    );
+    assert_ne!(ids[0], field);
+    assert_eq!(ids[1..], [field, ids[0], field]);
+    let back = walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::SHIFT,
+        Key::Tab,
+        2,
+    );
+    assert_eq!(back, [ids[0], field]);
+    // From Go, up to the field; nothing further down.
+    press(&mut harness, Modifiers::NONE, Key::Tab);
+    walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::NONE,
+        Key::ArrowDown,
+        2,
+    );
+    assert_eq!(
+        walk(
+            &mut harness,
+            Overlay::GoToTime,
+            Modifiers::NONE,
+            Key::ArrowUp,
+            1
+        ),
+        [field]
+    );
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!harness.state().go_to_open());
+
+    // Settings: round its controls, both ways, and with the arrows.
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(4);
+    harness.get_by_label("Restore Defaults").focus();
+    harness.run_steps(2);
+    let (start, on) = focus(&harness).unwrap();
+    assert_eq!(on, layer(Overlay::Settings));
+    let ids = walk(
+        &mut harness,
+        Overlay::Settings,
+        Modifiers::NONE,
+        Key::Tab,
+        60,
+    );
+    let round = ids.iter().position(|id| *id == start).expect("back round") + 1;
+    assert!(round > 3, "only {round} controls");
+    assert_eq!(ids[round..2 * round], ids[..round]);
+    // Shift+Tab goes back the same way, from where Tab left the focus.
+    let after = |id: &egui::Id| {
+        let i = ids[..round].iter().position(|x| x == id).unwrap();
+        ids[(i + 1) % round]
+    };
+    let back = walk(
+        &mut harness,
+        Overlay::Settings,
+        Modifiers::SHIFT,
+        Key::Tab,
+        round,
+    );
+    assert_eq!(after(&back[0]), *ids.last().unwrap());
+    for pair in back.windows(2) {
+        assert_eq!(after(&pair[1]), pair[0]);
+    }
+    // The arrow keys are Settings' while it is active: the view stays.
+    let time = viewer(&harness).view().time();
+    for key in [
+        Key::ArrowUp,
+        Key::ArrowLeft,
+        Key::ArrowDown,
+        Key::ArrowRight,
+    ] {
+        walk(&mut harness, Overlay::Settings, Modifiers::NONE, key, 20);
+    }
+    assert_eq!(viewer(&harness).view().time(), time);
+    // A button, which keeps the focus through a click beside it (a text field gives it up).
+    harness.get_by_label("Restore Defaults").focus();
+    harness.run_steps(2);
+    let kept = start;
+    assert_eq!(focus(&harness).map(|(id, _)| id), Some(kept));
+
+    // A click in the traces makes the main window active: Settings keeps its control for
+    // later, Tab goes round the main window's controls only, the arrow keys pan, and Esc
+    // leaves Settings open.
+    let traces = viewer(&harness).layout().unwrap().traces;
+    let beside = egui::pos2(traces.right() - 10.0, traces.center().y);
+    click(&mut harness, beside);
+    assert_eq!(harness.state().active_window(), None);
+    assert_eq!(focus(&harness), None);
+    for _ in 0..40 {
+        press(&mut harness, Modifiers::NONE, Key::Tab);
+        let (_, on) = focus(&harness).expect("a focused control");
+        assert_ne!(on, layer(Overlay::Settings), "Tab went into Settings");
+    }
+    click(&mut harness, beside);
+    press(&mut harness, Modifiers::NONE, Key::ArrowRight);
+    assert_ne!(viewer(&harness).view().time(), time);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(harness.state().settings_open());
+
+    // A click in Settings makes it active again, with the control it had.
+    let window = harness
+        .ctx
+        .memory(|m| m.area_rect(Overlay::Settings.id()))
+        .unwrap();
+    click(&mut harness, window.left_bottom() + egui::vec2(4.0, -4.0));
+    harness.run_steps(2);
+    assert_eq!(harness.state().active_window(), Some(Overlay::Settings));
+    assert_eq!(focus(&harness).map(|(id, _)| id), Some(kept));
+
+    // Go to Time opens over it and is active; closed, it hands back to Settings, with its
+    // control, and Tab from nothing goes to Settings' first control.
+    press(&mut harness, command(), Key::G);
+    assert_eq!(harness.state().active_window(), Some(Overlay::GoToTime));
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!harness.state().go_to_open());
+    assert_eq!(harness.state().active_window(), Some(Overlay::Settings));
+    assert_eq!(focus(&harness).map(|(id, _)| id), Some(kept));
+    harness.ctx.memory_mut(|m| m.surrender_focus(kept));
+    harness.run_steps(2);
+    let first = walk(
+        &mut harness,
+        Overlay::Settings,
+        Modifiers::NONE,
+        Key::Tab,
+        1,
+    );
+    assert_eq!(first, ids[..1]);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!harness.state().settings_open());
+    assert_eq!(harness.state().active_window(), None);
 }
 
 /// View → Show Clock Time writes points in time as times of day from the recording's start

@@ -6,6 +6,7 @@
 pub mod axis;
 pub mod color;
 pub mod dotted;
+pub mod focus;
 pub mod fonts;
 pub mod go_to;
 pub mod gpu;
@@ -251,7 +252,8 @@ impl<'a> OverlayWindow<'a> for egui::Window<'a> {
     }
 }
 
-/// The windows over the recording, which Esc and ⌘W close, the one in front first.
+/// The windows over the recording, which Esc and ⌘W close while active (see
+/// [`focus::Windows`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Overlay {
     Settings,
@@ -342,16 +344,5 @@ impl Overlay {
             eframe::egui::Order::Middle,
             self.id(),
         ));
-    }
-
-    /// Which of `open` is in front, from egui's layer order of the last frame; one that
-    /// hasn't been drawn yet counts as behind the others.
-    pub fn front(
-        ctx: &eframe::egui::Context,
-        open: impl IntoIterator<Item = Overlay>,
-    ) -> Option<Overlay> {
-        let layers: Vec<eframe::egui::Id> = ctx.memory(|m| m.layer_ids().map(|l| l.id).collect());
-        open.into_iter()
-            .max_by_key(|overlay| layers.iter().position(|&id| id == overlay.id()))
     }
 }

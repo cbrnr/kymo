@@ -5,6 +5,7 @@
 - Draw buttons on macOS as macOS does: the default button of a dialog in the accent color, and a focus ring around the button the keyboard is on ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Give the keyboard to the active window, as native apps do: Tab and the arrow keys stay in it, Esc closes only it, and the traces no longer move with keys meant for Settings or another open window ([#86](https://github.com/cbrnr/kymo/pull/86) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show which toolbar buttons are on (Edit Annotations, Minimap) in light mode as well ([#84](https://github.com/cbrnr/kymo/pull/84) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ## [0.5.0] · 2026-12-07

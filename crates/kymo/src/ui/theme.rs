@@ -124,7 +124,8 @@ pub fn close_button(ui: &mut egui::Ui, bar: egui::Rect, style: &egui::Style) -> 
     };
     let center = egui::pos2(x, bar.center().y);
     let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
-    let response = ui.interact(rect, ui.auto_id_with("close"), egui::Sense::click());
+    // Clicked, but left out of the keyboard's focus, as the system's title bar buttons are.
+    let response = ui.interact(rect, ui.auto_id_with("close"), egui::Sense::CLICK);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Button,
