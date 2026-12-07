@@ -642,6 +642,20 @@ fn the_default_window_can_be_set() {
 }
 
 #[test]
+fn the_default_rows_can_be_set() {
+    let rec = recording(30, 600);
+    assert_eq!(ViewState::new(&rec).rows(), DEFAULT_ROWS);
+    let view = ViewState::with_defaults(&rec, 20.0, 8);
+    assert_eq!(view.rows(), 8);
+    assert_eq!(view.visible_rows(), 0..8);
+    assert_time(&view, 0.0..20.0);
+    // At least one row; at most all of them.
+    assert_eq!(ViewState::with_defaults(&rec, 20.0, 0).rows(), 1);
+    let all = ViewState::with_defaults(&rec, 20.0, 100);
+    assert_eq!(all.rows(), all.row_count());
+}
+
+#[test]
 fn leaves_other_actions_to_the_app() {
     let (_, mut view) = state();
     for action in [

@@ -6,8 +6,8 @@ use eframe::Storage;
 use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
 use kymo::settings::{
-    DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings, TILE_CACHE_MB, Theme,
-    TraceWidth, UNLIMITED, nearest,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
+    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
 };
 use kymo::settings::{load_annotation_colors, save_annotation_colors};
 use kymo::types::TypeSettings;
@@ -43,6 +43,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.gpu_memory_mb, 256);
     assert_eq!(defaults.disk_cache_mb, 5120);
     assert_eq!(defaults.default_window_s, 20.0);
+    assert_eq!(defaults.default_channels, 20);
     assert_eq!(defaults.trace_width, TraceWidth::Medium);
     assert!(defaults.minimap && defaults.minimap_signals);
     assert!(defaults.status_bar);
@@ -83,6 +84,7 @@ fn saved_settings_read_back() {
         gpu_memory_mb: 512,
         disk_cache_mb: 0,
         default_window_s: 7.5,
+        default_channels: 32,
         trace_width: TraceWidth::Thick,
         status_bar: false,
         menu_bar: true,
@@ -164,6 +166,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         gpu_memory_mb: 128,
         disk_cache_mb: 1024,
         default_window_s: 5.0,
+        default_channels: 64,
         trace_width: TraceWidth::Thick,
         status_bar: false,
         menu_bar: true,
@@ -208,6 +211,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.default_window_s",
             Settings {
                 default_window_s: defaults.default_window_s,
+                ..saved.clone()
+            },
+        ),
+        (
+            "kymo.default_channels",
+            Settings {
+                default_channels: defaults.default_channels,
                 ..saved.clone()
             },
         ),
@@ -309,6 +319,7 @@ fn values_out_of_range_are_clamped() {
         gpu_memory_mb: u32::MAX,
         disk_cache_mb: u32::MAX,
         default_window_s: 1e9,
+        default_channels: 1 << 20,
         trace_width: TraceWidth::Thin,
         status_bar: true,
         menu_bar: false,
@@ -328,11 +339,17 @@ fn values_out_of_range_are_clamped() {
     assert_eq!(loaded.gpu_memory_mb, *GPU_MEMORY_MB.last().unwrap());
     assert_eq!(loaded.disk_cache_mb, UNLIMITED);
     assert_eq!(loaded.default_window_s, *DEFAULT_WINDOW_S.end());
+    assert_eq!(loaded.default_channels, *DEFAULT_CHANNELS.end());
     assert_eq!(loaded.minimap_height, kymo::ui::minimap::MIN_HEIGHT);
     storage.set_string("kymo.default_window_s", "-3".into());
     assert_eq!(
         Settings::load(Some(&storage)).default_window_s,
         *DEFAULT_WINDOW_S.start()
+    );
+    storage.set_string("kymo.default_channels", "0".into());
+    assert_eq!(
+        Settings::load(Some(&storage)).default_channels,
+        *DEFAULT_CHANNELS.start()
     );
 }
 

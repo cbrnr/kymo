@@ -445,12 +445,13 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// A recording on screen with its tile service, showing `default_span` seconds at
-    /// first, with stim annotations by `stim`.
+    /// A recording on screen with its tile service, showing `default_span` seconds and
+    /// `default_rows` rows at first, with stim annotations by `stim`.
     pub fn new(
         document: Document,
         service: TileService,
         default_span: f64,
+        default_rows: usize,
         stim: EventOptions,
     ) -> Viewer {
         static SERIAL: AtomicU64 = AtomicU64::new(1);
@@ -466,7 +467,7 @@ impl Viewer {
                 &document.annotations,
                 annotations::groups_streams(&document.recording, &document.annotations),
             ),
-            view: ViewState::with_default_span(&document.recording, default_span),
+            view: ViewState::with_defaults(&document.recording, default_span, default_rows),
             document,
             service: Some(service),
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
