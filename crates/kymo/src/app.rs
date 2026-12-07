@@ -826,6 +826,8 @@ impl KymoApp {
     /// One frame: picks up a finished open, handles keys, and draws the window.
     pub fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        // Before any control is shown, so the focus moves before they read it.
+        crate::ui::focus::keep_in_window(&ctx);
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if focused && !self.focused {
             self.app_mode.refresh_accent();

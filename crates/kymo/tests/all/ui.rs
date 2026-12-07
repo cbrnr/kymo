@@ -7743,6 +7743,122 @@ fn go_to_time_moves_the_window_there() {
     assert_eq!(viewer(&harness).view().start(), 40.0);
 }
 
+/// The focused control and the layer it is on.
+fn focus(harness: &Harness<'_, KymoApp>) -> Option<(egui::Id, egui::LayerId)> {
+    let id = harness.ctx.memory(|m| m.focused())?;
+    Some((id, harness.ctx.read_response(id)?.layer_id))
+}
+
+/// Tab, Shift+Tab and the arrow keys keep the focus in the window that has it, going round
+/// its controls, never into the sidebar (or the title bar's close button).
+#[test]
+fn keyboard_focus_stays_in_its_window() {
+    use kymo::ui::Overlay;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let press = |h: &mut Harness<'_, KymoApp>, modifiers, key| {
+        h.key_press_modifiers(modifiers, key);
+        h.run_steps(2);
+    };
+    let layer = |overlay: Overlay| egui::LayerId::new(egui::Order::Middle, overlay.id());
+    // Presses `key` `times` times; the controls the focus went to, each in `overlay`.
+    let walk = |h: &mut Harness<'_, KymoApp>, overlay, modifiers, key, times| {
+        (0..times)
+            .map(|_| {
+                press(h, modifiers, key);
+                let (id, on) = focus(h).expect("a focused control");
+                assert_eq!(on, layer(overlay), "{key:?} left the window");
+                id
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Go to Time: its field and Go, round and round.
+    press(&mut harness, command(), Key::G);
+    let (field, _) = focus(&harness).unwrap();
+    let ids = walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::NONE,
+        Key::Tab,
+        4,
+    );
+    assert_ne!(ids[0], field);
+    assert_eq!(ids[1..], [field, ids[0], field]);
+    let back = walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::SHIFT,
+        Key::Tab,
+        2,
+    );
+    assert_eq!(back, [ids[0], field]);
+    // From Go, up to the field; nothing further down.
+    press(&mut harness, Modifiers::NONE, Key::Tab);
+    walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::NONE,
+        Key::ArrowDown,
+        2,
+    );
+    assert_eq!(
+        walk(
+            &mut harness,
+            Overlay::GoToTime,
+            Modifiers::NONE,
+            Key::ArrowUp,
+            1
+        ),
+        [field]
+    );
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!harness.state().go_to_open());
+
+    // Settings: round its controls, both ways, and with the arrows.
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(4);
+    harness.get_by_label("Restore Defaults").focus();
+    harness.run_steps(2);
+    let (start, on) = focus(&harness).unwrap();
+    assert_eq!(on, layer(Overlay::Settings));
+    let ids = walk(
+        &mut harness,
+        Overlay::Settings,
+        Modifiers::NONE,
+        Key::Tab,
+        60,
+    );
+    let round = ids.iter().position(|id| *id == start).expect("back round") + 1;
+    assert!(round > 3, "only {round} controls");
+    assert_eq!(ids[round..2 * round], ids[..round]);
+    // Shift+Tab goes back the same way, from where Tab left the focus.
+    let after = |id: &egui::Id| {
+        let i = ids[..round].iter().position(|x| x == id).unwrap();
+        ids[(i + 1) % round]
+    };
+    let back = walk(
+        &mut harness,
+        Overlay::Settings,
+        Modifiers::SHIFT,
+        Key::Tab,
+        round,
+    );
+    assert_eq!(after(&back[0]), *ids.last().unwrap());
+    for pair in back.windows(2) {
+        assert_eq!(after(&pair[1]), pair[0]);
+    }
+    for key in [
+        Key::ArrowUp,
+        Key::ArrowLeft,
+        Key::ArrowDown,
+        Key::ArrowRight,
+    ] {
+        walk(&mut harness, Overlay::Settings, Modifiers::NONE, key, 20);
+    }
+}
+
 /// View → Show Clock Time writes points in time as times of day from the recording's start
 /// time, and Go to Time reads them (and times from the start after "+"); it is grayed out
 /// for a recording without a start time.
