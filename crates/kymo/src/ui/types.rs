@@ -508,8 +508,18 @@ pub fn channel_types_window(
     filter: &mut String,
 ) -> bool {
     let before = types.clone();
-    let listed = listed_types(types, recording);
-    let columns = Columns::of(ctx, &listed);
+    // Listed and measured only while the window shows (see [`Overlay::shows`]).
+    let shown = Overlay::ChannelTypes.shows(ctx, *open);
+    let listed = if shown {
+        listed_types(types, recording)
+    } else {
+        Vec::new()
+    };
+    let columns = if shown {
+        Columns::of(ctx, &listed)
+    } else {
+        Columns::default()
+    };
     Overlay::ChannelTypes.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::ChannelTypes, CHANNEL_TYPES))
         .resizable(false)
@@ -562,6 +572,7 @@ const SWATCH_GAP: f32 = 6.0;
 
 /// The widths of the window's columns, fitting every type listed, so they stay put as the
 /// filter changes what shows.
+#[derive(Default)]
 struct Columns {
     /// A row's height, also the swatch's side.
     row: f32,

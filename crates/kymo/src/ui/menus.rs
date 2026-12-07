@@ -218,7 +218,14 @@ pub fn shortcuts_window(ctx: &egui::Context, open: &mut bool, platform: Platform
         })
     };
     let padding = 6.0;
-    let width = widest(&|r| r.action) + COLUMN_GAP + widest(&|r| &r.keys) + 2.0 * padding;
+    // Measured only while the window shows: laid out again after a font change, the rows'
+    // text took a few milliseconds of a frame with the window closed, as a recording
+    // opened.
+    let width = if Overlay::Shortcuts.shows(ctx, *open) {
+        widest(&|r| r.action) + COLUMN_GAP + widest(&|r| &r.keys) + 2.0 * padding
+    } else {
+        0.0
+    };
     // The window's own scroll area, which egui puts at the window's border, inside its
     // stroke, the frame's margins inside it; a scroll area of ours in the window would end
     // at the window's content, a margin in, and egui keeps a bar inside its parent's clip.

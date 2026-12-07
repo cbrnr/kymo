@@ -38,13 +38,17 @@ pub fn settings_window(
     Overlay::Settings.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::Settings, "Settings"))
         .resizable(false)
-        // The window's width counts its frame too.
+        // The window's width counts its frame too; measured only while it shows (see
+        // [`Overlay::shows`]).
         .min_width(
-            content_width(ctx)
-                + egui::Frame::window(&ctx.global_style())
-                    .total_margin()
-                    .sum()
-                    .x,
+            if Overlay::Settings.shows(ctx, *open) {
+                content_width(ctx)
+            } else {
+                0.0
+            } + egui::Frame::window(&ctx.global_style())
+                .total_margin()
+                .sum()
+                .x,
         )
         .show_overlay(ctx, Overlay::Settings, open, |ui| {
             // Within most of the screen, scrolling beyond.
