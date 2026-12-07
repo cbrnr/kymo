@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::common::{TempDir, TempFile};
+use crate::common::{open, open_with_annotations};
 use kymo_core::xdf::XdfError;
 use kymo_core::{
     AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Quantity, Recording, SampleType,
@@ -22,14 +23,6 @@ use proptest::prelude::*;
 
 /// Channels as a stream header describes them: label, type, unit.
 type Described = Vec<(String, String, String)>;
-
-fn open(path: &std::path::Path) -> Recording {
-    open_with(path).0
-}
-
-fn open_with(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
 
 fn physical(rec: &Recording, grid: GridId, channels: &[ChannelId], range: Range<u64>) -> Vec<f32> {
     let mut out = vec![0.0f32; channels.len() * (range.end - range.start) as usize];
@@ -648,7 +641,6 @@ proptest! {
 
 #[test]
 fn presets_open_with_their_channels() {
-    use crate::kinds::*;
     for (preset, warnings) in [
         ("xdf-float32", 0),
         ("xdf-mixed", 0),
@@ -662,7 +654,7 @@ fn presets_open_with_their_channels() {
             std::fs::metadata(file.path()).unwrap().len(),
             spec.file_size().unwrap()
         );
-        let (rec, annotations) = open_with(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(
             rec.warnings().len(),
             warnings,
@@ -707,7 +699,7 @@ fn presets_open_with_their_channels() {
     for channel in rec.channels() {
         assert_eq!(
             (channel.kind.clone(), channel.unit.to_si),
-            (Eeg, Some(1e-6))
+            (ChannelKind::EEG, Some(1e-6))
         );
         assert_eq!(channel.unit.quantity(), Some(Quantity::Voltage));
     }
@@ -738,16 +730,16 @@ fn presets_open_with_their_channels() {
             ("ACC Y", ChannelKind::named("accelerometer"), "g"),
             ("GYRO X", ChannelKind::named("gyroscope"), "dps"),
             ("GYRO Y", ChannelKind::named("gyroscope"), "dps"),
-            ("Fz", Eeg, "microvolts"),
-            ("Cz", Eeg, "microvolts"),
-            ("Pz", Eeg, "\u{b5}V"),
-            ("EOG", Eog, "mV"),
-            ("EMG", Emg, "uV"),
-            ("DC", Misc, "nV"),
+            ("Fz", ChannelKind::EEG, "microvolts"),
+            ("Cz", ChannelKind::EEG, "microvolts"),
+            ("Pz", ChannelKind::EEG, "\u{b5}V"),
+            ("EOG", ChannelKind::EOG, "mV"),
+            ("EMG", ChannelKind::EMG, "uV"),
+            ("DC", ChannelKind::MISC, "nV"),
             ("Temp", ChannelKind::named("temperature"), "degrees celsius"),
             // An undescribed stream.
-            ("Aux_0", Misc, ""),
-            ("Aux_1", Misc, ""),
+            ("Aux_0", ChannelKind::MISC, ""),
+            ("Aux_1", ChannelKind::MISC, ""),
         ]
     );
     // Names within their streams, where shorter: the labels without the qualifier, the
@@ -770,7 +762,19 @@ fn presets_open_with_their_channels() {
     let kinds: Vec<ChannelKind> = rec.channels().iter().map(|c| c.kind.clone()).collect();
     // A Trigger channel, the channel of a regular Markers stream, and the irregular
     // "Ints" and "Mouse" pairs, of types MNE doesn't have.
-    assert_eq!(kinds, [Eeg, Eeg, Eeg, Stim, Stim, Misc, Misc, Misc]);
+    assert_eq!(
+        kinds,
+        [
+            ChannelKind::EEG,
+            ChannelKind::EEG,
+            ChannelKind::EEG,
+            ChannelKind::STIM,
+            ChannelKind::STIM,
+            ChannelKind::MISC,
+            ChannelKind::MISC,
+            ChannelKind::MISC
+        ]
+    );
     assert!(
         rec.channels()
             .iter()
@@ -815,7 +819,7 @@ impl Built {
     }
 
     fn open_with(&self) -> (Recording, Vec<AnnotationData>) {
-        open_with(&self.path)
+        open_with_annotations(&self.path)
     }
 
     fn error(&self) -> XdfError {
@@ -1241,7 +1245,6 @@ fn streams_start_at_their_first_timestamp() {
 
 #[test]
 fn labels_kinds_and_units() {
-    use crate::kinds::*;
     let described = |labels: &[(&str, &str, &str)]| -> Described {
         labels
             .iter()
@@ -1320,21 +1323,21 @@ fn labels_kinds_and_units() {
         [
             // Streams 2 and 3 share its name, but not its type.
             ("ACC X", ChannelKind::named("accelerometer"), "g", None),
-            ("Muse_1", Eeg, "microvolts", Some(1e-6)),
+            ("Muse_1", ChannelKind::EEG, "microvolts", Some(1e-6)),
             // Streams 2 and 3 share name and type.
-            ("stream 2 X", Misc, "dps", None),
-            ("stream 2 Y", Ecg, "mV", Some(1e-3)),
-            ("stream 3 X", Stim, "", None),
-            ("Z", Stim, "", None),
-            ("Glove Y", Stim, "", None),
-            ("F", Seeg, "kiloohm", None),
-            ("C1", Stim, "uV", Some(1e-6)),
-            ("C2", Stim, "", None),
-            ("mm", Misc, "mm", None),
+            ("stream 2 X", ChannelKind::MISC, "dps", None),
+            ("stream 2 Y", ChannelKind::ECG, "mV", Some(1e-3)),
+            ("stream 3 X", ChannelKind::STIM, "", None),
+            ("Z", ChannelKind::STIM, "", None),
+            ("Glove Y", ChannelKind::STIM, "", None),
+            ("F", ChannelKind::SEEG, "kiloohm", None),
+            ("C1", ChannelKind::STIM, "uV", Some(1e-6)),
+            ("C2", ChannelKind::STIM, "", None),
+            ("mm", ChannelKind::MISC, "mm", None),
             // A type as written.
             ("deg", ChannelKind::named("bogus"), "deg", None),
-            ("Few_0", Misc, "", None),
-            ("Few_1", Misc, "", None),
+            ("Few_0", ChannelKind::MISC, "", None),
+            ("Few_1", ChannelKind::MISC, "", None),
         ]
     );
     let in_stream: Vec<Option<&str>> = rec
@@ -1642,7 +1645,7 @@ fn marker_streams_of_the_generator() {
         rate: 0.0,
         annotations: pairs,
     });
-    let (rec, annotations) = open_with(TempFile::written(&spec).path());
+    let (rec, annotations) = open_with_annotations(TempFile::written(&spec).path());
     assert!(same_annotations(&spec, &rec, &annotations));
     // The EEG, the codes, and the irregular "Ints" and "Mouse" pairs on their own time
     // stamps.
@@ -1726,7 +1729,7 @@ fn breaks_backwards_and_far_away() {
 fn garbage_is_skipped_to_the_next_boundary_chunk() {
     let mut spec = Spec::preset("xdf-float32").unwrap();
     spec.xdf.garbage = true;
-    let (rec, annotations) = open_with(TempFile::written(&spec).path());
+    let (rec, annotations) = open_with_annotations(TempFile::written(&spec).path());
     assert!(
         has_warning(
             &rec,

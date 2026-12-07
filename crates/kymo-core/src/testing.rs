@@ -1,4 +1,4 @@
-//! Test support: an in-memory [`BlockReader`], the brute-force min/max reference and
+//! Test support: an in-memory [`BlockReader`] and one that is never read, the brute-force min/max reference and
 //! hand-made tiles. Enabled by the `testing` feature.
 //!
 //! The reader checks the [`BlockReader`] contract strictly (for example, it fails on any
@@ -94,6 +94,23 @@ impl MemReader {
             .zip(data)
             .collect();
         MemReader { grids, rows }
+    }
+}
+
+/// A reader for recordings whose samples are never read: headers, views and tile math
+/// need the grids' shapes only.
+#[derive(Debug)]
+pub struct NoReader;
+
+impl BlockReader for NoReader {
+    fn read(
+        &self,
+        _: GridId,
+        _: &[ChannelId],
+        _: Range<u64>,
+        _: SamplesMut<'_>,
+    ) -> Result<(), ReadError> {
+        unreachable!("a recording with NoReader is never read")
     }
 }
 

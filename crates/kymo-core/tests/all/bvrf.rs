@@ -4,44 +4,11 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::common::{TempDir, TempFile};
+use crate::common::{TempDir, TempFile, open_with_annotations, read_native};
 use kymo_core::bvrf::BvrfError;
-use kymo_core::{
-    AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType, SamplesMut,
-};
+use kymo_core::{AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording};
 use kymo_testgen::{BvrfData, BvrfScaling, ChannelSpec, Format, Spec};
 use proptest::prelude::*;
-
-fn open(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
-
-/// Native samples as i64: the stored integers, and float64 relative to each channel's
-/// first sample (its reference).
-fn read_native(rec: &Recording, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {
-    let n = channels.len() * (range.end - range.start) as usize;
-    let grid = GridId(0);
-    match rec.grid(grid).sample_type() {
-        SampleType::I16 => {
-            let mut out = vec![0i16; n];
-            rec.read_native(grid, channels, range, SamplesMut::I16(&mut out))
-                .unwrap();
-            out.into_iter().map(i64::from).collect()
-        }
-        SampleType::I32 => {
-            let mut out = vec![0i32; n];
-            rec.read_native(grid, channels, range, SamplesMut::I32(&mut out))
-                .unwrap();
-            out.into_iter().map(i64::from).collect()
-        }
-        _ => {
-            let mut out = vec![0f32; n];
-            rec.read_native(grid, channels, range, SamplesMut::F32(&mut out))
-                .unwrap();
-            out.into_iter().map(|x| x as i64).collect()
-        }
-    }
-}
 
 /// The truth function's values, relative to each channel's first sample for float64.
 fn truth(spec: &Spec, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {
@@ -135,12 +102,12 @@ proptest! {
     #[test]
     fn random_reads_match_the_truth(case in case()) {
         let file = TempFile::written(&case.spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         for (chans, range) in &case.reads {
             let ids: Vec<ChannelId> = chans.iter().map(|&c| ChannelId(c as u32)).collect();
             prop_assert_eq!(
-                read_native(&rec, &ids, range.clone()),
+                read_native(&rec, GridId(0), &ids, range.clone()),
                 truth(&case.spec, &ids, range.clone())
             );
             let n = (range.end - range.start) as usize;
@@ -167,7 +134,7 @@ fn presets_open_with_their_channels_markers_and_start() {
     for preset in ["bvrf-int16", "bvrf-float64"] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(rec.format(), "BVRF");
         let rational = preset == "bvrf-float64";
         let expected_warnings: &[&str] = if rational {
@@ -191,7 +158,7 @@ fn presets_open_with_their_channels_markers_and_start() {
         // Whole channels: reads that span many of the reader's pieces.
         let ids = grid.channels().to_vec();
         assert_eq!(
-            read_native(&rec, &ids, 0..grid.len()),
+            read_native(&rec, GridId(0), &ids, 0..grid.len()),
             truth(&spec, &ids, 0..grid.len()),
             "{preset}"
         );
@@ -230,8 +197,7 @@ fn presets_open_with_their_channels_markers_and_start() {
     }
     // Kinds from the types, the photo sensor in mV through its coefficient, the offset.
     let file = TempFile::preset("bvrf-int16");
-    let rec = open(file.path()).0;
-    use crate::kinds::*;
+    let rec = open_with_annotations(file.path()).0;
     let summary: Vec<(ChannelKind, Option<f64>, f64)> = rec
         .channels()
         .iter()
@@ -241,13 +207,13 @@ fn presets_open_with_their_channels_markers_and_start() {
     assert_eq!(
         summary[..8],
         [
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eeg, uv, 0.0),
-            (Eog, uv, 0.0),
-            (Ecg, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EEG, uv, 0.0),
+            (ChannelKind::EOG, uv, 0.0),
+            (ChannelKind::ECG, uv, 0.0),
             (ChannelKind::named("PHOTO"), Some(1e-3), 0.0),
         ]
     );
@@ -383,25 +349,24 @@ fn channels_give_names_units_scaling_and_kinds() {
             )
         })
         .collect();
-    use crate::kinds::*;
     assert_eq!(
         summary,
         [
-            ("Fz", Eeg, "µV", 0.5, 0.0),
+            ("Fz", ChannelKind::EEG, "µV", 0.5, 0.0),
             // Types as written.
             ("Photo", ChannelKind::named("PHOTO"), "mV", 0.3 * 0.001, 2.0),
             ("SpO2", ChannelKind::named("SPO2"), "%", 1.0, 0.0),
             ("GSR", ChannelKind::named("gsr"), "mV", 0.1, 0.0),
-            ("Odd", Misc, "", 1.0, 0.0),
-            ("VEOG", Eog, "µV", 1.0, 0.0),
-            ("EKG", Ecg, "mV", 1.0, 0.0),
-            ("Chin", Emg, "µV", 1.0, 0.0),
-            ("Trig", Stim, "", 1.0, 0.0),
+            ("Odd", ChannelKind::MISC, "", 1.0, 0.0),
+            ("VEOG", ChannelKind::EOG, "µV", 1.0, 0.0),
+            ("EKG", ChannelKind::ECG, "mV", 1.0, 0.0),
+            ("Chin", ChannelKind::EMG, "µV", 1.0, 0.0),
+            ("Trig", ChannelKind::STIM, "", 1.0, 0.0),
             ("Acc", ChannelKind::named("ACC"), "g", 1.0, 0.0),
-            ("Untyped", Misc, "µV", 1.0, 0.0),
-            ("MEG1", Mag, "fT", 1.0, 0.0),
-            ("Ch13", Eeg, "µV", 1.0, 0.0),
-            ("Cz", Eeg, "µV", 1.0, 0.0),
+            ("Untyped", ChannelKind::MISC, "µV", 1.0, 0.0),
+            ("MEG1", ChannelKind::MAG, "fT", 1.0, 0.0),
+            ("Ch13", ChannelKind::EEG, "µV", 1.0, 0.0),
+            ("Cz", ChannelKind::EEG, "µV", 1.0, 0.0),
         ]
     );
     assert_eq!(rec.grid(GridId(0)).len(), 3);
@@ -791,7 +756,7 @@ fn marker_files_kymo_cannot_read_leave_no_annotations() {
     let dir = TempDir::new();
     std::fs::write(dir.path().join("rec.bvrh"), latin).unwrap();
     std::fs::write(dir.path().join("rec.bvrd"), &data).unwrap();
-    let rec = open(&dir.path().join("rec.bvrh")).0;
+    let rec = open_with_annotations(&dir.path().join("rec.bvrh")).0;
     assert_eq!(rec.channels()[0].unit.label, "\u{fffd}V");
     assert!(
         rec.warnings()[0].contains("not valid UTF-8"),
@@ -920,11 +885,11 @@ proptest! {
     #[test]
     fn participants_keep_their_channels(spec in participants_case()) {
         let file = TempFile::written(&spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         let (order, streams) = arranged(&spec);
         let ids: Vec<ChannelId> = (0..order.len() as u32).map(ChannelId).collect();
-        let got = read_native(&rec, &ids, 0..spec.len(0));
+        let got = read_native(&rec, GridId(0), &ids, 0..spec.len(0));
         let n = spec.len(0) as usize;
         for (k, &c) in order.iter().enumerate() {
             let expected = truth(&spec, &[ChannelId(c as u32)], 0..spec.len(0));
@@ -960,7 +925,7 @@ fn participants_become_streams() {
     use kymo_core::StreamContent;
     let spec = Spec::preset("bvrf-participants").unwrap();
     let file = TempFile::written(&spec);
-    let (rec, annotations) = open(file.path());
+    let (rec, annotations) = open_with_annotations(file.path());
     assert_eq!(
         rec.warnings(),
         [
@@ -1012,7 +977,7 @@ fn participants_become_streams() {
     let (order, _) = arranged(&spec);
     assert_eq!(order[..5], [0, 3, 6, 9, 1]);
     let ids: Vec<ChannelId> = (0..14).map(ChannelId).collect();
-    let got = read_native(&rec, &ids, 0..spec.len(0));
+    let got = read_native(&rec, GridId(0), &ids, 0..spec.len(0));
     let expected: Vec<i64> = order
         .iter()
         .flat_map(|&c| truth(&spec, &[ChannelId(c as u32)], 0..spec.len(0)))

@@ -1,10 +1,6 @@
 use kymo_core::edf::{Block, EdfError, ParsedHeader, parse_header};
-use std::ops::Range;
-
-use kymo_core::{
-    BlockReader, ChannelId, ChannelKind, GridId, Opened, ReadError, Recording, SampleType,
-    SamplesMut,
-};
+use kymo_core::testing::NoReader;
+use kymo_core::{ChannelId, ChannelKind, GridId, Opened, Recording, SampleType};
 use kymo_testgen::{ChannelSpec, Format, GapSpec, Spec, Tal};
 use proptest::prelude::*;
 
@@ -102,8 +98,16 @@ fn parses_generated_headers() {
         // Channels: the annotation signal is not one of them.
         assert_eq!(h.channels.len(), 5);
         let kinds: Vec<ChannelKind> = h.channels.iter().map(|c| c.kind.clone()).collect();
-        use crate::kinds::*;
-        assert_eq!(kinds, [Eeg, Eog, Eeg, Ecg, Emg]);
+        assert_eq!(
+            kinds,
+            [
+                ChannelKind::EEG,
+                ChannelKind::EOG,
+                ChannelKind::EEG,
+                ChannelKind::ECG,
+                ChannelKind::EMG
+            ]
+        );
         for (c, s) in h.channels.iter().zip(&spec.channels) {
             assert_eq!(c.name, s.label);
             assert_eq!(c.unit.label, s.dimension);
@@ -187,10 +191,18 @@ fn infers_kinds_and_units_from_labels() {
     }
     let h = parse(&bytes).header;
     let kinds: Vec<ChannelKind> = h.channels.iter().map(|c| c.kind.clone()).collect();
-    use crate::kinds::*;
     // EDF+ separates the type from the name with a space; "EOG-L" has none, and no unit, so
     // it is Misc.
-    assert_eq!(kinds, [Stim, Stim, Eeg, Ecg, Misc]);
+    assert_eq!(
+        kinds,
+        [
+            ChannelKind::STIM,
+            ChannelKind::STIM,
+            ChannelKind::EEG,
+            ChannelKind::ECG,
+            ChannelKind::MISC
+        ]
+    );
     let units: Vec<(&str, Option<f64>)> = h
         .channels
         .iter()
@@ -223,8 +235,16 @@ fn a_channel_without_a_prefix_is_eeg_only_in_volts() {
     }
     let h = parse(&bytes).header;
     let kinds: Vec<ChannelKind> = h.channels.iter().map(|c| c.kind.clone()).collect();
-    use crate::kinds::*;
-    assert_eq!(kinds, [Misc, Eeg, ChannelKind::named("Temp"), Misc, Eeg]);
+    assert_eq!(
+        kinds,
+        [
+            ChannelKind::MISC,
+            ChannelKind::EEG,
+            ChannelKind::named("Temp"),
+            ChannelKind::MISC,
+            ChannelKind::EEG
+        ]
+    );
 }
 
 /// BioSemi's external electrodes (EXG and a number) are Misc in BDF, in volts too; other
@@ -246,9 +266,17 @@ fn biosemi_external_electrodes_are_misc_in_bdf() {
             .map(|c| c.kind.clone())
             .collect::<Vec<ChannelKind>>()
     };
-    use crate::kinds::*;
-    assert_eq!(kinds(Format::Bdf), [Misc, Misc, Misc, Eeg, Eeg]);
-    assert_eq!(kinds(Format::Edf), [Eeg; 5]);
+    assert_eq!(
+        kinds(Format::Bdf),
+        [
+            ChannelKind::MISC,
+            ChannelKind::MISC,
+            ChannelKind::MISC,
+            ChannelKind::EEG,
+            ChannelKind::EEG
+        ]
+    );
+    assert_eq!(kinds(Format::Edf), [ChannelKind::EEG; 5]);
 }
 
 #[test]
@@ -446,21 +474,6 @@ fn rejects_malformed_headers() {
         patch(&mut bytes);
         let e = error(&bytes);
         assert!(check(&e), "case {i}: {e}");
-    }
-}
-
-/// A reader that is never called: the header tests only build recordings.
-struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("header tests never read samples")
     }
 }
 

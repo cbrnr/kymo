@@ -6,7 +6,6 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
-mod kinds;
 
 mod adapter;
 mod annotations;

@@ -2,9 +2,9 @@
 //! MAT-files written by hand for each rule of the parser and the reader.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::common::{TempDir, TempFile};
+use crate::common::{TempDir, TempFile, open_with_annotations};
 use kymo_core::eeglab::EeglabError;
 use kymo_core::{
     AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType, SamplesMut,
@@ -12,10 +12,6 @@ use kymo_core::{
 use kymo_testgen::mat::{self, Order, Value};
 use kymo_testgen::{ChannelSpec, Format, Layout, Spec, Storage};
 use proptest::prelude::*;
-
-fn open(path: &Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
 
 fn physical(rec: &Recording, channels: &[ChannelId], range: Range<u64>) -> Vec<f32> {
     let mut out = vec![0.0f32; channels.len() * (range.end - range.start) as usize];
@@ -153,7 +149,7 @@ proptest! {
     #[test]
     fn random_reads_match_the_truth(case in case()) {
         let file = TempFile::written(&case.spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         let Format::Eeglab(storage, _) = case.spec.format else { unreachable!() };
         // As MATLAB, the writer stores doubles that are all whole in an integer type, which
@@ -188,7 +184,7 @@ fn presets_open_with_their_channels_and_events() {
     for preset in ["eeglab-fdt", "eeglab-set-single", "eeglab-set-double"] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(rec.format(), "EEGLAB");
         assert_eq!(rec.start_time(), None);
         let mut sources = vec![file.path().to_owned()];
@@ -254,7 +250,7 @@ fn presets_open_with_their_channels_and_events() {
 
     let channels = |preset: &str| {
         let file = TempFile::preset(preset);
-        let rec = open(file.path()).0;
+        let rec = open_with_annotations(file.path()).0;
         let channels: Vec<_> = rec
             .channels()
             .iter()
@@ -262,30 +258,37 @@ fn presets_open_with_their_channels_and_events() {
             .collect();
         (channels, rec.warnings().to_vec(), rec)
     };
-    use crate::kinds::*;
     let uv = |kind| (kind, "\u{b5}V".to_owned(), 1.0);
     let (fdt, warnings, _) = channels("eeglab-fdt");
     assert_eq!(
         fdt,
         [
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
             // No type: from the name.
-            uv(Eog),
-            uv(Ecg),
-            uv(Resp),
+            uv(ChannelKind::EOG),
+            uv(ChannelKind::ECG),
+            uv(ChannelKind::RESP),
             // A type as written.
             uv(ChannelKind::named("Light")),
         ]
     );
     assert!(warnings.is_empty());
     let (single, warnings, _) = channels("eeglab-set-single");
-    assert_eq!(single, [uv(Eeg), uv(Eeg), uv(Eog), uv(Emg)]);
+    assert_eq!(
+        single,
+        [
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EOG),
+            uv(ChannelKind::EMG)
+        ]
+    );
     assert!(warnings.is_empty());
     let (double, warnings, rec) = channels("eeglab-set-double");
-    assert_eq!(double[7], (Stim, String::new(), 1.0));
+    assert_eq!(double[7], (ChannelKind::STIM, String::new(), 1.0));
     assert!(warnings.is_empty());
     // The DC channel is read relative to its first sample, folded into the offset; the
     // stim channel keeps its codes.
@@ -545,22 +548,21 @@ fn channels_from_chanlocs() {
             )
         })
         .collect();
-    use crate::kinds::*;
     let uv = "\u{b5}V";
     assert_eq!(
         got,
         [
-            ("MEG 0111", Mag, "T", 1e-6),
-            ("MEG 0112", Grad, "T/m", 1e-6),
-            ("REF1", RefMeg, "T", 1e-6),
-            ("STI 014", Stim, "", 1.0),
-            ("X1", Misc, uv, 1.0),
-            ("EKG", Ecg, uv, 1.0),
+            ("MEG 0111", ChannelKind::MAG, "T", 1e-6),
+            ("MEG 0112", ChannelKind::GRAD, "T/m", 1e-6),
+            ("REF1", ChannelKind::REF_MEG, "T", 1e-6),
+            ("STI 014", ChannelKind::STIM, "", 1.0),
+            ("X1", ChannelKind::MISC, uv, 1.0),
+            ("EKG", ChannelKind::ECG, uv, 1.0),
             ("MEG", ChannelKind::named("meg"), uv, 1.0),
             ("Light", ChannelKind::named("Light"), uv, 1.0),
-            ("HEOG", Eeg, uv, 1.0),
-            ("EEG 009", Eog, uv, 1.0),
-            ("Pulse", Bio, uv, 1.0),
+            ("HEOG", ChannelKind::EEG, uv, 1.0),
+            ("EEG 009", ChannelKind::EOG, uv, 1.0),
+            ("Pulse", ChannelKind::BIO, uv, 1.0),
         ]
     );
     assert_eq!(rec.channels()[6].kind.name(), "meg");

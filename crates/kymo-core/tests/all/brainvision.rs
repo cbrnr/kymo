@@ -2,46 +2,14 @@
 //! type, and headers and markers written by hand for each rule of the reader.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::common::{TempDir, TempFile};
+use crate::common::{TempDir, TempFile, open_with_annotations, read_native};
 use kymo_core::brainvision::BrainVisionError;
 use kymo_core::pyramid::Sidecar;
-use kymo_core::{
-    AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType, SamplesMut,
-};
+use kymo_core::{AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType};
 use kymo_testgen::{ChannelSpec, Format, Spec};
 use proptest::prelude::*;
-
-fn open(path: &Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
-
-/// Native samples as i64 (float32 files hold the truth function's integers exactly).
-fn read_native(rec: &Recording, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {
-    let n = channels.len() * (range.end - range.start) as usize;
-    let grid = GridId(0);
-    match rec.grid(grid).sample_type() {
-        SampleType::I16 => {
-            let mut out = vec![0i16; n];
-            rec.read_native(grid, channels, range, SamplesMut::I16(&mut out))
-                .unwrap();
-            out.into_iter().map(i64::from).collect()
-        }
-        SampleType::I32 => {
-            let mut out = vec![0i32; n];
-            rec.read_native(grid, channels, range, SamplesMut::I32(&mut out))
-                .unwrap();
-            out.into_iter().map(i64::from).collect()
-        }
-        _ => {
-            let mut out = vec![0f32; n];
-            rec.read_native(grid, channels, range, SamplesMut::F32(&mut out))
-                .unwrap();
-            out.into_iter().map(|x| x as i64).collect()
-        }
-    }
-}
 
 fn truth(spec: &Spec, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {
     channels
@@ -108,12 +76,12 @@ proptest! {
     #[test]
     fn random_reads_match_the_truth(case in case()) {
         let file = TempFile::written(&case.spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         for (chans, range) in &case.reads {
             let ids: Vec<ChannelId> = chans.iter().map(|&c| ChannelId(c as u32)).collect();
             prop_assert_eq!(
-                read_native(&rec, &ids, range.clone()),
+                read_native(&rec, GridId(0), &ids, range.clone()),
                 truth(&case.spec, &ids, range.clone())
             );
             let mut physical = vec![0.0f32; ids.len() * (range.end - range.start) as usize];
@@ -138,7 +106,7 @@ fn presets_open_with_their_channels_markers_and_start() {
     ] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(rec.format(), "BrainVision");
         assert!(rec.warnings().is_empty(), "{preset}: {:?}", rec.warnings());
         assert_eq!(
@@ -151,7 +119,7 @@ fn presets_open_with_their_channels_markers_and_start() {
         // Whole channels: reads that span many of the reader's pieces.
         let ids = grid.channels().to_vec();
         assert_eq!(
-            read_native(&rec, &ids, 0..grid.len()),
+            read_native(&rec, GridId(0), &ids, 0..grid.len()),
             truth(&spec, &ids, 0..grid.len()),
             "{preset}"
         );
@@ -190,30 +158,34 @@ fn presets_open_with_their_channels_markers_and_start() {
     // Kinds from names and units, and both spellings of µ.
     let kinds = |preset: &str| {
         let file = TempFile::preset(preset);
-        let rec = open(file.path()).0;
+        let rec = open_with_annotations(file.path()).0;
         rec.channels()
             .iter()
             .map(|c| (c.kind.clone(), c.unit.to_si))
             .collect::<Vec<_>>()
     };
-    use crate::kinds::*;
     let uv = Some(1e-6);
     assert_eq!(
         kinds("bv-int16-multiplexed"),
         [
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eeg, uv),
-            (Eog, uv),
-            (Ecg, uv),
-            (Misc, None)
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EOG, uv),
+            (ChannelKind::ECG, uv),
+            (ChannelKind::MISC, None)
         ]
     );
     assert_eq!(
         kinds("bv-float32-multiplexed"),
-        [(Eeg, uv), (Eeg, uv), (Eog, uv), (Emg, uv)]
+        [
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EEG, uv),
+            (ChannelKind::EOG, uv),
+            (ChannelKind::EMG, uv)
+        ]
     );
 }
 
@@ -321,29 +293,28 @@ fn channel_lines_give_names_units_scaling_and_kinds() {
             )
         })
         .collect();
-    use crate::kinds::*;
     assert_eq!(
         got,
         [
-            ("Fp1,a", Eeg, "\u{b5}V", Some(1e-6), 0.5),
+            ("Fp1,a", ChannelKind::EEG, "\u{b5}V", Some(1e-6), 0.5),
             // No resolution and unit: 1 µV per step, as the spec defaults; the byte 0x01
             // is a comma, as the spec's placeholder.
-            ("C,z", Eeg, "\u{b5}V", Some(1e-6), 1.0),
-            ("Dummy", Eeg, "\u{b5}V", Some(1e-6), 1.0),
-            ("Temp", Misc, "\u{b0}C", None, 2.0),
-            ("VEOGb", Eog, "uV", Some(1e-6), 1.0),
-            ("EKG", Ecg, "mV", Some(1e-3), 1.0),
-            ("EMG1", Emg, "nV", Some(1e-9), 1.0),
+            ("C,z", ChannelKind::EEG, "\u{b5}V", Some(1e-6), 1.0),
+            ("Dummy", ChannelKind::EEG, "\u{b5}V", Some(1e-6), 1.0),
+            ("Temp", ChannelKind::MISC, "\u{b0}C", None, 2.0),
+            ("VEOGb", ChannelKind::EOG, "uV", Some(1e-6), 1.0),
+            ("EKG", ChannelKind::ECG, "mV", Some(1e-3), 1.0),
+            ("EMG1", ChannelKind::EMG, "nV", Some(1e-9), 1.0),
             // A name means nothing without a voltage.
-            ("EOG", Misc, "AU", None, 1.0),
+            ("EOG", ChannelKind::MISC, "AU", None, 1.0),
             // The Greek mu is a micro too.
-            ("B2A", Eeg, "\u{3bc}V", Some(1e-6), 1.0),
-            ("Ch10", Eeg, "V", Some(1.0), 1.0),
+            ("B2A", ChannelKind::EEG, "\u{3bc}V", Some(1e-6), 1.0),
+            ("Ch10", ChannelKind::EEG, "V", Some(1.0), 1.0),
             // Placed at the origin by the montage: not on the scalp.
-            ("Out", Misc, "V", Some(1.0), 1.0),
+            ("Out", ChannelKind::MISC, "V", Some(1.0), 1.0),
             // A magnetic unit makes a MEG channel.
-            ("MEG 0111", Mag, "fT", Some(1e-15), 1.0),
-            ("MEG 0112", Grad, "fT/cm", Some(1e-13), 1.0),
+            ("MEG 0111", ChannelKind::MAG, "fT", Some(1e-15), 1.0),
+            ("MEG 0112", ChannelKind::GRAD, "fT/cm", Some(1e-13), 1.0),
         ]
     );
     assert!(rec.channels().iter().all(|c| c.offset == 0.0));
@@ -504,7 +475,10 @@ fn version_2_headers_and_their_spellings() {
     let grid = rec.grid(GridId(0));
     assert_eq!(grid.rate(), 1e6 / 1999.9740292197562);
     assert_eq!(grid.sample_type(), SampleType::I32);
-    assert_eq!(read_native(&rec, &[ChannelId(0)], 0..3), [1, 65535, 32768]);
+    assert_eq!(
+        read_native(&rec, GridId(0), &[ChannelId(0)], 0..3),
+        [1, 65535, 32768]
+    );
     let version = rec.extra().iter().find(|(k, _)| k == "version").unwrap();
     assert_eq!(version.1, "2.0");
 }
@@ -901,7 +875,11 @@ fn data_file_sizes() {
             .filter(|w| !w.contains("no annotations"))
             .collect();
         assert_eq!(rec.grid(GridId(0)).len(), len, "{vhdr}");
-        assert_eq!(read_native(&rec, &[ChannelId(1)], 0..len), second, "{vhdr}");
+        assert_eq!(
+            read_native(&rec, GridId(0), &[ChannelId(1)], 0..len),
+            second,
+            "{vhdr}"
+        );
         match warning {
             Some(w) => assert!(warnings.iter().any(|x| x.contains(w)), "{warnings:?}"),
             None => assert!(warnings.is_empty(), "{warnings:?}"),
@@ -922,12 +900,12 @@ fn data_file_sizes() {
 fn the_sidecar_follows_the_header_and_samples_but_not_the_markers() {
     let file = TempFile::preset("bv-int16-multiplexed");
     let dir = TempDir::new();
-    let (rec, _) = open(file.path());
+    let (rec, _) = open_with_annotations(file.path());
     let sidecar = Sidecar::open_or_create(dir.path(), &rec).unwrap();
     assert!(sidecar.build(&rec).unwrap());
     drop((sidecar, rec));
     let complete = || {
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         Sidecar::open_or_create(dir.path(), &rec)
             .unwrap()
             .is_complete()
@@ -963,7 +941,7 @@ fn use_big_endian_order() {
         let vhdr = header(COMMON, binary, "Ch1=A\r\nCh2=B\r\n");
         let written = Written::new(vhdr.as_bytes(), &data, None);
         let (rec, _) = written.open().unwrap();
-        let got = read_native(&rec, &[ChannelId(0), ChannelId(1)], 0..2);
+        let got = read_native(&rec, GridId(0), &[ChannelId(0), ChannelId(1)], 0..2);
         assert_eq!(got, [1, 300, -2, -32768], "{binary}");
         let warnings = rec.warnings().join("\n");
         match warning {
@@ -985,10 +963,15 @@ fn a_montage_without_positions_says_nothing_about_kinds() {
             .map(|c| c.kind.clone())
             .collect::<Vec<_>>()
     };
-    use crate::kinds::*;
     // Radius 0 is an unknown position (the spec's A2-Radius): where the montage places other
     // channels, a channel it can't place isn't on the scalp; where it places none, the radii
     // say nothing.
-    assert_eq!(kinds("Ch1=1,-90,-72\r\nCh2=0,0,0\r\n"), [Eeg, Misc]);
-    assert_eq!(kinds("Ch1=0,0,0\r\nCh2=0,0,0\r\n"), [Eeg, Eeg]);
+    assert_eq!(
+        kinds("Ch1=1,-90,-72\r\nCh2=0,0,0\r\n"),
+        [ChannelKind::EEG, ChannelKind::MISC]
+    );
+    assert_eq!(
+        kinds("Ch1=0,0,0\r\nCh2=0,0,0\r\n"),
+        [ChannelKind::EEG, ChannelKind::EEG]
+    );
 }

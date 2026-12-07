@@ -5,29 +5,15 @@ use std::ops::Range;
 use kymo::action::{Action, Gesture};
 use kymo::types;
 use kymo::view::{Area, DEFAULT_ROWS, SCALE_STEP, ScaleGroup, UnitKey, ViewState};
+use kymo_core::testing::NoReader;
 use kymo_core::tile::{Direction, prefetch, tiles_for_view};
 use kymo_core::{
-    BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Quantity,
-    ReadError, Recording, SampleType, SamplesMut, Stream, StreamContent, Timebase, Unit,
+    Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Quantity, Recording, SampleType,
+    Stream, StreamContent, Timebase, Unit,
 };
 use proptest::prelude::*;
 
-use crate::kinds::KINDS;
-
-/// The view never reads samples.
-struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("the view state never reads samples")
-    }
-}
+use crate::common::KINDS;
 
 /// `eeg` EEG channels in µV at 1000 Hz, plus an EOG channel in mV and a stim channel at
 /// 250 Hz, over `seconds`.
@@ -120,8 +106,14 @@ fn eeg_streams(eeg: u32) -> Vec<Stream> {
 
 /// Channels of types not in file order, without streams: stim, EEG, EOG, EEG, misc, EEG.
 fn mixed_recording() -> Recording {
-    use crate::kinds::*;
-    recording_of(&[Stim, Eeg, Eog, Eeg, Misc, Eeg])
+    recording_of(&[
+        ChannelKind::STIM,
+        ChannelKind::EEG,
+        ChannelKind::EOG,
+        ChannelKind::EEG,
+        ChannelKind::MISC,
+        ChannelKind::EEG,
+    ])
 }
 
 /// A channel of each of `kinds`, in that order, without streams.
@@ -195,22 +187,21 @@ fn starts_with_20_s_and_20_rows() {
     assert_eq!(view.visible_rows(), 0..20);
     assert_eq!(view.bad_channels().count(), 0);
     // MNE's scalings for raw.plot.
-    use crate::kinds::*;
     for (kind, amplitude) in [
-        (Eeg, 20e-6),
-        (Eog, 150e-6),
-        (Ecg, 5e-4),
-        (Emg, 1e-3),
-        (Stim, 1.0),
-        (Misc, 1.0),
-        (Mag, 1e-12),
-        (Grad, 4e-11),
-        (RefMeg, 1e-12),
-        (Seeg, 1e-4),
-        (Ecog, 1e-4),
-        (Dbs, 1e-4),
-        (Resp, 1.0),
-        (Bio, 1e-6),
+        (ChannelKind::EEG, 20e-6),
+        (ChannelKind::EOG, 150e-6),
+        (ChannelKind::ECG, 5e-4),
+        (ChannelKind::EMG, 1e-3),
+        (ChannelKind::STIM, 1.0),
+        (ChannelKind::MISC, 1.0),
+        (ChannelKind::MAG, 1e-12),
+        (ChannelKind::GRAD, 4e-11),
+        (ChannelKind::REF_MEG, 1e-12),
+        (ChannelKind::SEEG, 1e-4),
+        (ChannelKind::ECOG, 1e-4),
+        (ChannelKind::DBS, 1e-4),
+        (ChannelKind::RESP, 1.0),
+        (ChannelKind::BIO, 1e-6),
     ] {
         assert_eq!(view.amplitude(&kind), amplitude, "{kind:?}");
     }
@@ -469,21 +460,20 @@ fn channels_open_by_type() {
 /// in the order they first appear (in any case one type), then misc and stim.
 #[test]
 fn types_kymo_knows_come_first() {
-    use crate::kinds::*;
     let named = ChannelKind::named;
     let rec = recording_of(&[
         named("Gaze"),
-        Stim,
-        Emg,
+        ChannelKind::STIM,
+        ChannelKind::EMG,
         named("Accelerometer"),
-        Misc,
-        Ecg,
+        ChannelKind::MISC,
+        ChannelKind::ECG,
         named("GAZE"),
         named("Temperature"),
-        Grad,
-        Eog,
-        Eeg,
-        Mag,
+        ChannelKind::GRAD,
+        ChannelKind::EOG,
+        ChannelKind::EEG,
+        ChannelKind::MAG,
     ]);
     let view = ViewState::new(&rec);
     assert_eq!(view.order(), ids(&[10, 11, 8, 9, 5, 2, 7, 0, 6, 3, 4, 1]));

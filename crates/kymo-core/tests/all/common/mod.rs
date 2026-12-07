@@ -3,11 +3,11 @@
 use std::ops::Range;
 use std::sync::atomic::Ordering;
 
-use kymo_core::testing::{MemData, opened};
+use kymo_core::testing::{MemData, NoReader, opened};
 use kymo_core::tile::{SignalVersion, TileData, View};
 use kymo_core::{
-    BlockReader, Channel, ChannelId, Grid, GridId, Header, Opened, ReadError, Recording,
-    SampleType, SamplesMut, Timebase,
+    AnnotationData, BlockReader, Channel, ChannelId, Grid, GridId, Header, Opened, ReadError,
+    Recording, SampleType, SamplesMut, Timebase,
 };
 use proptest::prelude::*;
 
@@ -170,21 +170,6 @@ pub fn sample_types() -> impl Strategy<Value = SampleType> {
         Just(SampleType::I32),
         Just(SampleType::F32)
     ]
-}
-
-/// Tile math needs grid shapes only, never samples.
-pub struct NoReader;
-
-impl BlockReader for NoReader {
-    fn read(
-        &self,
-        _: GridId,
-        _: &[ChannelId],
-        _: Range<u64>,
-        _: SamplesMut<'_>,
-    ) -> Result<(), ReadError> {
-        unreachable!("tile math never reads samples")
-    }
 }
 
 /// A recording of grids given as (rate, start, len, channel count), without data.
@@ -404,5 +389,46 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Opens the recording at `path`.
+pub fn open(path: &std::path::Path) -> Recording {
+    open_with_annotations(path).0
+}
+
+/// Opens the recording at `path`, with the annotations its files hold.
+pub fn open_with_annotations(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
+    Recording::new(kymo_core::open(path).unwrap()).unwrap()
+}
+
+/// Native samples of `channels` of `grid` as i64: the stored integers, and float values
+/// (relative to a channel's reference) truncated.
+pub fn read_native(
+    rec: &Recording,
+    grid: GridId,
+    channels: &[ChannelId],
+    range: Range<u64>,
+) -> Vec<i64> {
+    let n = channels.len() * (range.end - range.start) as usize;
+    match rec.grid(grid).sample_type() {
+        SampleType::I16 => {
+            let mut out = vec![0i16; n];
+            rec.read_native(grid, channels, range, SamplesMut::I16(&mut out))
+                .unwrap();
+            out.into_iter().map(i64::from).collect()
+        }
+        SampleType::I32 => {
+            let mut out = vec![0i32; n];
+            rec.read_native(grid, channels, range, SamplesMut::I32(&mut out))
+                .unwrap();
+            out.into_iter().map(i64::from).collect()
+        }
+        _ => {
+            let mut out = vec![0f32; n];
+            rec.read_native(grid, channels, range, SamplesMut::F32(&mut out))
+                .unwrap();
+            out.into_iter().map(|x| x as i64).collect()
+        }
     }
 }

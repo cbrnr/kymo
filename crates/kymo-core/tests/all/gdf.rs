@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
+use crate::common::open_with_annotations;
 use crate::common::{TempDir, TempFile};
 use kymo_core::gdf::GdfError;
 use kymo_core::{
@@ -114,10 +115,6 @@ fn matches(
         })
 }
 
-fn open(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
-
 fn bytes(spec: &Spec) -> Vec<u8> {
     std::fs::read(TempFile::written(spec).path()).unwrap()
 }
@@ -137,7 +134,7 @@ impl Patched {
     }
 
     fn open(&self) -> (Recording, Vec<AnnotationData>) {
-        open(&self.path)
+        open_with_annotations(&self.path)
     }
 
     fn error(&self) -> GdfError {
@@ -232,7 +229,7 @@ proptest! {
     fn random_reads_match_the_truth(case in case()) {
         let spec = &case.spec;
         let file = TempFile::written(spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         for (c, channel) in rec.channels().iter().enumerate() {
             let grid = rec.grid(channel.grid);
@@ -263,11 +260,10 @@ proptest! {
 
 #[test]
 fn presets_open_with_their_channels_and_events() {
-    use crate::kinds::*;
     for preset in ["gdf1-float64", "gdf2-int32", "gdf2-mixed"] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert!(rec.warnings().is_empty(), "{preset}: {:?}", rec.warnings());
         assert_eq!(rec.format(), "GDF");
         assert_eq!(rec.start_time(), Some(spec.start), "{preset}");
@@ -332,7 +328,7 @@ fn presets_open_with_their_channels_and_events() {
     }
 
     let summary = |preset: &str| {
-        let rec = open(TempFile::preset(preset).path()).0;
+        let rec = open_with_annotations(TempFile::preset(preset).path()).0;
         let channels: Vec<_> = rec
             .channels()
             .iter()
@@ -346,14 +342,14 @@ fn presets_open_with_their_channels_and_events() {
     assert_eq!(
         gdf1,
         [
-            ch(Eeg, "uV", &filtered),
-            ch(Eeg, "uV", &filtered),
-            ch(Eeg, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
             // "EOG:L" reads as EDF's "EOG L".
-            ch(Eog, "uV", &filtered),
-            ch(Eeg, "uV", &filtered),
-            ch(Ecg, "mV", &filtered),
-            ch(Stim, "Boolean", "No filtering"),
+            ch(ChannelKind::EOG, "uV", &filtered),
+            ch(ChannelKind::EEG, "uV", &filtered),
+            ch(ChannelKind::ECG, "mV", &filtered),
+            ch(ChannelKind::STIM, "Boolean", "No filtering"),
         ]
     );
     // The DC channel is read relative to its first sample, folded into the offset; the
@@ -368,15 +364,15 @@ fn presets_open_with_their_channels_and_events() {
     assert_eq!(
         gdf2,
         [
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            uv(Eeg),
-            ch(Ecg, "mV", &filtered),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            uv(ChannelKind::EEG),
+            ch(ChannelKind::ECG, "mV", &filtered),
             // Not a voltage, without a type prefix: Misc.
-            ch(Misc, "%", "LP:1Hz"),
-            ch(Stim, "Boolean", ""),
+            ch(ChannelKind::MISC, "%", "LP:1Hz"),
+            ch(ChannelKind::STIM, "Boolean", ""),
         ]
     );
     assert_eq!(rec.channels()[0].unit.to_si, Some(1e-6));
@@ -674,23 +670,22 @@ fn status_channels_are_masked() {
 
 #[test]
 fn kinds_from_labels() {
-    use crate::kinds::*;
     let labels = [
-        ("EEG:C3", Eeg),
-        ("EOG:ch01", Eog),
-        ("EOG L", Eog),
-        ("EMG:chin", Emg),
-        ("ECG", Ecg),
-        ("STATUS", Stim),
-        ("Trigger", Stim),
-        ("C3", Eeg),
+        ("EEG:C3", ChannelKind::EEG),
+        ("EOG:ch01", ChannelKind::EOG),
+        ("EOG L", ChannelKind::EOG),
+        ("EMG:chin", ChannelKind::EMG),
+        ("ECG", ChannelKind::ECG),
+        ("STATUS", ChannelKind::STIM),
+        ("Trigger", ChannelKind::STIM),
+        ("C3", ChannelKind::EEG),
     ];
     let channels = labels
         .iter()
         .map(|(l, _)| ChannelSpec::gdf(*l, 4, Stored::I16))
         .collect();
     let spec = Spec::new(V2, channels, 1.0, 2);
-    let rec = open(TempFile::written(&spec).path()).0;
+    let rec = open_with_annotations(TempFile::written(&spec).path()).0;
     let kinds: Vec<_> = rec.channels().iter().map(|c| c.kind.clone()).collect();
     assert_eq!(kinds, labels.map(|(_, k)| k));
     // Names keep their labels.
