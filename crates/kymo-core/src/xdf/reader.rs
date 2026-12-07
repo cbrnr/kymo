@@ -13,6 +13,7 @@ use super::scan::{self, Chunk, Info, MAGIC, Mode, Stamps, Stream, ValueFormat};
 use super::time::{self, Clock, Corrector, Dejitter, Layout, Segment, StepMedian};
 use crate::decode::{ByteOrder, Decoder, frames_into};
 use crate::mapped::{self, map_read_only};
+use crate::time_zone::{parse_offset, zone_entry};
 use crate::{
     AnnotationData, BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, OpenError,
     Opened, Origin, ReadError, Sample, SampleType, SamplesMut, StreamContent, TimeTable, Timebase,
@@ -859,12 +860,12 @@ fn start_time(
     let text = text.trim();
     let date_end = text.find('T').unwrap_or(0);
     let (local, offset) = if let Some(local) = text.strip_suffix('Z') {
-        (local, Some(Some(0)))
+        (local, Some(Some(jiff::tz::Offset::UTC)))
     } else {
         match text[date_end..].rfind(['+', '-']) {
             Some(k) => {
                 let k = date_end + k;
-                (&text[..k], Some(utc_offset(&text[k..])))
+                (&text[..k], Some(parse_offset(&text[k..])))
             }
             None => (text, None),
         }
@@ -876,39 +877,10 @@ fn start_time(
         ));
         return None;
     };
-    if let Some(Some(seconds)) = offset {
-        let zone = if seconds == 0 {
-            "UTC".to_owned()
-        } else {
-            let sign = if seconds < 0 { '-' } else { '+' };
-            let minutes = seconds.unsigned_abs() / 60;
-            format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60)
-        };
-        extra.push(("time zone".to_owned(), zone));
+    if let Some(Some(offset)) = offset {
+        extra.push(zone_entry(offset.seconds()));
     }
-    let utc = offset
-        .flatten()
-        .and_then(|s| jiff::tz::Offset::from_seconds(s).ok());
-    Some((time, utc))
-}
-
-/// `+HH:MM`, `+HHMM` or `+HH` in seconds.
-fn utc_offset(text: &str) -> Option<i32> {
-    let (sign, rest) = match text.as_bytes().first()? {
-        b'+' => (1, &text[1..]),
-        b'-' => (-1, &text[1..]),
-        _ => return None,
-    };
-    let digits: String = rest.chars().filter(|c| *c != ':').collect();
-    if !digits.chars().all(|c| c.is_ascii_digit()) || ![2, 4].contains(&digits.len()) {
-        return None;
-    }
-    let hours: i32 = digits[..2].parse().ok()?;
-    let minutes: i32 = match digits.get(2..) {
-        Some(m) if !m.is_empty() => m.parse().ok()?,
-        _ => 0,
-    };
-    (hours <= 23 && minutes <= 59).then_some(sign * (hours * 3600 + minutes * 60))
+    Some((time, offset.flatten()))
 }
 
 /// A run of samples within a chunk that are laid out alike: all with a timestamp or all

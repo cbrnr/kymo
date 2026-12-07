@@ -12,6 +12,7 @@ use super::tag::{self, Node, Tag, block, kind, types};
 use super::{FiffError, annotations};
 use crate::decode::{ByteOrder, Decoder, Encoding, frames_into, strided};
 use crate::mapped::{self, map_read_only};
+use crate::time_zone::{parse_offset, zone_entry};
 use crate::{
     BlockReader, Channel, ChannelId, ChannelKind, Grid, GridId, Header, OpenError, Opened,
     ReadError, Sample, SampleType, SamplesMut, Timebase,
@@ -734,7 +735,7 @@ fn start_time(
     let offset = match info.utc_offset.as_deref() {
         None => Some(jiff::tz::Offset::UTC),
         Some(text) => {
-            let parsed = utc_offset(text);
+            let parsed = parse_offset(text);
             if parsed.is_none() {
                 warnings.push(format!(
                     "the UTC offset {text:?} is not +HH:MM; the start time is in UTC"
@@ -751,39 +752,8 @@ fn start_time(
         .ok()?
         .checked_add(jiff::SignedDuration::from_nanos(nanos as i64))
         .ok()?;
-    let seconds = offset.seconds();
-    let zone = if seconds == 0 {
-        "UTC".to_owned()
-    } else {
-        let sign = if seconds < 0 { '-' } else { '+' };
-        let minutes = seconds.unsigned_abs() / 60;
-        format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60)
-    };
-    extra.push(("time zone".to_owned(), zone));
+    extra.push(zone_entry(offset.seconds()));
     Some((offset.to_datetime(time), offset))
-}
-
-/// `+HH:MM`, `+HHMM` or `+HH` as an offset.
-fn utc_offset(text: &str) -> Option<jiff::tz::Offset> {
-    let (sign, rest) = match text.as_bytes().first()? {
-        b'+' => (1, &text[1..]),
-        b'-' => (-1, &text[1..]),
-        _ => return None,
-    };
-    let digits: String = rest.chars().filter(|c| *c != ':').collect();
-    if !digits.chars().all(|c| c.is_ascii_digit()) || ![2, 4].contains(&digits.len()) {
-        return None;
-    }
-    let hours: i32 = digits[..2].parse().ok()?;
-    let minutes: i32 = digits
-        .get(2..)
-        .filter(|m| !m.is_empty())
-        .map_or(Ok(0), str::parse)
-        .ok()?;
-    if hours > 23 || minutes > 59 {
-        return None;
-    }
-    jiff::tz::Offset::from_seconds(sign * (hours * 3600 + minutes * 60)).ok()
 }
 
 impl BlockReader for FiffReader {

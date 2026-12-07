@@ -342,11 +342,7 @@ pub(super) fn parse(bytes: &[u8], warnings: &mut Vec<String>) -> Result<Parsed, 
     if version >= FIRST_TIME_ZONE {
         // Minutes east of UTC; the start time stays the local time the file stores.
         let minutes = i16::from_le_bytes(b.get(254));
-        let (sign, minutes) = (if minutes < 0 { '-' } else { '+' }, minutes.unsigned_abs());
-        extra.push((
-            "time zone".to_owned(),
-            format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60),
-        ));
+        extra.push(crate::time_zone::zone_entry(i32::from(minutes) * 60));
     }
     if gdf2 && header_bytes > fixed_end {
         let tags = &bytes[fixed_end as usize..header_bytes as usize];

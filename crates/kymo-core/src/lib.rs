@@ -26,6 +26,7 @@ mod sample;
 pub mod service;
 pub mod stim;
 pub mod tile;
+mod time_zone;
 mod timetable;
 pub mod xdf;
 
