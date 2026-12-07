@@ -2,46 +2,14 @@
 //! type, and headers and markers written by hand for each rule of the reader.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::common::{TempDir, TempFile};
+use crate::common::{TempDir, TempFile, open_with_annotations, read_native};
 use kymo_core::brainvision::BrainVisionError;
 use kymo_core::pyramid::Sidecar;
-use kymo_core::{
-    AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType, SamplesMut,
-};
+use kymo_core::{AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType};
 use kymo_testgen::{ChannelSpec, Format, Spec};
 use proptest::prelude::*;
-
-fn open(path: &Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
-
-/// Native samples as i64 (float32 files hold the truth function's integers exactly).
-fn read_native(rec: &Recording, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {
-    let n = channels.len() * (range.end - range.start) as usize;
-    let grid = GridId(0);
-    match rec.grid(grid).sample_type() {
-        SampleType::I16 => {
-            let mut out = vec![0i16; n];
-            rec.read_native(grid, channels, range, SamplesMut::I16(&mut out))
-                .unwrap();
-            out.into_iter().map(i64::from).collect()
-        }
-        SampleType::I32 => {
-            let mut out = vec![0i32; n];
-            rec.read_native(grid, channels, range, SamplesMut::I32(&mut out))
-                .unwrap();
-            out.into_iter().map(i64::from).collect()
-        }
-        _ => {
-            let mut out = vec![0f32; n];
-            rec.read_native(grid, channels, range, SamplesMut::F32(&mut out))
-                .unwrap();
-            out.into_iter().map(|x| x as i64).collect()
-        }
-    }
-}
 
 fn truth(spec: &Spec, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {
     channels
@@ -108,12 +76,12 @@ proptest! {
     #[test]
     fn random_reads_match_the_truth(case in case()) {
         let file = TempFile::written(&case.spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         for (chans, range) in &case.reads {
             let ids: Vec<ChannelId> = chans.iter().map(|&c| ChannelId(c as u32)).collect();
             prop_assert_eq!(
-                read_native(&rec, &ids, range.clone()),
+                read_native(&rec, GridId(0), &ids, range.clone()),
                 truth(&case.spec, &ids, range.clone())
             );
             let mut physical = vec![0.0f32; ids.len() * (range.end - range.start) as usize];
@@ -138,7 +106,7 @@ fn presets_open_with_their_channels_markers_and_start() {
     ] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(rec.format(), "BrainVision");
         assert!(rec.warnings().is_empty(), "{preset}: {:?}", rec.warnings());
         assert_eq!(
@@ -151,7 +119,7 @@ fn presets_open_with_their_channels_markers_and_start() {
         // Whole channels: reads that span many of the reader's pieces.
         let ids = grid.channels().to_vec();
         assert_eq!(
-            read_native(&rec, &ids, 0..grid.len()),
+            read_native(&rec, GridId(0), &ids, 0..grid.len()),
             truth(&spec, &ids, 0..grid.len()),
             "{preset}"
         );
@@ -190,7 +158,7 @@ fn presets_open_with_their_channels_markers_and_start() {
     // Kinds from names and units, and both spellings of µ.
     let kinds = |preset: &str| {
         let file = TempFile::preset(preset);
-        let rec = open(file.path()).0;
+        let rec = open_with_annotations(file.path()).0;
         rec.channels()
             .iter()
             .map(|c| (c.kind.clone(), c.unit.to_si))
@@ -507,7 +475,10 @@ fn version_2_headers_and_their_spellings() {
     let grid = rec.grid(GridId(0));
     assert_eq!(grid.rate(), 1e6 / 1999.9740292197562);
     assert_eq!(grid.sample_type(), SampleType::I32);
-    assert_eq!(read_native(&rec, &[ChannelId(0)], 0..3), [1, 65535, 32768]);
+    assert_eq!(
+        read_native(&rec, GridId(0), &[ChannelId(0)], 0..3),
+        [1, 65535, 32768]
+    );
     let version = rec.extra().iter().find(|(k, _)| k == "version").unwrap();
     assert_eq!(version.1, "2.0");
 }
@@ -904,7 +875,11 @@ fn data_file_sizes() {
             .filter(|w| !w.contains("no annotations"))
             .collect();
         assert_eq!(rec.grid(GridId(0)).len(), len, "{vhdr}");
-        assert_eq!(read_native(&rec, &[ChannelId(1)], 0..len), second, "{vhdr}");
+        assert_eq!(
+            read_native(&rec, GridId(0), &[ChannelId(1)], 0..len),
+            second,
+            "{vhdr}"
+        );
         match warning {
             Some(w) => assert!(warnings.iter().any(|x| x.contains(w)), "{warnings:?}"),
             None => assert!(warnings.is_empty(), "{warnings:?}"),
@@ -925,12 +900,12 @@ fn data_file_sizes() {
 fn the_sidecar_follows_the_header_and_samples_but_not_the_markers() {
     let file = TempFile::preset("bv-int16-multiplexed");
     let dir = TempDir::new();
-    let (rec, _) = open(file.path());
+    let (rec, _) = open_with_annotations(file.path());
     let sidecar = Sidecar::open_or_create(dir.path(), &rec).unwrap();
     assert!(sidecar.build(&rec).unwrap());
     drop((sidecar, rec));
     let complete = || {
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         Sidecar::open_or_create(dir.path(), &rec)
             .unwrap()
             .is_complete()
@@ -966,7 +941,7 @@ fn use_big_endian_order() {
         let vhdr = header(COMMON, binary, "Ch1=A\r\nCh2=B\r\n");
         let written = Written::new(vhdr.as_bytes(), &data, None);
         let (rec, _) = written.open().unwrap();
-        let got = read_native(&rec, &[ChannelId(0), ChannelId(1)], 0..2);
+        let got = read_native(&rec, GridId(0), &[ChannelId(0), ChannelId(1)], 0..2);
         assert_eq!(got, [1, 300, -2, -32768], "{binary}");
         let warnings = rec.warnings().join("\n");
         match warning {

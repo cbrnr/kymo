@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::common::{TempDir, TempFile};
+use crate::common::{open, open_with_annotations};
 use kymo_core::xdf::XdfError;
 use kymo_core::{
     AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Quantity, Recording, SampleType,
@@ -22,14 +23,6 @@ use proptest::prelude::*;
 
 /// Channels as a stream header describes them: label, type, unit.
 type Described = Vec<(String, String, String)>;
-
-fn open(path: &std::path::Path) -> Recording {
-    open_with(path).0
-}
-
-fn open_with(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
 
 fn physical(rec: &Recording, grid: GridId, channels: &[ChannelId], range: Range<u64>) -> Vec<f32> {
     let mut out = vec![0.0f32; channels.len() * (range.end - range.start) as usize];
@@ -661,7 +654,7 @@ fn presets_open_with_their_channels() {
             std::fs::metadata(file.path()).unwrap().len(),
             spec.file_size().unwrap()
         );
-        let (rec, annotations) = open_with(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(
             rec.warnings().len(),
             warnings,
@@ -826,7 +819,7 @@ impl Built {
     }
 
     fn open_with(&self) -> (Recording, Vec<AnnotationData>) {
-        open_with(&self.path)
+        open_with_annotations(&self.path)
     }
 
     fn error(&self) -> XdfError {
@@ -1652,7 +1645,7 @@ fn marker_streams_of_the_generator() {
         rate: 0.0,
         annotations: pairs,
     });
-    let (rec, annotations) = open_with(TempFile::written(&spec).path());
+    let (rec, annotations) = open_with_annotations(TempFile::written(&spec).path());
     assert!(same_annotations(&spec, &rec, &annotations));
     // The EEG, the codes, and the irregular "Ints" and "Mouse" pairs on their own time
     // stamps.
@@ -1736,7 +1729,7 @@ fn breaks_backwards_and_far_away() {
 fn garbage_is_skipped_to_the_next_boundary_chunk() {
     let mut spec = Spec::preset("xdf-float32").unwrap();
     spec.xdf.garbage = true;
-    let (rec, annotations) = open_with(TempFile::written(&spec).path());
+    let (rec, annotations) = open_with_annotations(TempFile::written(&spec).path());
     assert!(
         has_warning(
             &rec,

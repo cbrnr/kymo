@@ -2,9 +2,9 @@
 //! MAT-files written by hand for each rule of the parser and the reader.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::common::{TempDir, TempFile};
+use crate::common::{TempDir, TempFile, open_with_annotations};
 use kymo_core::eeglab::EeglabError;
 use kymo_core::{
     AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType, SamplesMut,
@@ -12,10 +12,6 @@ use kymo_core::{
 use kymo_testgen::mat::{self, Order, Value};
 use kymo_testgen::{ChannelSpec, Format, Layout, Spec, Storage};
 use proptest::prelude::*;
-
-fn open(path: &Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
 
 fn physical(rec: &Recording, channels: &[ChannelId], range: Range<u64>) -> Vec<f32> {
     let mut out = vec![0.0f32; channels.len() * (range.end - range.start) as usize];
@@ -153,7 +149,7 @@ proptest! {
     #[test]
     fn random_reads_match_the_truth(case in case()) {
         let file = TempFile::written(&case.spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         let Format::Eeglab(storage, _) = case.spec.format else { unreachable!() };
         // As MATLAB, the writer stores doubles that are all whole in an integer type, which
@@ -188,7 +184,7 @@ fn presets_open_with_their_channels_and_events() {
     for preset in ["eeglab-fdt", "eeglab-set-single", "eeglab-set-double"] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert_eq!(rec.format(), "EEGLAB");
         assert_eq!(rec.start_time(), None);
         let mut sources = vec![file.path().to_owned()];
@@ -254,7 +250,7 @@ fn presets_open_with_their_channels_and_events() {
 
     let channels = |preset: &str| {
         let file = TempFile::preset(preset);
-        let rec = open(file.path()).0;
+        let rec = open_with_annotations(file.path()).0;
         let channels: Vec<_> = rec
             .channels()
             .iter()

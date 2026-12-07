@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
+use crate::common::open_with_annotations;
 use crate::common::{TempDir, TempFile};
 use kymo_core::gdf::GdfError;
 use kymo_core::{
@@ -114,10 +115,6 @@ fn matches(
         })
 }
 
-fn open(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
-
 fn bytes(spec: &Spec) -> Vec<u8> {
     std::fs::read(TempFile::written(spec).path()).unwrap()
 }
@@ -137,7 +134,7 @@ impl Patched {
     }
 
     fn open(&self) -> (Recording, Vec<AnnotationData>) {
-        open(&self.path)
+        open_with_annotations(&self.path)
     }
 
     fn error(&self) -> GdfError {
@@ -232,7 +229,7 @@ proptest! {
     fn random_reads_match_the_truth(case in case()) {
         let spec = &case.spec;
         let file = TempFile::written(spec);
-        let (rec, _) = open(file.path());
+        let (rec, _) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         for (c, channel) in rec.channels().iter().enumerate() {
             let grid = rec.grid(channel.grid);
@@ -266,7 +263,7 @@ fn presets_open_with_their_channels_and_events() {
     for preset in ["gdf1-float64", "gdf2-int32", "gdf2-mixed"] {
         let spec = Spec::preset(preset).unwrap();
         let file = TempFile::written(&spec);
-        let (rec, annotations) = open(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert!(rec.warnings().is_empty(), "{preset}: {:?}", rec.warnings());
         assert_eq!(rec.format(), "GDF");
         assert_eq!(rec.start_time(), Some(spec.start), "{preset}");
@@ -331,7 +328,7 @@ fn presets_open_with_their_channels_and_events() {
     }
 
     let summary = |preset: &str| {
-        let rec = open(TempFile::preset(preset).path()).0;
+        let rec = open_with_annotations(TempFile::preset(preset).path()).0;
         let channels: Vec<_> = rec
             .channels()
             .iter()
@@ -688,7 +685,7 @@ fn kinds_from_labels() {
         .map(|(l, _)| ChannelSpec::gdf(*l, 4, Stored::I16))
         .collect();
     let spec = Spec::new(V2, channels, 1.0, 2);
-    let rec = open(TempFile::written(&spec).path()).0;
+    let rec = open_with_annotations(TempFile::written(&spec).path()).0;
     let kinds: Vec<_> = rec.channels().iter().map(|c| c.kind.clone()).collect();
     assert_eq!(kinds, labels.map(|(_, k)| k));
     // Names keep their labels.

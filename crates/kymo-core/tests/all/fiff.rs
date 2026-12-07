@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::common::{TempDir, TempFile};
+use crate::common::{open, open_with_annotations};
 use kymo_core::fiff::FiffError;
 use kymo_core::{AnnotationData, ChannelId, ChannelKind, GridId, OpenError, Recording, SampleType};
 use kymo_testgen::fiff::{ChInfo, Tags, block, kind, types};
@@ -51,14 +52,6 @@ fn matches(spec: &Spec, channels: &[ChannelId], range: Range<u64>, got: &[f32]) 
                 || relative(spec.format)
                     && (f64::from(g) - e).abs() <= step(e - spec.physical(c, 0)) + step(e) * 2.0
         })
-}
-
-fn open(path: &std::path::Path) -> Recording {
-    open_with(path).0
-}
-
-fn open_with(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
 }
 
 type Summary = Vec<(f64, f64, String, Vec<String>)>;
@@ -254,7 +247,7 @@ fn presets_open_with_their_channels() {
             .sum();
         let size = kymo_testgen::fiff::file_size_at(&spec, file.path()).unwrap();
         assert_eq!(written, size, "{preset}");
-        let (rec, annotations) = open_with(file.path());
+        let (rec, annotations) = open_with_annotations(file.path());
         assert!(rec.warnings().is_empty(), "{preset}: {:?}", rec.warnings());
         assert_eq!(rec.format(), "FIFF");
         assert_eq!(rec.sources(), files.as_slice());
@@ -1145,7 +1138,7 @@ fn annotation_onsets_count_from_the_first_sample() {
     ];
     for (dated, orig, onset) in cases {
         let built = Built::new(&annotated(dated, 200, block(orig)));
-        let (rec, annotations) = open_with(&built.path);
+        let (rec, annotations) = open_with_annotations(&built.path);
         assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         let got = summary(&rec, &annotations);
         assert_eq!(got.len(), 2);
@@ -1177,7 +1170,7 @@ fn annotation_channels_counts_and_range() {
         0,
         lists(r#"[["A", "B"], [], ["B", "Z\"q"]]"#),
     ));
-    let (rec, annotations) = open_with(&built.path);
+    let (rec, annotations) = open_with_annotations(&built.path);
     let got: Vec<Vec<String>> = summary(&rec, &annotations)
         .into_iter()
         .map(|a| a.3)
@@ -1190,7 +1183,7 @@ fn annotation_channels_counts_and_range() {
     );
     // Not JSON: all channels, with a warning.
     let built = Built::new(&annotated(false, 0, lists(r#"[["A"]"#)));
-    let (rec, annotations) = open_with(&built.path);
+    let (rec, annotations) = open_with_annotations(&built.path);
     assert!(annotations.iter().all(|a| a.channels.is_empty()));
     assert!(rec.warnings().iter().any(|w| w.contains("not valid JSON")));
 
@@ -1200,7 +1193,7 @@ fn annotation_channels_counts_and_range() {
             .floats(kind::MNE_BASELINE_MAX, &[-2.0, 0.5, 4.0])
             .names(kind::COMMENT, &["gone", "kept", "kept too", "unended"]);
     }));
-    let (rec, annotations) = open_with(&built.path);
+    let (rec, annotations) = open_with_annotations(&built.path);
     let got: Vec<String> = annotations.iter().map(|a| a.description.clone()).collect();
     assert_eq!(got, ["kept", "kept too"]);
     for warning in ["the first 3 are read", "1 annotation(s) outside"] {

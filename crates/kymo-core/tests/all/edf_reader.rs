@@ -1,37 +1,11 @@
 use std::ops::Range;
-use std::path::Path;
 use std::sync::Arc;
 
-use crate::common::TempFile;
+use crate::common::{TempFile, open, read_native};
 use kymo_core::edf::EdfError;
-use kymo_core::{ChannelId, GridId, OpenError, ReadError, Recording, SamplesMut};
+use kymo_core::{ChannelId, GridId, OpenError, ReadError, SamplesMut};
 use kymo_testgen::{ChannelSpec, Format, Spec};
 use proptest::prelude::*;
-
-fn open(path: &Path) -> Recording {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap().0
-}
-
-/// Native samples as i64, whatever the sample type.
-fn read_native(
-    rec: &Recording,
-    grid: GridId,
-    channels: &[ChannelId],
-    range: Range<u64>,
-) -> Vec<i64> {
-    let n = channels.len() * (range.end - range.start) as usize;
-    if rec.grid(grid).sample_type() == kymo_core::SampleType::I16 {
-        let mut out = vec![0i16; n];
-        rec.read_native(grid, channels, range, SamplesMut::I16(&mut out))
-            .unwrap();
-        out.into_iter().map(i64::from).collect()
-    } else {
-        let mut out = vec![0i32; n];
-        rec.read_native(grid, channels, range, SamplesMut::I32(&mut out))
-            .unwrap();
-        out.into_iter().map(i64::from).collect()
-    }
-}
 
 /// The truth for a read: channel-major `Spec::digital` values.
 fn truth(spec: &Spec, channels: &[ChannelId], range: Range<u64>) -> Vec<i64> {

@@ -1,14 +1,11 @@
 use crate::common;
 
 use crate::common::TempFile;
+use crate::common::open_with_annotations;
 use kymo_core::edf::EdfError;
 use kymo_core::{AnnotationData, ChannelId, OpenError, Origin, Recording};
 use kymo_testgen::{ChannelSpec, Format, GapSpec, Spec, Tal};
 use proptest::prelude::*;
-
-fn open(path: &std::path::Path) -> (Recording, Vec<AnnotationData>) {
-    Recording::new(kymo_core::open(path).unwrap()).unwrap()
-}
 
 /// The annotations a reader should report for `spec`: one per TAL text.
 fn expected_annotations(spec: &Spec) -> Vec<AnnotationData> {
@@ -81,7 +78,7 @@ fn check_against_spec(rec: &Recording, spec: &Spec) -> Result<(), TestCaseError>
 fn mixed_edf_d_preset_has_gaps_in_every_grid() {
     let spec = Spec::preset("edf+d-mixed").unwrap();
     let file = TempFile::written(&spec);
-    let (rec, mut annotations) = open(file.path());
+    let (rec, mut annotations) = open_with_annotations(file.path());
     assert_eq!(rec.format(), "EDF+D");
     assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
     assert_eq!(rec.grids().len(), 3);
@@ -102,7 +99,7 @@ fn mixed_edf_d_preset_has_gaps_in_every_grid() {
 fn prefetch_accepts_any_range_and_changes_nothing() {
     let spec = Spec::preset("edf+d-mixed").unwrap();
     let file = TempFile::written(&spec);
-    let (rec, _) = open(file.path());
+    let (rec, _) = open_with_annotations(file.path());
     for g in 0..=rec.grids().len() as u32 {
         let len = rec.grids().get(g as usize).map_or(10, |grid| grid.len());
         for (a, b) in [
@@ -124,7 +121,7 @@ fn prefetch_accepts_any_range_and_changes_nothing() {
     drop(rec);
     let full = std::fs::read(file.path()).unwrap();
     std::fs::write(file.path(), &full[..full.len() - 100]).unwrap();
-    let (rec, _) = open(file.path());
+    let (rec, _) = open_with_annotations(file.path());
     for grid in 0..rec.grids().len() as u32 {
         rec.prefetch(kymo_core::GridId(grid), 0..u64::MAX);
     }
@@ -135,7 +132,7 @@ fn contiguous_plus_file_has_one_segment_and_a_sub_second_start() {
     let mut spec = Spec::preset("bdf+c-small").unwrap();
     spec.first_onset = 0.125;
     let file = TempFile::written(&spec);
-    let (rec, mut annotations) = open(file.path());
+    let (rec, mut annotations) = open_with_annotations(file.path());
     let grid = rec.grid(kymo_core::GridId(0));
     assert_eq!(grid.segments(), [0..60 * 512]);
     assert_eq!(grid.time_of(0), 0.125);
@@ -155,7 +152,7 @@ fn plain_edf_has_no_annotations_and_starts_at_zero() {
         3,
     );
     let file = TempFile::written(&spec);
-    let (rec, annotations) = open(file.path());
+    let (rec, annotations) = open_with_annotations(file.path());
     assert!(annotations.is_empty());
     assert_eq!(rec.grid(kymo_core::GridId(0)).time_of(0), 0.0);
 }
@@ -389,7 +386,7 @@ proptest! {
     #[test]
     fn plus_files_match_the_spec(spec in plus_spec()) {
         let file = TempFile::written(&spec);
-        let (rec, mut annotations) = open(file.path());
+        let (rec, mut annotations) = open_with_annotations(file.path());
         prop_assert!(rec.warnings().is_empty(), "{:?}", rec.warnings());
         check_against_spec(&rec, &spec)?;
         sort(&mut annotations);
