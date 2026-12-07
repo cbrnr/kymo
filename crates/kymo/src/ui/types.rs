@@ -15,6 +15,7 @@ use crate::types::{TypeSet, TypeSettings};
 use crate::ui::color::{Choice, picker, swatch, swatch_button};
 use crate::ui::menus::check_item;
 use crate::ui::palette::type_color;
+use crate::ui::push_button::PushButton;
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// The window's title, and the button that opens it.
@@ -307,7 +308,7 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
     // The field gives up the keyboard on Enter, which `lost_focus` shows only a frame later.
     let entered =
         (field.has_focus() || field.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    let change = ui.add_enabled(valid, Button::new("Change"));
+    let change = ui.add_enabled(valid, PushButton::new("Change").default_button());
     let picked = (valid && (entered || change.clicked())).then_some(kind);
     if picked.is_some() {
         name.clear();
@@ -693,13 +694,13 @@ fn type_row(
     ui.label(RichText::new(if known { BUILT_IN } else { CUSTOM }).weak());
     fixed(ui, columns.button, Align::Min, &mut |ui| {
         if known && types.changed(kind) {
-            let reset = ui.button("Reset");
+            let reset = ui.add(PushButton::new("Reset"));
             label_for(ui, &reset, format!("Reset {name}"));
             if reset.clicked() {
                 types.reset(kind);
             }
         } else if !known && types.stored(kind) {
-            let forget = ui.button("Forget");
+            let forget = ui.add(PushButton::new("Forget"));
             label_for(ui, &forget, format!("Forget {name}"));
             if forget.clicked() {
                 types.forget(kind);

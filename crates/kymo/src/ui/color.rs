@@ -2,8 +2,10 @@
 
 use eframe::egui::color_picker::{Alpha, color_picker_color32};
 use eframe::egui::{
-    Button, Color32, CursorIcon, Popup, PopupCloseBehavior, Response, Sense, Stroke, Ui, Vec2,
+    Color32, CursorIcon, Popup, PopupCloseBehavior, Response, Sense, Stroke, Ui, Vec2,
 };
+
+use super::push_button::PushButton;
 
 /// What the user did with a [`swatch`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +33,7 @@ pub fn swatch(
             if let Some(c) = picker(ui, color) {
                 choice = Some(Choice::Picked(c));
             }
-            if ui.add_enabled(picked, Button::new("Reset")).clicked() {
+            if ui.add_enabled(picked, PushButton::new("Reset")).clicked() {
                 choice = Some(Choice::Reset);
             }
         });

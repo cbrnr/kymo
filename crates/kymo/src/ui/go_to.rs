@@ -7,6 +7,7 @@ use eframe::egui::{self, Key, TextEdit};
 use super::axis::{Unreadable, WallClock, parse_time};
 use super::{Overlay, OverlayWindow, window_title};
 use crate::action::Action;
+use crate::ui::push_button::PushButton;
 
 /// What the window's field holds between frames.
 #[derive(Clone, Debug, Default)]
@@ -130,7 +131,9 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
             let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
             let layout = egui::Layout::right_to_left(egui::Align::Center);
             let go = ui
-                .allocate_ui_with_layout(row, layout, |ui| ui.button("Go"))
+                .allocate_ui_with_layout(row, layout, |ui| {
+                    ui.add(PushButton::new("Go").default_button())
+                })
                 .inner
                 .clicked();
             if go || response.lost_focus() && enter {

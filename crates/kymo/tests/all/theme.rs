@@ -72,3 +72,45 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    /// The default button's white text reads on its fill, whatever the accent, and the fill
+    /// keeps the accent's hue: the default blue unchanged.
+    #[test]
+    fn default_buttons_read_in_any_accent(r: u8, g: u8, b: u8) {
+        use kymo::ui::push_button::{DEFAULT_TEXT_CONTRAST, colors};
+        let accent = Color32::from_rgb(r, g, b);
+        for v in looks(Some(accent)) {
+            let c = colors(&v, accent, true);
+            let text = c.text.unwrap();
+            prop_assert!(contrast(text, c.fill) >= DEFAULT_TEXT_CONTRAST);
+            prop_assert!(contrast(text, c.pressed) >= DEFAULT_TEXT_CONTRAST);
+        }
+    }
+}
+
+#[test]
+fn push_buttons_read_and_stand_out() {
+    use kymo::ui::push_button::colors;
+    for v in looks(None) {
+        let blue = theme::DEFAULT_ACCENT;
+        assert_eq!(colors(&v, blue, true).fill, blue);
+        let c = colors(&v, blue, false);
+        assert_eq!(c.text, None);
+        for fill in [c.fill, c.pressed] {
+            let text = v.widgets.inactive.fg_stroke.color;
+            assert!(
+                contrast(text, fill) >= TEXT_CONTRAST,
+                "dark: {}",
+                v.dark_mode
+            );
+        }
+        // Set off from the window they sit in, and pressed set off from released.
+        assert!(
+            contrast(c.fill, v.window_fill) >= 1.1,
+            "dark: {}",
+            v.dark_mode
+        );
+        assert!(contrast(c.pressed, c.fill) >= 1.1, "dark: {}", v.dark_mode);
+    }
+}

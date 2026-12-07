@@ -8,6 +8,7 @@ use crate::settings::{
     TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
 };
 use crate::ui::minimap;
+use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
 use crate::ui::{Overlay, OverlayWindow, window_title};
@@ -79,7 +80,11 @@ pub fn settings_window(
                             ui.end_row();
                             hint(ui, "Show changes to the traces with smooth motion.");
                             let label = ui.label(CHANNEL_TYPES);
-                            if ui.button(EDIT_TYPES).labelled_by(label.id).clicked() {
+                            if ui
+                                .add(PushButton::new(EDIT_TYPES))
+                                .labelled_by(label.id)
+                                .clicked()
+                            {
                                 *channel_types = true;
                             }
                             ui.end_row();
@@ -150,7 +155,7 @@ pub fn settings_window(
                                     );
                                     let button = ui.add_enabled(
                                         cache.clearable(),
-                                        egui::Button::new(CLEAR_CACHE),
+                                        PushButton::new(CLEAR_CACHE),
                                     );
                                     if button.labelled_by(label.id).clicked() {
                                         *clear_cache = true;
@@ -171,7 +176,7 @@ pub fn settings_window(
                         });
                 });
             ui.add_space(6.0);
-            if ui.button("Restore Defaults").clicked() {
+            if ui.add(PushButton::new("Restore Defaults")).clicked() {
                 // What the View menu sets stays as it is, and the minimap's height, set
                 // where it is.
                 *settings = Settings {
