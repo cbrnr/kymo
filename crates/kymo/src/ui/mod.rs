@@ -338,6 +338,14 @@ impl Overlay {
         ctx.data_mut(|d| d.insert_temp(key, centering));
     }
 
+    /// Whether the window shows this frame: while `open`, and as it fades out, drawn last
+    /// frame. What only its contents need, such as text measured for its width, is worth
+    /// computing only then: egui lays text out again whenever its fonts change.
+    pub fn shows(self, ctx: &eframe::egui::Context, open: bool) -> bool {
+        let layer = eframe::egui::LayerId::new(eframe::egui::Order::Middle, self.id());
+        open || ctx.memory(|m| m.areas().visible_last_frame(&layer))
+    }
+
     /// Brings the window in front of the others, as choosing an open one again does.
     pub fn bring_to_front(self, ctx: &eframe::egui::Context) {
         ctx.move_to_top(eframe::egui::LayerId::new(
