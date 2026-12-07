@@ -1,5 +1,9 @@
 # Changelog
 
+## [UNRELEASED] · 2026-12-07
+### 🔧 Fixed
+- Show which toolbar buttons are on (Edit Annotations, Minimap) in light mode as well ([#84](https://github.com/cbrnr/kymo/pull/84) by [Clemens Brunner](https://github.com/cbrnr)).
+
 ## [0.5.0] · 2026-12-07
 ### ✨ Added
 - Add a Default Channels setting for how many channels a recording opens with ([#82](https://github.com/cbrnr/kymo/pull/82) by [Clemens Brunner](https://github.com/cbrnr)).

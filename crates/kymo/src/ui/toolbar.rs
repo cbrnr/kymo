@@ -326,12 +326,13 @@ fn button_response(
         }
     });
     let visuals = ui.visuals();
+    let hovered = enabled && response.hovered();
     let fill = if enabled && response.is_pointer_button_down_on() {
         visuals.widgets.active.weak_bg_fill
-    } else if enabled && response.hovered() {
-        visuals.widgets.hovered.weak_bg_fill
     } else if on {
-        visuals.widgets.inactive.weak_bg_fill
+        on_fill(visuals.dark_mode, hovered)
+    } else if hovered {
+        visuals.widgets.hovered.weak_bg_fill
     } else {
         Color32::TRANSPARENT
     };
@@ -351,6 +352,18 @@ fn button_response(
         response.on_hover_text(format!("{}{shortcut}", tool.name)),
         clicked,
     )
+}
+
+/// The fill of a button whose action is on, `hovered` or not: a gray that stands out from
+/// the bar's color ([`theme::content_fill`]) more than a hovered button's does, as the
+/// widgets' own fills don't (white controls on a white bar in light mode).
+fn on_fill(dark_mode: bool, hovered: bool) -> Color32 {
+    match (dark_mode, hovered) {
+        (false, false) => Color32::from_gray(224),
+        (false, true) => Color32::from_gray(214),
+        (true, false) => Color32::from_gray(60),
+        (true, true) => Color32::from_gray(72),
+    }
 }
 
 /// `icon`, about 18 points wide, around `c`.
