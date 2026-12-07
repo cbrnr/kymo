@@ -108,13 +108,13 @@ impl Widget for PushButton {
 
 /// The width of the ring around a control with the keyboard's focus, outside its edge, as
 /// macOS's.
-pub const FOCUS_RING_WIDTH: f32 = 3.5;
+pub const FOCUS_RING_WIDTH: f32 = 3.0;
 
 /// How long the focus ring takes to zoom in, in seconds.
 pub const FOCUS_RING_TIME: f32 = 0.12;
 
 /// How far outside its place the focus ring starts as it zooms in.
-const FOCUS_RING_ZOOM: f32 = 12.0;
+const FOCUS_RING_ZOOM: f32 = 24.0;
 
 /// The ring macOS draws around a control with the keyboard's focus, `response`'s with corners
 /// of `radius`: [`FOCUS_RING_WIDTH`] wide outside its edge, in `accent` at half opacity. As
