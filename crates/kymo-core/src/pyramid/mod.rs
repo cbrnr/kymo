@@ -2,7 +2,7 @@
 //!
 //! Level `L ≥ 1` holds the minimum and maximum of every bucket of `32 · 4^(L-1)` samples,
 //! in the grid's native type, over present samples only: gaps never count, and a bucket that
-//! lies entirely in a gap keeps the empty sentinel (`min > max`, see [`Sample::EMPTY_MIN`]).
+//! lies entirely in a gap keeps the empty sentinel (`min > max`).
 //! Levels are stored as tiles of the fixed grid ([`crate::tile`]), all channels of the grid
 //! together, so one read serves a whole screen of channels.
 //!
@@ -13,8 +13,6 @@
 //! never change a minimum or maximum either, as the renderer skips them.
 //!
 //! The same pass records the value changes of the grid's stim channels ([`crate::stim`]).
-//!
-//! [`Sample::EMPTY_MIN`]: crate::Sample::EMPTY_MIN
 
 mod build;
 mod mean;

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::TileKey;
 use crate::SampleType;
-use crate::sample::NativeSample;
+use crate::sample::Sample;
 
 /// The values of a tile in the grid's native sample type, channel-major.
 ///
@@ -88,7 +88,7 @@ impl TileSlice<'_> {
 
 /// Masks the rows (`len` values each) of the channels in `channels` that have a
 /// [`trigger_mask`](crate::Channel::trigger_mask).
-pub(crate) fn mask_rows<T: NativeSample>(
+pub(crate) fn mask_rows<T: Sample>(
     recording: &crate::Recording,
     channels: &[crate::ChannelId],
     rows: &mut [T],

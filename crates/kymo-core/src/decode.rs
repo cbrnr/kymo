@@ -354,19 +354,14 @@ impl Decoder {
     /// for contiguous samples, the frame size for interleaved ones), starting at `src[0]`.
     ///
     /// Fails if `dst` is not of the native type or `src` is too short.
-    pub fn decode<T: Sample>(
-        &self,
-        src: &[u8],
-        stride: usize,
-        dst: &mut [T],
-    ) -> Result<(), ReadError> {
+    pub fn decode(&self, src: &[u8], stride: usize, dst: SamplesMut<'_>) -> Result<(), ReadError> {
         let n = dst.len();
-        if T::TYPE != self.native() {
+        if dst.sample_type() != self.native() {
             return Err(ReadError::BufferMismatch {
                 expected: n,
                 expected_type: self.native(),
                 found: n,
-                found_type: T::TYPE,
+                found_type: dst.sample_type(),
             });
         }
         let size = self.encoding.size();
@@ -395,7 +390,7 @@ impl Decoder {
         // would round before the subtraction (by up to 2^(e-53)). The reference is an integer
         // (a stored value), so the cast is exact.
         let ri = r as i128;
-        match T::as_samples_mut(dst) {
+        match dst {
             SamplesMut::I16(d) => match self.encoding {
                 Encoding::I8 => each!(src, stride, d, 1, |[a]: [u8; 1]| i16::from(a as i8)),
                 Encoding::U8 => each!(src, stride, d, 1, |[a]: [u8; 1]| i16::from(a)),
@@ -599,7 +594,8 @@ pub(crate) fn frames_into<T: Sample>(
                 .get_mut(k * stride + at + done..)
                 .and_then(|d| d.get_mut(..take))
                 .ok_or_else(|| ReadError::Corrupt("output buffer too short".into()))?;
-            decoder.decode(bytes.get(*column..).ok_or_else(outside)?, frame, samples)?;
+            let src = bytes.get(*column..).ok_or_else(outside)?;
+            decoder.decode(src, frame, T::as_samples_mut(samples))?;
         }
         done += take;
     }

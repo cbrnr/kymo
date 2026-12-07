@@ -8,12 +8,11 @@
 mod common;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use kymo_core::GridId;
-use kymo_core::Sample;
 use kymo_core::decode::{ByteOrder, Decoder, Encoding};
 use kymo_core::tile::{
     ChannelBlock, Level, SignalVersion, TILE_LEN, TileKey, compute_raw, samples_in,
 };
+use kymo_core::{GridId, SamplesMut};
 
 fn window(c: &mut Criterion) {
     let path = common::generated("bdf-256ch-8h", 60);
@@ -57,13 +56,19 @@ fn window(c: &mut Criterion) {
 }
 
 /// Decodes every channel of a sample-major buffer, as a reader of interleaved samples
-/// (BrainVision's multiplexed layout, FIFF's buffers) does.
-fn interleaved<T: Sample>(decoder: &Decoder, src: &[u8], channels: usize, out: &mut [T]) {
+/// (BrainVision's multiplexed layout, FIFF's buffers) does; `wrap` is the buffer's variant.
+fn interleaved<T>(
+    decoder: &Decoder,
+    src: &[u8],
+    channels: usize,
+    out: &mut [T],
+    wrap: fn(&mut [T]) -> SamplesMut<'_>,
+) {
     let size = decoder.encoding().size();
     let n = out.len() / channels;
     for (c, row) in out.chunks_exact_mut(n).enumerate() {
         decoder
-            .decode(&src[c * size..], channels * size, row)
+            .decode(&src[c * size..], channels * size, wrap(row))
             .unwrap();
     }
 }
@@ -96,9 +101,13 @@ fn encodings(c: &mut Criterion) {
         let mut f32s = vec![0f32; CHANNELS * SAMPLES];
         group.bench_function(&name, |b| {
             b.iter(|| match decoder.native() {
-                kymo_core::SampleType::I16 => interleaved(&decoder, &src, CHANNELS, &mut i16s),
-                kymo_core::SampleType::I32 => interleaved(&decoder, &src, CHANNELS, &mut i32s),
-                _ => interleaved(&decoder, &src, CHANNELS, &mut f32s),
+                kymo_core::SampleType::I16 => {
+                    interleaved(&decoder, &src, CHANNELS, &mut i16s, |d| SamplesMut::I16(d))
+                }
+                kymo_core::SampleType::I32 => {
+                    interleaved(&decoder, &src, CHANNELS, &mut i32s, |d| SamplesMut::I32(d))
+                }
+                _ => interleaved(&decoder, &src, CHANNELS, &mut f32s, |d| SamplesMut::F32(d)),
             })
         });
     }

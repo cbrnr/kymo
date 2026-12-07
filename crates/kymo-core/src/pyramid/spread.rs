@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use super::Pyramid;
-use crate::sample::NativeSample;
+use crate::sample::Sample;
 use crate::tile::{
     CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TileKey, TileSlice,
     compute_raw,
@@ -154,7 +154,7 @@ fn column_span(time: &Range<f64>, duration: f64, width: u32) -> Range<usize> {
 
 /// The ranges of a level tile's (min, max) pairs into `rows`, a channel's buckets each;
 /// an empty bucket (`min > max`) stays NaN.
-fn level_ranges<T: NativeSample>(pairs: &[T], rows: &mut [f32]) {
+fn level_ranges<T: Sample>(pairs: &[T], rows: &mut [f32]) {
     for (pair, out) in pairs.as_chunks::<2>().0.iter().zip(rows) {
         if pair[0] <= pair[1] {
             *out = (pair[1].to_f64() - pair[0].to_f64()) as f32;
@@ -164,7 +164,7 @@ fn level_ranges<T: NativeSample>(pairs: &[T], rows: &mut [f32]) {
 
 /// The ranges of a raw tile's samples, `len` per channel with `valid` present, in buckets of
 /// [`LEVEL1_BUCKET`] into `rows`; missing samples left out.
-fn raw_ranges<T: NativeSample>(samples: &[T], len: usize, valid: &[Range<u32>], rows: &mut [f32]) {
+fn raw_ranges<T: Sample>(samples: &[T], len: usize, valid: &[Range<u32>], rows: &mut [f32]) {
     if len == 0 {
         return;
     }

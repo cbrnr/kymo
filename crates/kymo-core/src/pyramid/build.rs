@@ -4,7 +4,6 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{BlockSum, MemStorage, Pyramid, PyramidStorage};
-use crate::sample::NativeSample;
 use crate::stim::Scanner;
 use crate::tile::{LEVEL_FACTOR, Level, TILE_LEN, max_level};
 use crate::{ChannelKind, GridId, ReadError, Recording, Sample, SampleType};
@@ -197,7 +196,7 @@ struct Partial<T> {
 
 const TILE: usize = TILE_LEN as usize;
 
-impl<T: NativeSample> Levels<T> {
+impl<T: Sample> Levels<T> {
     fn new(channels: usize, len: u64, stim: Vec<(usize, Scanner)>) -> Self {
         let top = max_level(len);
         let mut tiles = Vec::new();

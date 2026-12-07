@@ -786,29 +786,6 @@ fn utc_offset(text: &str) -> Option<jiff::tz::Offset> {
     jiff::tz::Offset::from_seconds(sign * (hours * 3600 + minutes * 60)).ok()
 }
 
-/// Values cast from f64 to a native type, for buffers of mixed encodings.
-trait Cast: Sample {
-    fn cast(v: f64) -> Self;
-}
-
-impl Cast for i16 {
-    fn cast(v: f64) -> Self {
-        v as i16
-    }
-}
-
-impl Cast for i32 {
-    fn cast(v: f64) -> Self {
-        v as i32
-    }
-}
-
-impl Cast for f32 {
-    fn cast(v: f64) -> Self {
-        v as f32
-    }
-}
-
 impl BlockReader for FiffReader {
     fn read(
         &self,
@@ -871,7 +848,7 @@ impl BlockReader for FiffReader {
 
 impl FiffReader {
     /// Decodes `range` of `channels` into `dst`, channel-major, buffer by buffer.
-    fn copy<T: Cast>(
+    fn copy<T: Sample>(
         &self,
         channels: &[ChannelId],
         range: Range<u64>,
@@ -920,7 +897,7 @@ impl FiffReader {
                             let v = decoder
                                 .value(data.get(pos..).ok_or_else(outside)?)
                                 .ok_or_else(outside)?;
-                            dst[k * n + at + s] = T::cast(v - references[c]);
+                            dst[k * n + at + s] = T::from_f64(v - references[c]);
                         }
                     }
                 }

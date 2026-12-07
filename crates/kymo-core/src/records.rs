@@ -160,7 +160,9 @@ impl RecordReader {
                         ReadError::Corrupt(format!("record {record} is outside the file"))
                     })?;
                 let samples = &mut dst[k * n + at..][..take as usize];
-                block.decoder.decode(bytes, size, samples)?;
+                block
+                    .decoder
+                    .decode(bytes, size, T::as_samples_mut(samples))?;
             }
             i += take;
             record += 1;
