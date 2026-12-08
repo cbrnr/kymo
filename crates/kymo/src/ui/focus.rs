@@ -16,10 +16,17 @@
 //! title bar itself, which takes clicks) are left out, as the system leaves out its own.
 //! In the main window, the arrow keys are left to egui, which knows the controls that keep
 //! them (the start screen's list).
+//!
+//! In a window over the recording or a modal dialog, the control with the focus shows it
+//! with a ring around it, as macOS draws it ([`paint_ring`]). Each control says what shape
+//! its ring has as it is shown ([`control`], [`ring`]).
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, Context, Event, FocusDirection, Id, Key, LayerId, Order, Rect, Vec2};
+use eframe::egui::{
+    self, Context, Event, FocusDirection, Id, InnerResponse, Key, LayerId, Order, Rect, Response,
+    Stroke, Ui, Vec2,
+};
 
 use super::{Overlay, theme};
 
@@ -183,6 +190,213 @@ impl Windows {
             }
         });
     }
+}
+
+/// The width of the ring around a control with the keyboard's focus, outside its edge, as
+/// macOS's.
+pub const RING_WIDTH: f32 = 3.0;
+
+/// How long the focus ring takes to zoom in, in seconds.
+pub const RING_TIME: f32 = 0.15;
+
+/// How far outside its place the focus ring starts as it zooms in.
+const RING_ZOOM: f32 = 24.0;
+
+/// Whether the focus ring zooms in as it appears, as macOS's; elsewhere it is there at once.
+const RING_ZOOMS: bool = cfg!(target_os = "macos");
+
+/// The shape of a control's focus ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ring {
+    /// Around the control, its corners of this radius.
+    Rounded(f32),
+    /// Around a checkbox's box.
+    Checkbox,
+    /// Around a radio button's circle.
+    Radio,
+}
+
+/// Where a control's ring goes: around `rect`, corners of `radius`, within `clip`, as shown
+/// in pass `pass`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    rect: Rect,
+    radius: f32,
+    clip: Rect,
+    pass: u64,
+}
+
+/// What a control's `add` returns: its response, maybe with more.
+pub trait Shown {
+    fn response(&self) -> &Response;
+}
+
+impl Shown for Response {
+    fn response(&self) -> &Response {
+        self
+    }
+}
+
+impl<T> Shown for InnerResponse<T> {
+    fn response(&self) -> &Response {
+        &self.response
+    }
+}
+
+impl Shown for egui::text_edit::TextEditOutput {
+    fn response(&self) -> &Response {
+        &self.response
+    }
+}
+
+/// Shows a control with `add`, its focus ring shaped as `ring`. While it has the focus, it
+/// looks as it would without it, the ring showing the focus instead: egui would draw it as
+/// pressed, a text field with an accent border.
+pub fn control<R: Shown>(ui: &mut Ui, ring: Ring, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        // The control this place showed last frame.
+        let key = ui.scope_id().with("kymo focus control");
+        let ctx = ui.ctx().clone();
+        if let Some(id) = ctx.data(|d| d.get_temp::<Id>(key))
+            && ctx.memory(|m| m.has_focus(id))
+            && let Some(last) = ctx.read_response(id)
+            && !last.is_pointer_button_down_on()
+        {
+            let visuals = ui.visuals_mut();
+            let calm = if last.hovered() {
+                visuals.widgets.hovered
+            } else {
+                visuals.widgets.inactive
+            };
+            visuals.widgets.active = calm;
+            visuals.selection.stroke = calm.bg_stroke;
+        }
+        let shown = add(ui);
+        let response = shown.response();
+        ctx.data_mut(|d| d.insert_temp(key, response.id));
+        self::ring(ui, response, ring);
+        shown
+    })
+    .inner
+}
+
+/// Gives the control of `response`, just shown in `ui`, a focus ring shaped as `ring`, for
+/// a control that draws its own focus otherwise (see [`control`]).
+pub fn ring(ui: &Ui, response: &Response, ring: Ring) {
+    let (rect, radius) = match ring {
+        Ring::Rounded(radius) => (response.rect, radius),
+        Ring::Checkbox => (
+            ui.spacing().icon_rectangles(response.rect).1,
+            ui.visuals().widgets.inactive.corner_radius.average(),
+        ),
+        Ring::Radio => {
+            let rect = ui.spacing().icon_rectangles(response.rect).1;
+            (rect, rect.width() / 2.0)
+        }
+    };
+    let place = Place {
+        rect,
+        radius,
+        clip: ui.clip_rect(),
+        pass: ui.ctx().cumulative_pass_nr(),
+    };
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(place_id(response.id), place));
+}
+
+fn place_id(control: Id) -> Id {
+    control.with("kymo focus ring")
+}
+
+/// When the focus ring started to zoom in, and around which control.
+fn since_id() -> Id {
+    Id::unique("kymo focus ring since")
+}
+
+/// Where the focused control's ring goes, if it has one: in a window over the recording or
+/// the modal dialog on top. A control that didn't say gets one around its edge, rounded as
+/// egui's controls are.
+fn place(ctx: &Context) -> Option<(Id, LayerId, Place)> {
+    let id = ctx.memory(|m| m.focused())?;
+    let response = ctx.read_response(id)?;
+    let layer = response.layer_id;
+    let modal = ctx.memory(|m| m.top_modal_layer());
+    if !matches!(window_of_layer(layer), Some(Some(_))) && modal != Some(layer) {
+        return None;
+    }
+    let pass = ctx.cumulative_pass_nr();
+    let place = ctx
+        .data(|d| d.get_temp::<Place>(place_id(id)))
+        // Shown this pass, or the last one when asked after it.
+        .filter(|p| p.pass + 1 >= pass)
+        .unwrap_or_else(|| Place {
+            rect: response.rect,
+            radius: ctx
+                .global_style()
+                .visuals
+                .widgets
+                .inactive
+                .corner_radius
+                .average(),
+            clip: ctx
+                .memory(|m| m.area_rect(layer.id))
+                .unwrap_or(Rect::EVERYTHING),
+            pass,
+        });
+    Some((id, layer, place))
+}
+
+/// The rectangle the focus ring of the control with the focus is drawn on (the middle of
+/// its stroke, once in place), if that control has one (see [`paint_ring`]).
+pub fn ring_rect(ctx: &Context) -> Option<Rect> {
+    let (_, _, place) = place(ctx)?;
+    Some(place.rect.expand(RING_WIDTH / 2.0))
+}
+
+/// Draws the ring around the control with the focus, if it is in a window over the
+/// recording or a modal dialog, as macOS draws it: [`RING_WIDTH`] wide outside its edge, in
+/// the accent color at half opacity. On macOS, it zooms in, from a larger ring fading in,
+/// when the control gains focus. Call it at the end of the frame, once every control is
+/// shown.
+pub fn paint_ring(ctx: &Context) {
+    let Some((id, layer, place)) = place(ctx) else {
+        ctx.data_mut(|d| d.remove::<(Id, f64)>(since_id()));
+        return;
+    };
+    let now = ctx.input(|i| i.time);
+    let since = ctx.data_mut(|d| {
+        let since = d.get_temp_mut_or_insert_with(since_id(), || (id, now));
+        if since.0 != id {
+            *since = (id, now);
+        }
+        since.1
+    });
+    let t = if RING_ZOOMS {
+        ((now - since) as f32 / RING_TIME).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    // Eased out: fast at first, settling into place.
+    let eased = 1.0 - (1.0 - t).powi(3);
+    let grow = RING_WIDTH / 2.0 + RING_ZOOM * (1.0 - eased);
+    let color = theme::accent(ctx).gamma_multiply(0.5 * eased);
+    // Zooming in, the ring may reach past the control's clip, but not past its window.
+    let clip = if t < 1.0 {
+        ctx.memory(|m| m.area_rect(layer.id))
+            .unwrap_or(place.clip)
+            .expand(RING_WIDTH)
+    } else {
+        place.clip
+    };
+    ctx.layer_painter(layer).with_clip_rect(clip).rect_stroke(
+        place.rect.expand(grow),
+        egui::CornerRadius::from(place.radius + grow),
+        Stroke::new(RING_WIDTH, color),
+        egui::StrokeKind::Middle,
+    );
 }
 
 /// The window a layer belongs to: its own for a window over the recording, the main

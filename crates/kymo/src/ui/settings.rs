@@ -7,6 +7,7 @@ use crate::settings::{
     DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
     TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
 };
+use crate::ui::focus::{self, Ring};
 use crate::ui::minimap;
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
@@ -66,7 +67,9 @@ pub fn settings_window(
                             ui.label("Theme");
                             ui.horizontal(|ui| {
                                 for theme in Theme::ALL {
-                                    ui.radio_value(&mut settings.theme, theme, theme.label());
+                                    focus::control(ui, Ring::Radio, |ui| {
+                                        ui.radio_value(&mut settings.theme, theme, theme.label())
+                                    });
                                 }
                             });
                             ui.end_row();
@@ -74,13 +77,21 @@ pub fn settings_window(
                             ui.label("Traces");
                             ui.horizontal(|ui| {
                                 for width in TraceWidth::ALL {
-                                    ui.radio_value(&mut settings.trace_width, width, width.label());
+                                    focus::control(ui, Ring::Radio, |ui| {
+                                        ui.radio_value(
+                                            &mut settings.trace_width,
+                                            width,
+                                            width.label(),
+                                        )
+                                    });
                                 }
                             });
                             ui.end_row();
                             hint(ui, "How wide traces are drawn.");
                             ui.label("Animations");
-                            ui.checkbox(&mut settings.animations, "Animate Changes");
+                            focus::control(ui, Ring::Checkbox, |ui| {
+                                ui.checkbox(&mut settings.animations, "Animate Changes")
+                            });
                             ui.end_row();
                             hint(ui, "Show changes to the traces with smooth motion.");
                             let label = ui.label(CHANNEL_TYPES);
@@ -121,7 +132,9 @@ pub fn settings_window(
                             ui.end_row();
                             hint(ui, "Channels shown when a recording opens.");
                             ui.label("Minimap");
-                            ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS);
+                            focus::control(ui, Ring::Checkbox, |ui| {
+                                ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS)
+                            });
                             ui.end_row();
                             hint(
                                 ui,
@@ -174,7 +187,9 @@ pub fn settings_window(
                                 }
                             }
                             ui.label("Updates");
-                            ui.checkbox(&mut settings.check_updates, "Check at Startup");
+                            focus::control(ui, Ring::Checkbox, |ui| {
+                                ui.checkbox(&mut settings.check_updates, "Check at Startup")
+                            });
                             ui.end_row();
                             hint(ui, "Look for a newer version on GitHub once a day.");
                         });
@@ -283,20 +298,23 @@ fn limit_menu(
     default: u32,
     text: fn(u32) -> String,
 ) {
-    egui::ComboBox::from_id_salt(label)
-        .selected_text(text(*mb))
-        .show_ui(ui, |ui| {
-            for &o in offered {
-                let shown = if o == default {
-                    format!("{} (Default)", text(o))
-                } else {
-                    text(o)
-                };
-                ui.selectable_value(mb, o, shown);
-            }
-        })
-        .response
-        .labelled_by(label);
+    let radius = ui.visuals().widgets.inactive.corner_radius.average();
+    focus::control(ui, Ring::Rounded(radius), |ui| {
+        egui::ComboBox::from_id_salt(label)
+            .selected_text(text(*mb))
+            .show_ui(ui, |ui| {
+                for &o in offered {
+                    let shown = if o == default {
+                        format!("{} (Default)", text(o))
+                    } else {
+                        text(o)
+                    };
+                    ui.selectable_value(mb, o, shown);
+                }
+            })
+    })
+    .response
+    .labelled_by(label);
 }
 
 /// The disk cache's limit as its menu shows it: "Off", "Session", "Unlimited" for no

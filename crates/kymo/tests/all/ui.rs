@@ -11915,49 +11915,60 @@ fn home_shortened_paths_start_with_a_tilde() {
     }
 }
 
-/// On macOS, a push button that Tab moves to gets the system's focus ring, bluish around its
-/// edge; one clicked with the mouse gets none, as clicking leaves the focus where it was.
+/// Every control Tab moves to in a dialog gets a focus ring, bluish around its edge; a
+/// control clicked with the mouse gets none, as clicking leaves the focus where it was. The
+/// stepper's arrows are left out: Tab goes from one number field to the next.
 #[test]
-fn push_buttons_get_a_focus_ring_from_the_keyboard() {
-    use kymo::ui::push_button::{FOCUS_RING_WIDTH, NATIVE, PushButton};
-    if !NATIVE {
-        return;
-    }
-    let harness = |tab: bool| {
-        let mut harness = builder()
-            .with_size(egui::vec2(300.0, 100.0))
-            .with_theme(egui::Theme::Light)
-            .with_step_dt(0.05)
-            .with_context_setup(|ctx| kymo::ui::theme::apply(ctx, None))
-            .build_ui(|ui| {
-                ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.add(PushButton::new("Cancel").dialog());
-                });
-            });
-        harness.run_steps(2);
-        if tab {
-            harness.key_press(egui::Key::Tab);
-        } else {
-            harness.get_by_label("Cancel").click();
-        }
-        // Past the ring's zoom.
-        harness.run_steps(10);
-        let rect = harness.get_by_label("Cancel").rect();
-        let image = harness.render().unwrap();
-        let ppp = harness.ctx.pixels_per_point();
-        let y = rect.top() - FOCUS_RING_WIDTH / 2.0;
+fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
+    use kymo::ui::focus::ring_rect;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(4);
+    // Past the ring's zoom.
+    let settle = |h: &mut Harness<'_, KymoApp>| {
+        h.run_steps(12);
+    };
+    // The ring's color at the middle of its top edge.
+    let ring_color = |h: &mut Harness<'_, KymoApp>| {
+        let rect = ring_rect(&h.ctx).expect("a ring");
+        let image = h.render().unwrap();
+        let ppp = h.ctx.pixels_per_point();
         let [r, g, b, _] = image
-            .get_pixel((rect.center().x * ppp) as u32, (y * ppp) as u32)
+            .get_pixel((rect.center().x * ppp) as u32, (rect.top() * ppp) as u32)
             .0;
         (r, g, b)
     };
-    let (r, _, b) = harness(true);
-    assert!(
-        i32::from(b) > i32::from(r) + 60,
-        "a ring after Tab: {r}, {b}"
-    );
-    let (r, g, b) = harness(false);
-    assert!(r == g && g == b, "no ring after a click: {r}, {g}, {b}");
+    harness.get_by_label("Restore Defaults").focus();
+    settle(&mut harness);
+    let start = harness.ctx.memory(|m| m.focused()).unwrap();
+    let mut stops = 0;
+    loop {
+        harness.key_press(Key::Tab);
+        settle(&mut harness);
+        let (r, _, b) = ring_color(&mut harness);
+        assert!(
+            i32::from(b) > i32::from(r) + 40,
+            "a ring at stop {stops}: {r}, {b}"
+        );
+        stops += 1;
+        if harness.ctx.memory(|m| m.focused()) == Some(start) {
+            break;
+        }
+        assert!(stops < 60, "Tab never came back round");
+    }
+    assert!(stops > 8, "only {stops} controls");
+
+    // From one number field straight to the next, past the arrows.
+    harness.get_by_label("Default Window").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    assert!(harness.get_by_label("Default Channels").is_focused());
+
+    // A click on a checkbox takes the focus, and the ring, away.
+    harness.get_by_label("Check at Startup").click();
+    settle(&mut harness);
+    assert_eq!(ring_rect(&harness.ctx), None);
 }

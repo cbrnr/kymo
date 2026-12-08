@@ -1090,6 +1090,8 @@ impl KymoApp {
         self.unsaved_question(&ctx);
         self.notice_window(&ctx);
         self.update_window(&ctx);
+        // Once every control is shown.
+        crate::ui::focus::paint_ring(&ctx);
         let title = self.title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
