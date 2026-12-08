@@ -80,8 +80,7 @@ pub fn stepper(
             } else {
                 format_number(*value)
             };
-            let radius = ui.visuals().widgets.inactive.corner_radius.average();
-            let field = focus::control(ui, Ring::Rounded(radius), |ui| {
+            let field = focus::control(ui, Ring::Edge, |ui| {
                 ui.add(
                     TextEdit::singleline(&mut text)
                         .id(id)

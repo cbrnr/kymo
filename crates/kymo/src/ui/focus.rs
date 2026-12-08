@@ -18,16 +18,14 @@
 //! start screen's list's.
 //!
 //! In a window over the recording, a modal dialog or the start screen, the control with the
-//! focus shows it with a ring around it, as macOS draws it ([`Windows::end_frame`]). Each control says what shape
-//! its ring has as it is shown ([`control`], [`ring`]).
+//! focus has a ring around it ([`Windows::end_frame`]). Each control gives the shape of its
+//! ring as it is shown ([`control`], [`ring`]).
 //!
-//! Return and Enter press the active window's default button, wherever the focus is, and
-//! Esc its Cancel button ([`push_button_keys`]), as in the system's dialogs. On macOS a
-//! focused control takes Space only, never Return; on Windows and Linux a focused push
-//! button takes Return itself. The arrow keys pick the next radio button of a group and open
-//! a focused pop-up menu (Up and Down); on macOS they move the focus no further, as Tab
-//! alone moves it there, but on Windows and Linux they also move it to the nearest control
-//! in their direction.
+//! Return and Enter press the active window's default button wherever the focus is, and Esc
+//! its Cancel button ([`push_button_keys`]). On macOS a focused control takes Space but not
+//! Return; on Windows and Linux a focused push button takes Return too. The arrow keys pick
+//! the next radio button of a group, and Up and Down open a focused pop-up menu. Only on
+//! Windows and Linux do they also move the focus between a dialog's controls.
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,6 +59,10 @@ pub struct Windows {
     /// and until the focus is back: egui drops the focus at Esc, which closes the menu, and
     /// at a click on its item.
     opener: Option<Id>,
+    /// The control the focus ring is around and when it started to zoom in.
+    ring: Option<(Id, f64)>,
+    /// Where the focus ring was drawn last frame (the middle of its stroke, once in place).
+    drawn: Option<Rect>,
 }
 
 impl Default for Windows {
@@ -72,6 +74,8 @@ impl Default for Windows {
             restore: None,
             began: None,
             opener: None,
+            ring: None,
+            drawn: None,
         }
     }
 }
@@ -138,25 +142,22 @@ impl Windows {
         }
         self.back_to_opener(ctx, clicking);
         self.arrows_in_controls(ctx);
+        // The arrow keys move the focus between the controls of a dialog (a window over the
+        // recording or a modal one) on Windows and Linux. Elsewhere only Tab moves it: in
+        // the main window the arrows are the recording's or the start screen's list's.
+        let spatial = !NATIVE_KEYS && (modal || self.active().is_some());
         if !modal {
-            self.keep_in_window(ctx);
+            self.keep_in_window(ctx, spatial);
         }
-        // Tab alone moves the focus between controls in the main window (the start screen:
-        // from Open… the arrows would go down into the list, which keeps them), and on
-        // macOS in a window over the recording or a dialog too; the arrow keys stay the
-        // focused control's.
-        let window = modal || self.active().is_some();
-        let tab_only = !window || NATIVE_KEYS;
-        if tab_only && !ctx.text_edit_focused() && arrow_pressed(ctx) {
+        if !spatial && !ctx.text_edit_focused() && arrow_pressed(ctx) {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
         self.keys_for_buttons(ctx);
     }
 
-    /// Gives this frame's arrow keys to the focused control that takes them as on the
-    /// system: a radio button picks the one before (Up, Left) or after it (Down, Right) in
-    /// its group, focusing it, and a pop-up menu opens with Up or Down. They are taken from
-    /// egui, which would move the focus with them.
+    /// Gives this frame's arrow keys to the focused control that takes them: a radio button
+    /// picks the one before (Up, Left) or after it (Down, Right) in its group, and a pop-up
+    /// menu opens with Up or Down. egui would move the focus with them instead.
     fn arrows_in_controls(&self, ctx: &Context) {
         let Some(focused) = ctx.memory(|m| m.focused()) else {
             return;
@@ -164,13 +165,16 @@ impl Windows {
         let Some(controls) = last_controls(ctx) else {
             return;
         };
-        let group = controls
-            .radios
-            .iter()
-            .find(|(_, id)| *id == focused)
-            .map(|(group, _)| *group);
-        let menu = controls.menus.contains(&focused);
-        if group.is_none() && !menu {
+        let group: Option<Vec<Id>> =
+            controls
+                .radios
+                .iter()
+                .find(|(_, id)| *id == focused)
+                .map(|(group, _)| {
+                    let radios = controls.radios.iter().filter(|(g, _)| g == group);
+                    radios.map(|(_, id)| *id).collect()
+                });
+        if group.is_none() && !controls.menus.contains(&focused) {
             return;
         }
         let mut steps = 0_i32;
@@ -192,24 +196,18 @@ impl Windows {
         }
         ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         let target = match group {
-            Some(group) => {
-                let radios: Vec<Id> = controls
-                    .radios
-                    .iter()
-                    .filter(|(g, _)| *g == group)
-                    .map(|(_, id)| *id)
-                    .collect();
+            Some(radios) => {
                 let at = radios.iter().position(|id| *id == focused).unwrap_or(0) as i32;
                 // Not round: at the first or the last, it stays.
-                let to = (at + steps).clamp(0, radios.len() as i32 - 1) as usize;
-                (radios[to] != focused).then_some(radios[to])
+                let to = radios[(at + steps).clamp(0, radios.len() as i32 - 1) as usize];
+                if to == focused {
+                    return;
+                }
+                ctx.memory_mut(|m| m.request_focus(to));
+                to
             }
-            None => Some(focused),
+            None => focused,
         };
-        let Some(target) = target else {
-            return;
-        };
-        ctx.memory_mut(|m| m.request_focus(target));
         // Pressed as a screen reader presses it: the radio button is picked, the menu opens.
         ctx.input_mut(|i| {
             i.events.push(Event::AccessKitActionRequest(
@@ -224,8 +222,8 @@ impl Windows {
     }
 
     /// Gives the focus back to the control a popup or menu opened from, once it closed
-    /// and nothing has it (Esc, or a click on an item), as the system does: Tab goes on
-    /// from there. Only in the active window, and once a click is over.
+    /// and nothing has it (after Esc or a click on an item), so Tab goes on from there.
+    /// Only in the active window, and once a click is over.
     fn back_to_opener(&mut self, ctx: &Context, clicking: bool) {
         let Some(opener) = self.opener else {
             return;
@@ -244,8 +242,8 @@ impl Windows {
     }
 
     /// Follows the focus at the end of the frame, for a popup or menu that opened, and
-    /// draws the focus ring ([`paint_ring`]), in the main window with `main` (the start
-    /// screen). Call it once every control is shown.
+    /// draws the focus ring ([`Windows::paint_ring`]), in the main window only with `main`
+    /// (the start screen). Call it once every control is shown.
     pub fn end_frame(&mut self, ctx: &Context, main: bool) {
         let focused = ctx.memory(|m| m.focused());
         if egui::Popup::is_any_open(ctx) {
@@ -257,7 +255,58 @@ impl Windows {
         } else if focused.is_some() {
             self.opener = None;
         }
-        paint_ring(ctx, main);
+        self.paint_ring(ctx, main);
+    }
+
+    /// Where the focus ring was drawn last frame (the middle of its stroke, once in place),
+    /// if it was.
+    pub fn ring_rect(&self) -> Option<Rect> {
+        self.drawn
+    }
+
+    /// Draws the ring around the control with the focus, if it is in a window over the
+    /// recording, a modal dialog, or with `main`, the main window: [`RING_WIDTH`] wide
+    /// outside its edge, in the accent color at half opacity. On macOS it zooms in from a
+    /// larger ring as it fades in, when the control gains the focus.
+    fn paint_ring(&mut self, ctx: &Context, main: bool) {
+        let found = place(ctx, main);
+        self.drawn = found.map(|(_, _, p)| p.rect.expand(RING_WIDTH / 2.0));
+        let Some((id, layer, place)) = found else {
+            self.ring = None;
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        let since = match self.ring {
+            Some((ringed, since)) if ringed == id => since,
+            _ => now,
+        };
+        self.ring = Some((id, since));
+        let t = if RING_ZOOMS {
+            ((now - since) as f32 / RING_TIME).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        // Eased out: fast at first, settling into place.
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let grow = RING_WIDTH / 2.0 + RING_ZOOM * (1.0 - eased);
+        let color = theme::accent(ctx).gamma_multiply(0.5 * eased);
+        // Zooming in, the ring may reach past the control's clip, but not past its window.
+        let clip = if t < 1.0 {
+            ctx.memory(|m| m.area_rect(layer.id))
+                .unwrap_or(place.clip)
+                .expand(RING_WIDTH)
+        } else {
+            place.clip
+        };
+        ctx.layer_painter(layer).with_clip_rect(clip).rect_stroke(
+            place.rect.expand(grow),
+            egui::CornerRadius::from(place.radius + grow),
+            Stroke::new(RING_WIDTH, color),
+            egui::StrokeKind::Middle,
+        );
     }
 
     /// The layer of the window that has the keys: the modal dialog on top, or else the
@@ -272,15 +321,13 @@ impl Windows {
 
     /// Gives this frame's Return (or Enter) to the default button of the window that has
     /// the keys, and Esc (and ⌘. on macOS) to its Cancel button, taking them from the
-    /// controls; on macOS, Return is never a focused control's other than a text field's
-    /// or a list's. Not while a popup or menu is open, which has the keys.
+    /// controls. On macOS, Return goes to no focused control but a text field or a list.
+    /// Not while a popup or menu is open, which has the keys.
     fn keys_for_buttons(&self, ctx: &Context) {
         if egui::Popup::is_any_open(ctx) {
             return;
         }
-        let Some(buttons) = last_controls(ctx) else {
-            return;
-        };
+        let buttons = last_controls(ctx).unwrap_or_default();
         let layer = self.keys_layer(ctx);
         let focused = ctx.memory(|m| m.focused());
         let mut pressed = None;
@@ -333,9 +380,9 @@ impl Windows {
         }
     }
 
-    /// Moves the focus for this frame's Tab, Shift+Tab and (in a window over the recording)
-    /// arrow keys round the active window's controls, and keeps egui from moving it.
-    fn keep_in_window(&self, ctx: &Context) {
+    /// Moves the focus for this frame's Tab, Shift+Tab and (with `arrows`) arrow keys round
+    /// the active window's controls, and keeps egui from moving it.
+    fn keep_in_window(&self, ctx: &Context, arrows: bool) {
         let window = self.active();
         let focused = ctx.memory(|m| m.focused());
         // Focus in a popup or menu, or one left in another window, moves as egui moves it.
@@ -344,9 +391,8 @@ impl Windows {
         {
             return;
         }
-        // A text field keeps the arrow keys, to move its cursor; egui doesn't move the focus
-        // with them.
-        let arrows = !NATIVE_KEYS && window.is_some() && !ctx.text_edit_focused();
+        // A text field keeps the arrow keys for its cursor.
+        let arrows = arrows && !ctx.text_edit_focused();
         let moves: Vec<FocusDirection> = ctx.input(|i| {
             i.events
                 .iter()
@@ -386,12 +432,13 @@ impl Windows {
 /// control takes Space only, as on macOS.
 const NATIVE_KEYS: bool = cfg!(target_os = "macos");
 
-/// The controls shown in a pass that take keys beyond Space: each window's (layer's)
+/// The controls shown in a pass: where each one's focus ring goes, each window's (layer's)
 /// default and Cancel buttons that are enabled, all push buttons, the radio buttons with
 /// their group, in order, and the pop-up menus.
 #[derive(Clone, Debug, Default)]
 struct Controls {
     pass: u64,
+    places: HashMap<Id, Place>,
     default: HashMap<LayerId, Id>,
     cancel: HashMap<LayerId, Id>,
     all: HashSet<Id>,
@@ -439,11 +486,10 @@ fn arrow_pressed(ctx: &Context) -> bool {
     })
 }
 
-/// Shows a pop-up menu (a combo box) with `add`, its ring around it: Up and Down open it,
+/// Shows a pop-up menu (a combo box) with `add`, its ring around it. Up and Down open it,
 /// as Space does.
 pub fn menu<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> InnerResponse<R>) -> InnerResponse<R> {
-    let radius = ui.visuals().widgets.inactive.corner_radius.average();
-    let shown = control(ui, Ring::Rounded(radius), add);
+    let shown = control(ui, Ring::Edge, add);
     let id = shown.response.id;
     add_control(ui.ctx(), |c| {
         c.menus.insert(id);
@@ -484,10 +530,10 @@ pub fn push_button_keys(ui: &Ui, response: &mut Response, default: bool, cancel:
 
 /// The width of the ring around a control with the keyboard's focus, outside its edge, as
 /// macOS's.
-pub const RING_WIDTH: f32 = 3.0;
+const RING_WIDTH: f32 = 3.0;
 
 /// How long the focus ring takes to zoom in, in seconds.
-pub const RING_TIME: f32 = 0.15;
+const RING_TIME: f32 = 0.15;
 
 /// How far outside its place the focus ring starts as it zooms in.
 const RING_ZOOM: f32 = 24.0;
@@ -498,6 +544,8 @@ const RING_ZOOMS: bool = cfg!(target_os = "macos");
 /// The shape of a control's focus ring.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ring {
+    /// Around the control, its corners rounded as egui's controls are.
+    Edge,
     /// Around the control, its corners of this radius.
     Rounded(f32),
     /// Around a checkbox's box.
@@ -506,14 +554,17 @@ pub enum Ring {
     Radio,
 }
 
-/// Where a control's ring goes: around `rect`, corners of `radius`, within `clip`, as shown
-/// in pass `pass`.
+/// Where a control's ring goes: around `rect`, corners of `radius`, within `clip`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     rect: Rect,
     radius: f32,
     clip: Rect,
-    pass: u64,
+}
+
+/// The corner radius of egui's controls.
+fn edge_radius(visuals: &egui::Visuals) -> f32 {
+    visuals.widgets.inactive.corner_radius.average()
 }
 
 /// What a control's `add` returns: its response, maybe with more.
@@ -582,10 +633,11 @@ pub fn control<R: Shown>(ui: &mut Ui, ring: Ring, add: impl FnOnce(&mut Ui) -> R
 /// a control that draws its own focus otherwise (see [`control`]).
 pub fn ring(ui: &Ui, response: &Response, ring: Ring) {
     let (rect, radius) = match ring {
+        Ring::Edge => (response.rect, edge_radius(ui.visuals())),
         Ring::Rounded(radius) => (response.rect, radius),
         Ring::Checkbox => (
             ui.spacing().icon_rectangles(response.rect).1,
-            ui.visuals().widgets.inactive.corner_radius.average(),
+            edge_radius(ui.visuals()),
         ),
         Ring::Radio => {
             let rect = ui.spacing().icon_rectangles(response.rect).1;
@@ -596,19 +648,11 @@ pub fn ring(ui: &Ui, response: &Response, ring: Ring) {
         rect,
         radius,
         clip: ui.clip_rect(),
-        pass: ui.ctx().cumulative_pass_nr(),
     };
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(place_id(response.id), place));
-}
-
-fn place_id(control: Id) -> Id {
-    control.with("kymo focus ring")
-}
-
-/// When the focus ring started to zoom in, and around which control.
-fn since_id() -> Id {
-    Id::unique("kymo focus ring since")
+    let id = response.id;
+    add_control(ui.ctx(), |c| {
+        c.places.insert(id, place);
+    });
 }
 
 /// Where the focused control's ring goes, if it has one: in a window over the recording,
@@ -627,92 +671,16 @@ fn place(ctx: &Context, main: bool) -> Option<(Id, LayerId, Place)> {
     if !shown && modal != Some(layer) {
         return None;
     }
-    let pass = ctx.cumulative_pass_nr();
-    let place = ctx
-        .data(|d| d.get_temp::<Place>(place_id(id)))
-        // Shown this pass, or the last one when asked after it.
-        .filter(|p| p.pass + 1 >= pass)
+    let place = last_controls(ctx)
+        .and_then(|c| c.places.get(&id).copied())
         .unwrap_or_else(|| Place {
             rect: response.rect,
-            radius: ctx
-                .global_style()
-                .visuals
-                .widgets
-                .inactive
-                .corner_radius
-                .average(),
+            radius: edge_radius(&ctx.global_style().visuals),
             clip: ctx
                 .memory(|m| m.area_rect(layer.id))
                 .unwrap_or(Rect::EVERYTHING),
-            pass,
         });
     Some((id, layer, place))
-}
-
-/// The rectangle the focus ring was drawn on last frame (the middle of its stroke, once in
-/// place), if one was (see [`Windows::end_frame`]).
-pub fn ring_rect(ctx: &Context) -> Option<Rect> {
-    ctx.data(|d| d.get_temp::<Option<Rect>>(drawn_id()))
-        .flatten()
-}
-
-/// Where [`paint_ring`] drew the ring.
-fn drawn_id() -> Id {
-    Id::unique("kymo focus ring drawn")
-}
-
-/// Draws the ring around the control with the focus, if it is in a window over the
-/// recording, a modal dialog, or with `main` (the start screen), the main window, as macOS
-/// draws it: [`RING_WIDTH`] wide outside its edge, in
-/// the accent color at half opacity. On macOS, it zooms in, from a larger ring fading in,
-/// when the control gains focus. Call it at the end of the frame, once every control is
-/// shown.
-fn paint_ring(ctx: &Context, main: bool) {
-    let found = place(ctx, main);
-    ctx.data_mut(|d| {
-        d.insert_temp(
-            drawn_id(),
-            found.map(|(_, _, p)| p.rect.expand(RING_WIDTH / 2.0)),
-        );
-    });
-    let Some((id, layer, place)) = found else {
-        ctx.data_mut(|d| d.remove::<(Id, f64)>(since_id()));
-        return;
-    };
-    let now = ctx.input(|i| i.time);
-    let since = ctx.data_mut(|d| {
-        let since = d.get_temp_mut_or_insert_with(since_id(), || (id, now));
-        if since.0 != id {
-            *since = (id, now);
-        }
-        since.1
-    });
-    let t = if RING_ZOOMS {
-        ((now - since) as f32 / RING_TIME).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    if t < 1.0 {
-        ctx.request_repaint();
-    }
-    // Eased out: fast at first, settling into place.
-    let eased = 1.0 - (1.0 - t).powi(3);
-    let grow = RING_WIDTH / 2.0 + RING_ZOOM * (1.0 - eased);
-    let color = theme::accent(ctx).gamma_multiply(0.5 * eased);
-    // Zooming in, the ring may reach past the control's clip, but not past its window.
-    let clip = if t < 1.0 {
-        ctx.memory(|m| m.area_rect(layer.id))
-            .unwrap_or(place.clip)
-            .expand(RING_WIDTH)
-    } else {
-        place.clip
-    };
-    ctx.layer_painter(layer).with_clip_rect(clip).rect_stroke(
-        place.rect.expand(grow),
-        egui::CornerRadius::from(place.radius + grow),
-        Stroke::new(RING_WIDTH, color),
-        egui::StrokeKind::Middle,
-    );
 }
 
 /// The window a layer belongs to: its own for a window over the recording, the main

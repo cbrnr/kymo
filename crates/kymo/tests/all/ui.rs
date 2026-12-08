@@ -12011,7 +12011,7 @@ fn settle(harness: &mut Harness<'_, KymoApp>) {
 
 /// Whether a focus ring shows: bluish at the middle of its top edge.
 fn ring_shows(harness: &mut Harness<'_, KymoApp>) -> bool {
-    let Some(rect) = kymo::ui::focus::ring_rect(&harness.ctx) else {
+    let Some(rect) = harness.state().focus_ring() else {
         return false;
     };
     let image = harness.render().unwrap();
@@ -12058,7 +12058,7 @@ fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
     // A click on a checkbox takes the focus, and the ring, away.
     harness.get_by_label("Check at Startup").click();
     settle(&mut harness);
-    assert_eq!(kymo::ui::focus::ring_rect(&harness.ctx), None);
+    assert_eq!(harness.state().focus_ring(), None);
 }
 
 /// The start screen shows the focus with a ring too: around the recent list, then Open….
@@ -12069,7 +12069,7 @@ fn the_start_screen_gets_a_focus_ring() {
     let mut harness = start_window(&[first.path()]);
     settle(&mut harness);
     assert!(harness.get_by_label(start::LIST).is_focused());
-    let list = kymo::ui::focus::ring_rect(&harness.ctx).expect("a ring");
+    let list = harness.state().focus_ring().expect("a ring");
     assert!(list.contains_rect(harness.get_by_label(start::LIST).rect()));
     assert!(ring_shows(&mut harness));
     harness.key_press(Key::Tab);
@@ -12084,7 +12084,7 @@ fn the_start_screen_gets_a_focus_ring() {
         harness.key_press(Key::Tab);
         settle(&mut harness);
         assert!(harness.ctx.memory(|m| m.focused()).is_some());
-        assert_eq!(kymo::ui::focus::ring_rect(&harness.ctx), None);
+        assert_eq!(harness.state().focus_ring(), None);
     }
 }
 

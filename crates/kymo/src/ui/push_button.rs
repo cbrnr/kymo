@@ -75,10 +75,7 @@ impl Widget for PushButton {
 impl PushButton {
     fn show(self, ui: &mut Ui) -> Response {
         if !NATIVE {
-            let radius = ui.visuals().widgets.inactive.corner_radius.average();
-            return focus::control(ui, Ring::Rounded(radius), |ui| {
-                ui.add(egui::Button::new(self.text))
-            });
+            return focus::control(ui, Ring::Edge, |ui| ui.add(egui::Button::new(self.text)));
         }
         let accent = theme::accent(ui.ctx());
         let colors = colors(ui.visuals(), accent, self.default && ui.is_enabled());

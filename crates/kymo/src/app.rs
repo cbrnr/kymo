@@ -704,6 +704,11 @@ impl KymoApp {
         self.windows.active()
     }
 
+    /// Where the focus ring was drawn last frame, if it was.
+    pub fn focus_ring(&self) -> Option<egui::Rect> {
+        self.windows.ring_rect()
+    }
+
     fn overlay_open(&mut self, overlay: Overlay) -> &mut bool {
         match overlay {
             Overlay::Settings => &mut self.settings_open,

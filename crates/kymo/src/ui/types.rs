@@ -535,8 +535,7 @@ pub fn channel_types_window(
                     .x,
         )
         .show_overlay(ctx, Overlay::ChannelTypes, open, |ui| {
-            let radius = ui.visuals().widgets.inactive.corner_radius.average();
-            let field = focus::control(ui, Ring::Rounded(radius), |ui| {
+            let field = focus::control(ui, Ring::Edge, |ui| {
                 ui.add(
                     TextEdit::singleline(filter)
                         .hint_text("Filter")

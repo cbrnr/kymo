@@ -2,15 +2,15 @@
 
 ## [UNRELEASED] · 2026-12-08
 ### 🌀 Changed
-- Press a dialog's default button with Return and its Cancel button with Esc wherever the keyboard focus is, as in the system's dialogs ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
-- Use the arrow keys in dialogs as the system does: they pick the next radio button and open a focused pop-up menu, and no longer move the focus between controls on the start screen, or in dialogs on macOS ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
-- Show which control has the keyboard focus in dialog windows and on the start screen with a ring around it, on all platforms ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
-- Draw buttons on macOS as macOS does: the default button of a dialog in the accent color, and a focus ring around the button the keyboard is on ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
+- Press the default button of a dialog with Return and its Cancel button with Esc ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
+- Select radio buttons and open pop-up menus with the arrow keys, which move the keyboard focus only in dialogs on Windows and Linux ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
+- Show a ring around the control that has the keyboard focus in dialogs and on the start screen ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
+- Draw native buttons on macOS with the default button of a dialog in the accent color ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
-- Keep the keyboard focus on a pop-up menu in Settings when it closes with Esc or a choice, instead of losing it ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
-- Move the keyboard focus into a window opened with its shortcut, such as Settings with ⌘, (Ctrl+,), instead of leaving it in the sidebar ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
-- Give the keyboard to the active window, as native apps do: Tab and the arrow keys stay in it, Esc closes only it, and the traces no longer move with keys meant for Settings or another open window ([#86](https://github.com/cbrnr/kymo/pull/86) by [Clemens Brunner](https://github.com/cbrnr)).
+- Keep the keyboard focus on a pop-up menu after it closes ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
+- Move the keyboard focus into a window opened with a keyboard shortcut ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
+- Send keys only to the active window so that Tab, the arrow keys and Esc no longer affect the traces or other open windows ([#86](https://github.com/cbrnr/kymo/pull/86) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show which toolbar buttons are on (Edit Annotations, Minimap) in light mode as well ([#84](https://github.com/cbrnr/kymo/pull/84) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ## [0.5.0] · 2026-12-07

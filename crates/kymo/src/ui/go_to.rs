@@ -97,8 +97,7 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
                 ),
             };
             ui.label(label);
-            let radius = ui.visuals().widgets.inactive.corner_radius.average();
-            let output = focus::control(ui, Ring::Rounded(radius), |ui| {
+            let output = focus::control(ui, Ring::Edge, |ui| {
                 TextEdit::singleline(&mut field.text)
                     .hint_text(examples)
                     .desired_width(f32::INFINITY)
