@@ -7892,8 +7892,10 @@ fn keyboard_focus_stays_in_its_window() {
         2,
     );
     assert_eq!(back, [ids[0], field]);
-    // From Go, up to the field; nothing further down.
+    // From Go, up to the field on Windows and Linux; nothing further down. On macOS the
+    // arrow keys leave the focus where it is, as Tab alone moves it there.
     press(&mut harness, Modifiers::NONE, Key::Tab);
+    let go = focus(&harness).unwrap().0;
     walk(
         &mut harness,
         Overlay::GoToTime,
@@ -7901,16 +7903,14 @@ fn keyboard_focus_stays_in_its_window() {
         Key::ArrowDown,
         2,
     );
-    assert_eq!(
-        walk(
-            &mut harness,
-            Overlay::GoToTime,
-            Modifiers::NONE,
-            Key::ArrowUp,
-            1
-        ),
-        [field]
+    let up = walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::NONE,
+        Key::ArrowUp,
+        1,
     );
+    assert_eq!(up, [if cfg!(target_os = "macos") { go } else { field }]);
     press(&mut harness, Modifiers::NONE, Key::Escape);
     assert!(!harness.state().go_to_open());
 
@@ -12078,6 +12078,56 @@ fn the_start_screen_gets_a_focus_ring() {
         assert!(harness.ctx.memory(|m| m.focused()).is_some());
         assert_eq!(kymo::ui::focus::ring_rect(&harness.ctx), None);
     }
+}
+
+/// In a dialog, the arrow keys pick the next radio button of a group, not past its ends, and
+/// Up or Down open a focused pop-up menu. On macOS they move the focus from no other control.
+#[test]
+fn arrow_keys_pick_radio_buttons_and_open_menus() {
+    use kymo::settings::Theme;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(4);
+    let press = |h: &mut Harness<'_, KymoApp>, key: Key| {
+        h.key_press(key);
+        h.run_steps(2);
+    };
+    harness.get_by_label("System").focus();
+    harness.run_steps(2);
+    for (key, theme) in [
+        (Key::ArrowRight, Theme::Light),
+        (Key::ArrowDown, Theme::Dark),
+        (Key::ArrowRight, Theme::Dark),
+        (Key::ArrowUp, Theme::Light),
+        (Key::ArrowLeft, Theme::System),
+        (Key::ArrowLeft, Theme::System),
+    ] {
+        press(&mut harness, key);
+        assert_eq!(harness.state().settings().theme, theme, "{key:?}");
+        assert!(harness.get_by_label(theme.label()).is_focused(), "{key:?}");
+    }
+
+    // A checkbox: on macOS the arrows leave the focus on it.
+    harness.get_by_label("Animate Changes").focus();
+    harness.run_steps(2);
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(
+        harness.get_by_label("Animate Changes").is_focused(),
+        cfg!(target_os = "macos")
+    );
+
+    // A pop-up menu opens with Down.
+    harness
+        .get_all_by_role(egui::accesskit::Role::ComboBox)
+        .next()
+        .unwrap()
+        .focus();
+    harness.run_steps(2);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    press(&mut harness, Key::ArrowDown);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
 }
 
 /// A window opened with its shortcut takes the focus from the main window: Tab goes round

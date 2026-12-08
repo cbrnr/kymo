@@ -298,8 +298,7 @@ fn limit_menu(
     default: u32,
     text: fn(u32) -> String,
 ) {
-    let radius = ui.visuals().widgets.inactive.corner_radius.average();
-    focus::control(ui, Ring::Rounded(radius), |ui| {
+    focus::menu(ui, |ui| {
         egui::ComboBox::from_id_salt(label)
             .selected_text(text(*mb))
             .show_ui(ui, |ui| {

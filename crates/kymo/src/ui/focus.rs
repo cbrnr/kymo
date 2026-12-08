@@ -24,7 +24,10 @@
 //! Return and Enter press the active window's default button, wherever the focus is, and
 //! Esc its Cancel button ([`push_button_keys`]), as in the system's dialogs. On macOS a
 //! focused control takes Space only, never Return; on Windows and Linux a focused push
-//! button takes Return itself.
+//! button takes Return itself. The arrow keys pick the next radio button of a group and open
+//! a focused pop-up menu (Up and Down); on macOS they move the focus no further, as Tab
+//! alone moves it there, but on Windows and Linux they also move it to the nearest control
+//! in their direction.
 
 use std::collections::{HashMap, HashSet};
 
@@ -128,10 +131,87 @@ impl Windows {
                 ctx.memory_mut(|m| m.request_focus(id));
             }
         }
+        self.arrows_in_controls(ctx);
         if !modal {
             self.keep_in_window(ctx);
         }
+        // On macOS, Tab alone moves the focus between controls, in a window over the
+        // recording or a dialog; the arrow keys stay the focused control's.
+        let window = modal || self.active().is_some();
+        if NATIVE_KEYS && window && !ctx.text_edit_focused() && arrow_pressed(ctx) {
+            ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+        }
         self.keys_for_buttons(ctx);
+    }
+
+    /// Gives this frame's arrow keys to the focused control that takes them as on the
+    /// system: a radio button picks the one before (Up, Left) or after it (Down, Right) in
+    /// its group, focusing it, and a pop-up menu opens with Up or Down. They are taken from
+    /// egui, which would move the focus with them.
+    fn arrows_in_controls(&self, ctx: &Context) {
+        let Some(focused) = ctx.memory(|m| m.focused()) else {
+            return;
+        };
+        let Some(controls) = last_controls(ctx) else {
+            return;
+        };
+        let group = controls
+            .radios
+            .iter()
+            .find(|(_, id)| *id == focused)
+            .map(|(group, _)| *group);
+        let menu = controls.menus.contains(&focused);
+        if group.is_none() && !menu {
+            return;
+        }
+        let mut steps = 0_i32;
+        ctx.input_mut(|i| {
+            for (key, step) in [
+                (Key::ArrowUp, -1),
+                (Key::ArrowLeft, -1),
+                (Key::ArrowDown, 1),
+                (Key::ArrowRight, 1),
+            ] {
+                let vertical = matches!(key, Key::ArrowUp | Key::ArrowDown);
+                if (group.is_some() || vertical) && i.consume_key(egui::Modifiers::NONE, key) {
+                    steps += step;
+                }
+            }
+        });
+        if steps == 0 {
+            return;
+        }
+        ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+        let target = match group {
+            Some(group) => {
+                let radios: Vec<Id> = controls
+                    .radios
+                    .iter()
+                    .filter(|(g, _)| *g == group)
+                    .map(|(_, id)| *id)
+                    .collect();
+                let at = radios.iter().position(|id| *id == focused).unwrap_or(0) as i32;
+                // Not round: at the first or the last, it stays.
+                let to = (at + steps).clamp(0, radios.len() as i32 - 1) as usize;
+                (radios[to] != focused).then_some(radios[to])
+            }
+            None => Some(focused),
+        };
+        let Some(target) = target else {
+            return;
+        };
+        ctx.memory_mut(|m| m.request_focus(target));
+        // Pressed as a screen reader presses it: the radio button is picked, the menu opens.
+        ctx.input_mut(|i| {
+            i.events.push(Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    target_node: target.accesskit_id(),
+                    data: None,
+                },
+            ));
+        });
     }
 
     /// The layer of the window that has the keys: the modal dialog on top, or else the
@@ -152,10 +232,7 @@ impl Windows {
         if egui::Popup::is_any_open(ctx) {
             return;
         }
-        let Some(buttons) = ctx
-            .data(|d| d.get_temp::<Buttons>(buttons_id()))
-            .filter(|b| b.pass + 1 >= ctx.cumulative_pass_nr())
-        else {
+        let Some(buttons) = last_controls(ctx) else {
             return;
         };
         let layer = self.keys_layer(ctx);
@@ -223,7 +300,7 @@ impl Windows {
         }
         // A text field keeps the arrow keys, to move its cursor; egui doesn't move the focus
         // with them.
-        let arrows = window.is_some() && !ctx.text_edit_focused();
+        let arrows = !NATIVE_KEYS && window.is_some() && !ctx.text_edit_focused();
         let moves: Vec<FocusDirection> = ctx.input(|i| {
             i.events
                 .iter()
@@ -263,18 +340,69 @@ impl Windows {
 /// control takes Space only, as on macOS.
 const NATIVE_KEYS: bool = cfg!(target_os = "macos");
 
-/// The push buttons shown in a pass: each window's (layer's) default and Cancel buttons
-/// that are enabled, and all of them.
+/// The controls shown in a pass that take keys beyond Space: each window's (layer's)
+/// default and Cancel buttons that are enabled, all push buttons, the radio buttons with
+/// their group, in order, and the pop-up menus.
 #[derive(Clone, Debug, Default)]
-struct Buttons {
+struct Controls {
     pass: u64,
     default: HashMap<LayerId, Id>,
     cancel: HashMap<LayerId, Id>,
     all: HashSet<Id>,
+    radios: Vec<(Id, Id)>,
+    menus: HashSet<Id>,
 }
 
-fn buttons_id() -> Id {
-    Id::unique("kymo push buttons")
+fn controls_id() -> Id {
+    Id::unique("kymo keyed controls")
+}
+
+/// Adds to this pass's [`Controls`] with `add`.
+fn add_control(ctx: &Context, add: impl FnOnce(&mut Controls)) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let controls = d.get_temp_mut_or_default::<Controls>(controls_id());
+        if controls.pass != pass {
+            *controls = Controls {
+                pass,
+                ..Controls::default()
+            };
+        }
+        add(controls);
+    });
+}
+
+/// The [`Controls`] shown last pass (or this one, as it goes).
+fn last_controls(ctx: &Context) -> Option<Controls> {
+    ctx.data(|d| d.get_temp::<Controls>(controls_id()))
+        .filter(|c| c.pass + 1 >= ctx.cumulative_pass_nr())
+}
+
+/// Whether an arrow key was pressed this frame, without modifiers.
+fn arrow_pressed(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        !i.modifiers.any()
+            && [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+            ]
+            .into_iter()
+            .any(|key| i.key_pressed(key))
+    })
+}
+
+/// Shows a pop-up menu (a combo box) with `add`, its ring around it: Up and Down open it,
+/// as Space does.
+pub fn menu<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> InnerResponse<R>) -> InnerResponse<R> {
+    let radius = ui.visuals().widgets.inactive.corner_radius.average();
+    let shown = control(ui, Ring::Rounded(radius), add);
+    let id = shown.response.id;
+    add_control(ui.ctx(), |c| {
+        c.menus.insert(id);
+    });
+    shown
 }
 
 /// The button the keys pressed this frame, and in which pass.
@@ -290,14 +418,7 @@ pub fn push_button_keys(ui: &Ui, response: &mut Response, default: bool, cancel:
     let pass = ctx.cumulative_pass_nr();
     let layer = response.layer_id;
     let enabled = ui.is_enabled();
-    ctx.data_mut(|d| {
-        let buttons = d.get_temp_mut_or_default::<Buttons>(buttons_id());
-        if buttons.pass != pass {
-            *buttons = Buttons {
-                pass,
-                ..Buttons::default()
-            };
-        }
+    add_control(ctx, |buttons| {
         buttons.all.insert(response.id);
         if enabled && default {
             buttons.default.insert(layer, response.id);
@@ -375,10 +496,14 @@ impl Shown for egui::text_edit::TextEditOutput {
 /// Shows a control with `add`, its focus ring shaped as `ring`. While it has the focus, it
 /// looks as it would without it, the ring showing the focus instead: egui would draw it as
 /// pressed, a text field with an accent border.
+///
+/// Radio buttons shown in the same `ui` make a group, which the arrow keys go through.
 pub fn control<R: Shown>(ui: &mut Ui, ring: Ring, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // This very `Ui`: its siblings share its scope id. Stable while the layout stays.
+    let group = ui.unique_id();
     ui.scope(|ui| {
         // The control this place showed last frame.
-        let key = ui.scope_id().with("kymo focus control");
+        let key = ui.unique_id().with("kymo focus control");
         let ctx = ui.ctx().clone();
         if let Some(id) = ctx.data(|d| d.get_temp::<Id>(key))
             && ctx.memory(|m| m.has_focus(id))
@@ -397,6 +522,10 @@ pub fn control<R: Shown>(ui: &mut Ui, ring: Ring, add: impl FnOnce(&mut Ui) -> R
         let shown = add(ui);
         let response = shown.response();
         ctx.data_mut(|d| d.insert_temp(key, response.id));
+        if ring == Ring::Radio && ui.is_enabled() {
+            let id = response.id;
+            add_control(&ctx, |c| c.radios.push((group, id)));
+        }
         self::ring(ui, response, ring);
         shown
     })

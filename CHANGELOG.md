@@ -3,6 +3,7 @@
 ## [UNRELEASED] · 2026-12-08
 ### 🌀 Changed
 - Press a dialog's default button with Return and its Cancel button with Esc wherever the keyboard focus is, as in the system's dialogs ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
+- Use the arrow keys in dialogs as the system does: they pick the next radio button and open a focused pop-up menu, and on macOS no longer move the focus between controls ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show which control has the keyboard focus in dialog windows and on the start screen with a ring around it, on all platforms ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
 - Draw buttons on macOS as macOS does: the default button of a dialog in the accent color, and a focus ring around the button the keyboard is on ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
 
