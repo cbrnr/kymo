@@ -63,6 +63,9 @@ pub struct Windows {
     ring: Option<(Id, f64)>,
     /// Where the focus ring was drawn last frame (the middle of its stroke, once in place).
     drawn: Option<Rect>,
+    /// Whether Return or Space picked an item of an open popup or menu this frame: egui
+    /// closes one only at a click.
+    picked: bool,
 }
 
 impl Default for Windows {
@@ -76,6 +79,7 @@ impl Default for Windows {
             opener: None,
             ring: None,
             drawn: None,
+            picked: false,
         }
     }
 }
@@ -141,15 +145,27 @@ impl Windows {
             }
         }
         self.back_to_opener(ctx, clicking);
-        self.arrows_in_controls(ctx);
+        // An open popup or menu has the arrow keys: egui moves the focus through its items,
+        // and Return or Space presses the one focused.
+        let popup = egui::Popup::is_any_open(ctx);
+        self.picked = popup
+            && ctx
+                .memory(|m| m.focused())
+                .is_some_and(|id| window_of(ctx, id).is_none())
+            && ctx.input(|i| {
+                !i.modifiers.any() && (i.key_pressed(Key::Enter) || i.key_pressed(Key::Space))
+            });
+        if !popup {
+            self.arrows_in_controls(ctx);
+        }
         // The arrow keys move the focus between the controls of a dialog (a window over the
         // recording or a modal one) on Windows and Linux. Elsewhere only Tab moves it: in
         // the main window the arrows are the recording's or the start screen's list's.
         let spatial = !NATIVE_KEYS && (modal || self.active().is_some());
         if !modal {
-            self.keep_in_window(ctx, spatial);
+            self.keep_in_window(ctx, spatial && !popup);
         }
-        if !spatial && !ctx.text_edit_focused() && arrow_pressed(ctx) {
+        if !spatial && !popup && !ctx.text_edit_focused() && arrow_pressed(ctx) {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
         self.keys_for_buttons(ctx);
@@ -231,7 +247,11 @@ impl Windows {
         if egui::Popup::is_any_open(ctx) && !ctx.input(|i| i.key_pressed(Key::Escape)) {
             return;
         }
-        if ctx.memory(|m| m.focused()).is_some() || window_of(ctx, opener) != Some(self.active()) {
+        // Focus left on an item of the menu that closed counts as none.
+        let in_window = ctx
+            .memory(|m| m.focused())
+            .is_some_and(|id| window_of(ctx, id).is_some());
+        if in_window || window_of(ctx, opener) != Some(self.active()) {
             self.opener = None;
             return;
         }
@@ -245,14 +265,17 @@ impl Windows {
     /// draws the focus ring ([`Windows::paint_ring`]), in the main window only with `main`
     /// (the start screen). Call it once every control is shown.
     pub fn end_frame(&mut self, ctx: &Context, main: bool) {
-        let focused = ctx.memory(|m| m.focused());
+        if self.picked {
+            egui::Popup::close_all(ctx);
+        }
+        let in_window = ctx
+            .memory(|m| m.focused())
+            .filter(|&id| window_of(ctx, id).is_some());
         if egui::Popup::is_any_open(ctx) {
-            if let Some(id) = focused
-                && window_of(ctx, id).is_some()
-            {
-                self.opener = Some(id);
+            if in_window.is_some() {
+                self.opener = in_window;
             }
-        } else if focused.is_some() {
+        } else if in_window.is_some() {
             self.opener = None;
         }
         self.paint_ring(ctx, main);

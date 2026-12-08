@@ -12148,6 +12148,18 @@ fn arrow_keys_pick_radio_buttons_and_open_menus() {
     assert!(!egui::Popup::is_any_open(&harness.ctx));
     assert!(harness.state().settings_open());
     assert!(menu_focused(&harness));
+    // Open, the arrow keys go through its items and Return picks one.
+    let tile_cache = harness.state().settings().tile_cache_mb;
+    press(&mut harness, Key::ArrowDown);
+    for key in [Key::ArrowDown, Key::ArrowDown, Key::ArrowUp] {
+        press(&mut harness, key);
+        assert!(egui::Popup::is_any_open(&harness.ctx), "{key:?}");
+    }
+    press(&mut harness, Key::Enter);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_ne!(harness.state().settings().tile_cache_mb, tile_cache);
+    assert!(harness.state().settings_open());
+    assert!(menu_focused(&harness));
     // An item clicked: the focus is back on it too.
     press(&mut harness, Key::ArrowDown);
     harness.get_by_label("2 GB").click();
