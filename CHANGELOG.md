@@ -2,7 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-08
 ### 🌀 Changed
-- Stop Tab from moving the keyboard focus through the main window's controls while a recording is open ([#PR](https://github.com/cbrnr/kymo/pull/PR) by [Clemens Brunner](https://github.com/cbrnr)).
+- Stop Tab from moving the keyboard focus through the main window's controls while a recording is open ([#92](https://github.com/cbrnr/kymo/pull/92) by [Clemens Brunner](https://github.com/cbrnr)).
 - Press the default button of a dialog with Return and its Cancel button with Esc ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
 - Select radio buttons and open pop-up menus with the arrow keys, which move the keyboard focus only in dialogs on Windows and Linux ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show a ring around the control that has the keyboard focus in dialogs and on the start screen ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).
