@@ -852,7 +852,8 @@ impl KymoApp {
         let ctx = ui.ctx().clone();
         // Before any control is shown, so the focus moves before they read it.
         let open = self.open_overlays();
-        self.windows.begin_frame(&ctx, &open);
+        self.windows
+            .begin_frame(&ctx, &open, self.viewer().is_some());
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if focused && !self.focused {
             self.app_mode.refresh_accent();
@@ -1100,7 +1101,7 @@ impl KymoApp {
         self.update_window(&ctx);
         // Once every control is shown; in the main window only on the start screen, where
         // the keys aren't the recording's.
-        self.windows.end_frame(&ctx, self.viewer().is_none());
+        self.windows.end_frame(&ctx);
         let title = self.title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
