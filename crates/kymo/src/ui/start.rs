@@ -16,6 +16,7 @@ use eframe::egui::{
 use super::{elide_middle, text_button};
 use crate::document::home_shortened;
 use crate::recent::Recent;
+use crate::ui::focus::{self, Ring};
 use crate::ui::push_button::PushButton;
 
 /// The title without a recording.
@@ -194,7 +195,13 @@ impl StartScreen {
             }
         }
         ui.add_space(32.0);
-        let open = ui.add(PushButton::new("Open…").default_button().dialog());
+        // The default button only without a list, which takes Return itself.
+        let open = PushButton::new("Open…").dialog();
+        let open = if recent.paths().is_empty() {
+            ui.add(open.default_button())
+        } else {
+            ui.add(open)
+        };
         self.open = Some(open.id);
         if open.clicked() {
             *picked = Some(Picked::Open);
@@ -250,6 +257,7 @@ impl StartScreen {
         // clicks, which go to the rows.
         let list = ui.interact(frame.response.rect, list_id(), Sense::FOCUSABLE);
         list.widget_info(|| WidgetInfo::labeled(Role::List, true, LIST));
+        focus::ring(ui, &list, Ring::Rounded(6.0));
         frame.inner
     }
 
@@ -314,7 +322,7 @@ impl StartScreen {
 }
 
 /// The list of recent recordings, as a widget that takes the focus.
-fn list_id() -> Id {
+pub fn list_id() -> Id {
     Id::unique("kymo start screen recent")
 }
 

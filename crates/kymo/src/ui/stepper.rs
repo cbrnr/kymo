@@ -4,6 +4,7 @@
 
 use std::ops::RangeInclusive;
 
+use super::focus::{self, Ring};
 use eframe::egui::{
     self, Align2, Id, Key, Modifiers, Rect, Response, Sense, Shape, Stroke, TextEdit, Ui,
     accesskit, pos2, vec2,
@@ -79,12 +80,14 @@ pub fn stepper(
             } else {
                 format_number(*value)
             };
-            let field = ui.add(
-                TextEdit::singleline(&mut text)
-                    .id(id)
-                    .desired_width(FIELD_WIDTH)
-                    .align(Align2::RIGHT_CENTER),
-            );
+            let field = focus::control(ui, Ring::Edge, |ui| {
+                ui.add(
+                    TextEdit::singleline(&mut text)
+                        .id(id)
+                        .desired_width(FIELD_WIDTH)
+                        .align(Align2::RIGHT_CENTER),
+                )
+            });
             if field.has_focus() {
                 ui.data_mut(|d| d.insert_temp(id, text.clone()));
             } else {
@@ -168,8 +171,9 @@ pub fn parse_number(text: &str) -> Option<f64> {
 
 /// The stepper's arrows, as tall as the field: a rounded body split into an upper and a
 /// lower half, each with a chevron, darker while pressed. A press steps once; held, it
-/// repeats after [`REPEAT_DELAY`] while the pointer stays on it. Returns the steps:
-/// positive up, negative down.
+/// repeats after [`REPEAT_DELAY`] while the pointer stays on it. Left out of the keyboard's
+/// focus, as macOS's: the arrow keys step in the field. Returns the steps: positive up,
+/// negative down.
 fn arrows(ui: &mut Ui, id: Id) -> f64 {
     let height = ui.spacing().interact_size.y;
     let (rect, _) = ui.allocate_exact_size(vec2(STEPPER_WIDTH, height), Sense::hover());
@@ -193,7 +197,7 @@ fn arrows(ui: &mut Ui, id: Id) -> f64 {
         let half_id = id.with(name);
         // Dragging too: egui drops a press that only clicks once the pointer moves too far
         // for a click, and the steps go on while it is held off the arrow.
-        let response = ui.interact(half, half_id, Sense::click_and_drag());
+        let response = ui.interact(half, half_id, Sense::CLICK | Sense::DRAG);
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
         let done = ui.data(|d| d.get_temp::<i64>(half_id));

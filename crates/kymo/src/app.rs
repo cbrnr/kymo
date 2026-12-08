@@ -552,7 +552,10 @@ impl KymoApp {
                     {
                         answer = Some(Answer::Skip);
                     }
-                    if ui.add(PushButton::new("Later").dialog()).clicked() {
+                    if ui
+                        .add(PushButton::new("Later").cancel_button().dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Later);
                     }
                 });
@@ -699,6 +702,11 @@ impl KymoApp {
     /// The window that has the keyboard: one over the recording, or the main window (`None`).
     pub fn active_window(&self) -> Option<Overlay> {
         self.windows.active()
+    }
+
+    /// Where the focus ring was drawn last frame, if it was.
+    pub fn focus_ring(&self) -> Option<egui::Rect> {
+        self.windows.ring_rect()
     }
 
     fn overlay_open(&mut self, overlay: Overlay) -> &mut bool {
@@ -1090,6 +1098,9 @@ impl KymoApp {
         self.unsaved_question(&ctx);
         self.notice_window(&ctx);
         self.update_window(&ctx);
+        // Once every control is shown; in the main window only on the start screen, where
+        // the keys aren't the recording's.
+        self.windows.end_frame(&ctx, self.viewer().is_none());
         let title = self.title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -1599,7 +1610,10 @@ impl KymoApp {
                     {
                         answer = Some(Answer::Save);
                     }
-                    if ui.add(PushButton::new("Cancel").dialog()).clicked() {
+                    if ui
+                        .add(PushButton::new("Cancel").cancel_button().dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Cancel);
                     }
                     if ui.add(PushButton::new("Don't Save").dialog()).clicked() {

@@ -7140,6 +7140,87 @@ fn unsaved_changes_are_asked_about() {
     assert!(harness.state().closing());
 }
 
+/// In a dialog, Return presses the default button wherever the focus is, and Esc the Cancel
+/// button. A focused button takes Space; it takes Return only on Windows and Linux, as on
+/// macOS Return stays the default button's.
+#[test]
+fn return_and_esc_press_the_default_and_cancel_buttons() {
+    let file = without_triggers("bdf+c-small");
+    let dir = TempDir::new();
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let press = |h: &mut Harness<'_, KymoApp>, modifiers: Modifiers, key: Key| {
+        h.key_press_modifiers(modifiers, key);
+        h.run_steps(2);
+    };
+    // Edits the annotations, and asks about them with Close.
+    let ask = |h: &mut Harness<'_, KymoApp>| {
+        h.state_mut()
+            .answer_file_dialogs([Some(file.path().to_owned())]);
+        press(h, command(), Key::O);
+        ready(h);
+        press(h, command(), Key::E);
+        let (a, b) = (at_time(h, 2.0, 40.0), at_time(h, 4.0, 40.0));
+        drag(h, a, b);
+        press(h, command(), Key::W);
+        h.step();
+        assert_eq!(h.state().leaving(), Some(kymo::app::Leave::Close));
+    };
+    let edited = |h: &Harness<'_, KymoApp>| h.state().title().contains("(edited)");
+
+    // Esc: Cancel.
+    ask(&mut harness);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert_eq!(harness.state().leaving(), None);
+    assert!(edited(&harness));
+    // Return, nothing focused: Save….
+    press(&mut harness, command(), Key::W);
+    harness.step();
+    let saved = dir.path().join("saved.tsv");
+    harness
+        .state_mut()
+        .answer_file_dialogs([Some(saved.clone())]);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().title(), "Kymo");
+    assert!(saved.exists());
+
+    // Space presses the focused button.
+    ask(&mut harness);
+    harness.get_by_label("Cancel").focus();
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Space);
+    assert_eq!(harness.state().leaving(), None);
+    assert!(edited(&harness));
+
+    // Return with Don't Save focused: Save… on macOS, Don't Save elsewhere.
+    press(&mut harness, command(), Key::W);
+    harness.step();
+    harness.get_by_label("Don't Save").focus();
+    harness.run_steps(2);
+    let again = dir.path().join("again.tsv");
+    harness
+        .state_mut()
+        .answer_file_dialogs([Some(again.clone())]);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().title(), "Kymo");
+    assert_eq!(again.exists(), cfg!(target_os = "macos"));
+}
+
+/// On the start screen without recent recordings, Open… is the default button: Return
+/// presses it. With some, the list has Return, and Open… isn't the default.
+#[test]
+fn return_on_the_start_screen_opens() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = start_window(&[]);
+    harness.run_steps(3);
+    harness
+        .state_mut()
+        .answer_file_dialogs([Some(file.path().to_owned())]);
+    harness.key_press(Key::Enter);
+    ready(&mut harness);
+    assert_eq!(viewer(&harness).document().path, file.path());
+}
+
 /// The sidebar lists every type the recording has, in the sidebar's order, each in its
 /// color; the Channel Types window has a swatch for every type kymo knows, alphabetically.
 #[test]
@@ -7605,8 +7686,16 @@ fn tab_moves_between_open_and_the_recent_list() {
     for _ in 0..2 {
         press(&mut harness, Modifiers::NONE, Key::Tab);
         assert_eq!(focused(&harness), (true, false));
-        // The arrow keys move nothing while Open… has the focus.
-        press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+        // The arrow keys move nothing while Open… has the focus, the focus included.
+        for key in [
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+        ] {
+            press(&mut harness, Modifiers::NONE, key);
+            assert_eq!(focused(&harness), (true, false), "{key:?}");
+        }
         press(&mut harness, Modifiers::NONE, Key::Tab);
         assert_eq!(focused(&harness), (false, true));
     }
@@ -7811,8 +7900,10 @@ fn keyboard_focus_stays_in_its_window() {
         2,
     );
     assert_eq!(back, [ids[0], field]);
-    // From Go, up to the field; nothing further down.
+    // From Go, up to the field on Windows and Linux; nothing further down. On macOS the
+    // arrow keys leave the focus where it is, as Tab alone moves it there.
     press(&mut harness, Modifiers::NONE, Key::Tab);
+    let go = focus(&harness).unwrap().0;
     walk(
         &mut harness,
         Overlay::GoToTime,
@@ -7820,16 +7911,14 @@ fn keyboard_focus_stays_in_its_window() {
         Key::ArrowDown,
         2,
     );
-    assert_eq!(
-        walk(
-            &mut harness,
-            Overlay::GoToTime,
-            Modifiers::NONE,
-            Key::ArrowUp,
-            1
-        ),
-        [field]
+    let up = walk(
+        &mut harness,
+        Overlay::GoToTime,
+        Modifiers::NONE,
+        Key::ArrowUp,
+        1,
     );
+    assert_eq!(up, [if cfg!(target_os = "macos") { go } else { field }]);
     press(&mut harness, Modifiers::NONE, Key::Escape);
     assert!(!harness.state().go_to_open());
 
@@ -11915,49 +12004,199 @@ fn home_shortened_paths_start_with_a_tilde() {
     }
 }
 
-/// On macOS, a push button that Tab moves to gets the system's focus ring, bluish around its
-/// edge; one clicked with the mouse gets none, as clicking leaves the focus where it was.
-#[test]
-fn push_buttons_get_a_focus_ring_from_the_keyboard() {
-    use kymo::ui::push_button::{FOCUS_RING_WIDTH, NATIVE, PushButton};
-    if !NATIVE {
-        return;
-    }
-    let harness = |tab: bool| {
-        let mut harness = builder()
-            .with_size(egui::vec2(300.0, 100.0))
-            .with_theme(egui::Theme::Light)
-            .with_step_dt(0.05)
-            .with_context_setup(|ctx| kymo::ui::theme::apply(ctx, None))
-            .build_ui(|ui| {
-                ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.add(PushButton::new("Cancel").dialog());
-                });
-            });
-        harness.run_steps(2);
-        if tab {
-            harness.key_press(egui::Key::Tab);
-        } else {
-            harness.get_by_label("Cancel").click();
-        }
-        // Past the ring's zoom.
-        harness.run_steps(10);
-        let rect = harness.get_by_label("Cancel").rect();
-        let image = harness.render().unwrap();
-        let ppp = harness.ctx.pixels_per_point();
-        let y = rect.top() - FOCUS_RING_WIDTH / 2.0;
-        let [r, g, b, _] = image
-            .get_pixel((rect.center().x * ppp) as u32, (y * ppp) as u32)
-            .0;
-        (r, g, b)
+/// Runs past the focus ring's zoom.
+fn settle(harness: &mut Harness<'_, KymoApp>) {
+    harness.run_steps(12);
+}
+
+/// Whether a focus ring shows: bluish at the middle of its top edge.
+fn ring_shows(harness: &mut Harness<'_, KymoApp>) -> bool {
+    let Some(rect) = harness.state().focus_ring() else {
+        return false;
     };
-    let (r, _, b) = harness(true);
-    assert!(
-        i32::from(b) > i32::from(r) + 60,
-        "a ring after Tab: {r}, {b}"
+    let image = harness.render().unwrap();
+    let ppp = harness.ctx.pixels_per_point();
+    let [r, _, b, _] = image
+        .get_pixel((rect.center().x * ppp) as u32, (rect.top() * ppp) as u32)
+        .0;
+    i32::from(b) > i32::from(r) + 40
+}
+
+/// Every control Tab moves to in a dialog gets a focus ring, bluish around its edge; a
+/// control clicked with the mouse gets none, as clicking leaves the focus where it was. The
+/// stepper's arrows are left out: Tab goes from one number field to the next.
+#[test]
+fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(4);
+    harness.get_by_label("Restore Defaults").focus();
+    settle(&mut harness);
+    let start = harness.ctx.memory(|m| m.focused()).unwrap();
+    let mut stops = 0;
+    loop {
+        harness.key_press(Key::Tab);
+        settle(&mut harness);
+        assert!(ring_shows(&mut harness), "a ring at stop {stops}");
+        stops += 1;
+        if harness.ctx.memory(|m| m.focused()) == Some(start) {
+            break;
+        }
+        assert!(stops < 60, "Tab never came back round");
+    }
+    assert!(stops > 8, "only {stops} controls");
+
+    // From one number field straight to the next, past the arrows.
+    harness.get_by_label("Default Window").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    assert!(harness.get_by_label("Default Channels").is_focused());
+
+    // A click on a checkbox takes the focus, and the ring, away.
+    harness.get_by_label("Check at Startup").click();
+    settle(&mut harness);
+    assert_eq!(harness.state().focus_ring(), None);
+}
+
+/// The start screen shows the focus with a ring too: around the recent list, then Open….
+/// With a recording open, the main window shows none.
+#[test]
+fn the_start_screen_gets_a_focus_ring() {
+    let first = without_triggers("bdf+c-small");
+    let mut harness = start_window(&[first.path()]);
+    settle(&mut harness);
+    assert!(harness.get_by_label(start::LIST).is_focused());
+    let list = harness.state().focus_ring().expect("a ring");
+    assert!(list.contains_rect(harness.get_by_label(start::LIST).rect()));
+    assert!(ring_shows(&mut harness));
+    harness.key_press(Key::Tab);
+    settle(&mut harness);
+    assert!(harness.get_by_label("Open…").is_focused());
+    assert!(ring_shows(&mut harness));
+
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    for _ in 0..3 {
+        harness.key_press(Key::Tab);
+        settle(&mut harness);
+        assert!(harness.ctx.memory(|m| m.focused()).is_some());
+        assert_eq!(harness.state().focus_ring(), None);
+    }
+}
+
+/// In a dialog, the arrow keys pick the next radio button of a group, not past its ends, and
+/// Down opens a focused pop-up menu, its selected item focused. On macOS they move the focus
+/// from no other control.
+/// A menu closed with Esc or an item leaves the focus on it.
+#[test]
+fn arrow_keys_pick_radio_buttons_and_open_menus() {
+    use kymo::settings::Theme;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(4);
+    let press = |h: &mut Harness<'_, KymoApp>, key: Key| {
+        h.key_press(key);
+        h.run_steps(2);
+    };
+    harness.get_by_label("System").focus();
+    harness.run_steps(2);
+    for (key, theme) in [
+        (Key::ArrowRight, Theme::Light),
+        (Key::ArrowDown, Theme::Dark),
+        (Key::ArrowRight, Theme::Dark),
+        (Key::ArrowUp, Theme::Light),
+        (Key::ArrowLeft, Theme::System),
+        (Key::ArrowLeft, Theme::System),
+    ] {
+        press(&mut harness, key);
+        assert_eq!(harness.state().settings().theme, theme, "{key:?}");
+        assert!(harness.get_by_label(theme.label()).is_focused(), "{key:?}");
+    }
+
+    // A checkbox: on macOS the arrows leave the focus on it.
+    harness.get_by_label("Animate Changes").focus();
+    harness.run_steps(2);
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(
+        harness.get_by_label("Animate Changes").is_focused(),
+        cfg!(target_os = "macos")
     );
-    let (r, g, b) = harness(false);
-    assert!(r == g && g == b, "no ring after a click: {r}, {g}, {b}");
+
+    // A pop-up menu opens with Down, not Up, its selected item (Tile Cache's 256 MB) focused.
+    // On Windows and Linux, Up moves the focus to the control above instead.
+    let focus_menu = |h: &mut Harness<'_, KymoApp>| {
+        h.get_all_by_role(egui::accesskit::Role::ComboBox)
+            .next()
+            .unwrap()
+            .focus();
+        h.run_steps(2);
+    };
+    let menu_focused = |h: &Harness<'_, KymoApp>| {
+        h.get_all_by_role(egui::accesskit::Role::ComboBox)
+            .next()
+            .unwrap()
+            .is_focused()
+    };
+    focus_menu(&mut harness);
+    press(&mut harness, Key::ArrowUp);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state().settings().tile_cache_mb, 256);
+    assert_eq!(menu_focused(&harness), cfg!(target_os = "macos"));
+    focus_menu(&mut harness);
+    press(&mut harness, Key::ArrowDown);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.get_by_label("256 MB (Default)").is_focused());
+    // Esc closes it, the focus back on it, Settings still open.
+    press(&mut harness, Key::Escape);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.state().settings_open());
+    assert!(menu_focused(&harness));
+    // Opened with Space, the arrow keys go from the selected item, and Return picks one.
+    press(&mut harness, Key::Space);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.get_by_label("256 MB (Default)").is_focused());
+    for key in [Key::ArrowDown, Key::ArrowDown, Key::ArrowUp] {
+        press(&mut harness, key);
+        assert!(egui::Popup::is_any_open(&harness.ctx), "{key:?}");
+    }
+    press(&mut harness, Key::Enter);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state().settings().tile_cache_mb, 512);
+    assert!(harness.state().settings_open());
+    assert!(menu_focused(&harness));
+    // An item clicked: the focus is back on it too.
+    press(&mut harness, Key::ArrowDown);
+    harness.get_by_label("2 GB").click();
+    harness.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state().settings().tile_cache_mb, 2048);
+    assert!(menu_focused(&harness));
+}
+
+/// A window opened with its shortcut takes the focus from the main window: Tab goes round
+/// its controls, not on in the sidebar.
+#[test]
+fn a_window_opened_by_shortcut_takes_the_focus() {
+    use kymo::ui::Overlay;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    for _ in 0..3 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+    }
+    let (_, on) = focus(&harness).expect("a focused control");
+    assert_eq!(on, egui::LayerId::background());
+    harness.key_press_modifiers(command(), Key::Comma);
+    harness.run_steps(4);
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    let settings = egui::LayerId::new(egui::Order::Middle, Overlay::Settings.id());
+    assert_eq!(focus(&harness).map(|(_, on)| on), Some(settings));
 }

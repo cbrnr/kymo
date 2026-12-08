@@ -4,6 +4,7 @@
 
 use eframe::egui::{self, Color32, Response, Stroke, Ui, Widget, WidgetText, vec2};
 
+use super::focus::{self, Ring};
 use super::theme::{self, contrasting, mix};
 
 /// Whether push buttons look as macOS's do.
@@ -19,11 +20,13 @@ pub const DIALOG_WIDTH: f32 = 80.0;
 /// is darkened until it has this much, but macOS's blue keeps its own shade.
 pub const DEFAULT_TEXT_CONTRAST: f32 = 3.0;
 
-/// A push button: [`PushButton::default_button`] for the default one, [`PushButton::dialog`] for one
-/// in a dialog's row of buttons. Add it disabled with [`Ui::add_enabled`].
+/// A push button: [`PushButton::default_button`] for the default one,
+/// [`PushButton::cancel_button`] for the one Esc presses, [`PushButton::dialog`] for one in
+/// a dialog's row of buttons. Add it disabled with [`Ui::add_enabled`].
 pub struct PushButton {
     text: WidgetText,
     default: bool,
+    cancel: bool,
     dialog: bool,
 }
 
@@ -32,14 +35,21 @@ impl PushButton {
         Self {
             text: text.into(),
             default: false,
+            cancel: false,
             dialog: false,
         }
     }
 
-    /// The default button, the one Return presses: in the accent color on macOS while
-    /// enabled.
+    /// The default button, the one Return (or Enter) presses wherever the focus is in its
+    /// window: in the accent color on macOS while enabled.
     pub fn default_button(mut self) -> Self {
         self.default = true;
+        self
+    }
+
+    /// The Cancel button, the one Esc (and ⌘. on macOS) presses in its window.
+    pub fn cancel_button(mut self) -> Self {
+        self.cancel = true;
         self
     }
 
@@ -55,8 +65,17 @@ impl PushButton {
 
 impl Widget for PushButton {
     fn ui(self, ui: &mut Ui) -> Response {
+        let (default, cancel) = (self.default, self.cancel);
+        let mut response = self.show(ui);
+        focus::push_button_keys(ui, &mut response, default, cancel);
+        response
+    }
+}
+
+impl PushButton {
+    fn show(self, ui: &mut Ui) -> Response {
         if !NATIVE {
-            return ui.add(egui::Button::new(self.text));
+            return focus::control(ui, Ring::Edge, |ui| ui.add(egui::Button::new(self.text)));
         }
         let accent = theme::accent(ui.ctx());
         let colors = colors(ui.visuals(), accent, self.default && ui.is_enabled());
@@ -68,7 +87,7 @@ impl Widget for PushButton {
         let response = ui
             .scope(|ui| {
                 // The id the button takes: a button with the keyboard's focus is drawn as
-                // pressed by egui, but on macOS keeps its fill and gets a ring.
+                // pressed by egui, but on macOS keeps its fill, its ring showing the focus.
                 let id = ui.next_auto_id();
                 let ctx = ui.ctx().clone();
                 let pressed = ctx
@@ -101,50 +120,9 @@ impl Widget for PushButton {
                 response
             })
             .inner;
-        focus_ring(ui, &response, radius, accent);
+        focus::ring(ui, &response, Ring::Rounded(radius));
         response
     }
-}
-
-/// The width of the ring around a control with the keyboard's focus, outside its edge, as
-/// macOS's.
-pub const FOCUS_RING_WIDTH: f32 = 3.0;
-
-/// How long the focus ring takes to zoom in, in seconds.
-pub const FOCUS_RING_TIME: f32 = 0.15;
-
-/// How far outside its place the focus ring starts as it zooms in.
-const FOCUS_RING_ZOOM: f32 = 24.0;
-
-/// The ring macOS draws around a control with the keyboard's focus, `response`'s with corners
-/// of `radius`: [`FOCUS_RING_WIDTH`] wide outside its edge, in `accent` at half opacity. As
-/// macOS's, it zooms in, from a larger ring fading in, when the control gains focus, and is
-/// gone at once when it loses it.
-pub fn focus_ring(ui: &Ui, response: &Response, radius: f32, accent: Color32) {
-    let id = response.id.with("kymo focus ring");
-    let ctx = ui.ctx();
-    if !response.has_focus() {
-        ctx.data_mut(|d| d.remove_temp::<f64>(id));
-        return;
-    }
-    let now = ctx.input(|i| i.time);
-    let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
-    let t = ((now - since) as f32 / FOCUS_RING_TIME).clamp(0.0, 1.0);
-    if t < 1.0 {
-        ctx.request_repaint();
-    }
-    // Eased out: fast at first, settling into place.
-    let eased = 1.0 - (1.0 - t).powi(3);
-    let grow = FOCUS_RING_WIDTH / 2.0 + FOCUS_RING_ZOOM * (1.0 - eased);
-    let rect = response.rect.expand(grow);
-    let color = accent.gamma_multiply(0.5 * eased);
-    let corners = egui::CornerRadius::from(radius + grow);
-    ui.painter().rect_stroke(
-        rect,
-        corners,
-        Stroke::new(FOCUS_RING_WIDTH, color),
-        egui::StrokeKind::Middle,
-    );
 }
 
 /// A push button's colors on macOS.

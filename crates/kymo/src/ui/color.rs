@@ -5,6 +5,7 @@ use eframe::egui::{
     Color32, CursorIcon, Popup, PopupCloseBehavior, Response, Sense, Stroke, Ui, Vec2,
 };
 
+use super::focus::{self, Ring};
 use super::push_button::PushButton;
 
 /// What the user did with a [`swatch`].
@@ -54,6 +55,7 @@ pub fn swatch_button(ui: &mut Ui, label: &str, color: Color32, size: Vec2) -> Re
     };
     ui.painter()
         .rect(rect, 2.0, color, stroke, eframe::egui::StrokeKind::Outside);
+    focus::ring(ui, &response, Ring::Rounded(2.0));
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 

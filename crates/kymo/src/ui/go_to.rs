@@ -7,6 +7,7 @@ use eframe::egui::{self, Key, TextEdit};
 use super::axis::{Unreadable, WallClock, parse_time};
 use super::{Overlay, OverlayWindow, window_title};
 use crate::action::Action;
+use crate::ui::focus::{self, Ring};
 use crate::ui::push_button::PushButton;
 
 /// What the window's field holds between frames.
@@ -96,10 +97,12 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
                 ),
             };
             ui.label(label);
-            let output = TextEdit::singleline(&mut field.text)
-                .hint_text(examples)
-                .desired_width(f32::INFINITY)
-                .show(ui);
+            let output = focus::control(ui, Ring::Edge, |ui| {
+                TextEdit::singleline(&mut field.text)
+                    .hint_text(examples)
+                    .desired_width(f32::INFINITY)
+                    .show(ui)
+            });
             let response = output.response;
             if field.focus {
                 field.focus = false;
@@ -113,9 +116,8 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
             if response.changed() {
                 field.invalid = None;
             }
-            let (enter, escape) =
-                ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-            close = response.lost_focus() && escape;
+            // Return goes to Go, the default button, wherever the focus is.
+            close = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
             ui.add(super::hint(description));
             if let Some(invalid) = field.invalid {
                 let color = ui.visuals().error_fg_color;
@@ -136,7 +138,7 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
                 })
                 .inner
                 .clicked();
-            if go || response.lost_focus() && enter {
+            if go {
                 match field.time() {
                     Ok(t) => asked = Some(t),
                     Err(invalid) => {

@@ -13,6 +13,7 @@ use crate::document::plural;
 
 use crate::types::{TypeSet, TypeSettings};
 use crate::ui::color::{Choice, picker, swatch, swatch_button};
+use crate::ui::focus::{self, Ring};
 use crate::ui::menus::check_item;
 use crate::ui::palette::type_color;
 use crate::ui::push_button::PushButton;
@@ -69,6 +70,7 @@ pub enum Dots {
 pub fn dots_button(ui: &mut Ui, label: String, hover: String, dots: Dots, height: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(height), Sense::click());
     label_for(ui, &response, label);
+    focus::ring(ui, &response, Ring::Rounded(3.0));
     let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
     let visuals = ui.visuals();
     let color = if response.hovered() || response.is_pointer_button_down_on() || open {
@@ -533,11 +535,13 @@ pub fn channel_types_window(
                     .x,
         )
         .show_overlay(ctx, Overlay::ChannelTypes, open, |ui| {
-            let field = ui.add(
-                TextEdit::singleline(filter)
-                    .hint_text("Filter")
-                    .desired_width(columns.total()),
-            );
+            let field = focus::control(ui, Ring::Edge, |ui| {
+                ui.add(
+                    TextEdit::singleline(filter)
+                        .hint_text("Filter")
+                        .desired_width(columns.total()),
+                )
+            });
             label_for(ui, &field, "Filter Channel Types".to_owned());
             ui.add_space(6.0);
             let shown: Vec<&ChannelKind> = listed.iter().filter(|k| matches(k, filter)).collect();
@@ -690,7 +694,9 @@ fn type_row(
             (&mut own_scale, columns.own_scale, own_scale_label(kind)),
         ] {
             fixed(ui, width, Align::Center, &mut |ui| {
-                let response = ui.add(Checkbox::without_text(flag));
+                let response = focus::control(ui, Ring::Checkbox, |ui| {
+                    ui.add(Checkbox::without_text(flag))
+                });
                 label_for(ui, &response, label.clone());
             });
         }
