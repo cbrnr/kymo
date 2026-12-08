@@ -12089,7 +12089,8 @@ fn the_start_screen_gets_a_focus_ring() {
 }
 
 /// In a dialog, the arrow keys pick the next radio button of a group, not past its ends, and
-/// Up or Down open a focused pop-up menu. On macOS they move the focus from no other control.
+/// Down opens a focused pop-up menu, its selected item focused. On macOS they move the focus
+/// from no other control.
 /// A menu closed with Esc or an item leaves the focus on it.
 #[test]
 fn arrow_keys_pick_radio_buttons_and_open_menus() {
@@ -12127,16 +12128,19 @@ fn arrow_keys_pick_radio_buttons_and_open_menus() {
         cfg!(target_os = "macos")
     );
 
-    // A pop-up menu opens with Down.
+    // A pop-up menu opens with Down, not Up, its selected item (Tile Cache's 256 MB) focused.
     harness
         .get_all_by_role(egui::accesskit::Role::ComboBox)
         .next()
         .unwrap()
         .focus();
     harness.run_steps(2);
+    press(&mut harness, Key::ArrowUp);
     assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state().settings().tile_cache_mb, 256);
     press(&mut harness, Key::ArrowDown);
     assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.get_by_label("256 MB (Default)").is_focused());
     // Esc closes it, the focus back on it, Settings still open.
     let menu_focused = |h: &Harness<'_, KymoApp>| {
         h.get_all_by_role(egui::accesskit::Role::ComboBox)
@@ -12148,16 +12152,17 @@ fn arrow_keys_pick_radio_buttons_and_open_menus() {
     assert!(!egui::Popup::is_any_open(&harness.ctx));
     assert!(harness.state().settings_open());
     assert!(menu_focused(&harness));
-    // Open, the arrow keys go through its items and Return picks one.
-    let tile_cache = harness.state().settings().tile_cache_mb;
-    press(&mut harness, Key::ArrowDown);
+    // Opened with Space, the arrow keys go from the selected item, and Return picks one.
+    press(&mut harness, Key::Space);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.get_by_label("256 MB (Default)").is_focused());
     for key in [Key::ArrowDown, Key::ArrowDown, Key::ArrowUp] {
         press(&mut harness, key);
         assert!(egui::Popup::is_any_open(&harness.ctx), "{key:?}");
     }
     press(&mut harness, Key::Enter);
     assert!(!egui::Popup::is_any_open(&harness.ctx));
-    assert_ne!(harness.state().settings().tile_cache_mb, tile_cache);
+    assert_eq!(harness.state().settings().tile_cache_mb, 512);
     assert!(harness.state().settings_open());
     assert!(menu_focused(&harness));
     // An item clicked: the focus is back on it too.

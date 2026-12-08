@@ -302,13 +302,15 @@ fn limit_menu(
         egui::ComboBox::from_id_salt(label)
             .selected_text(text(*mb))
             .show_ui(ui, |ui| {
+                let current = *mb;
                 for &o in offered {
                     let shown = if o == default {
                         format!("{} (Default)", text(o))
                     } else {
                         text(o)
                     };
-                    ui.selectable_value(mb, o, shown);
+                    let item = ui.selectable_value(mb, o, shown);
+                    focus::menu_item(&item, o == current);
                 }
             })
     })

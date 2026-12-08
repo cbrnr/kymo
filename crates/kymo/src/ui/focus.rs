@@ -24,7 +24,8 @@
 //! Return and Enter press the active window's default button wherever the focus is, and Esc
 //! its Cancel button ([`push_button_keys`]). On macOS a focused control takes Space but not
 //! Return; on Windows and Linux a focused push button takes Return too. The arrow keys pick
-//! the next radio button of a group, and Up and Down open a focused pop-up menu. Only on
+//! the next radio button of a group, and Down opens a focused pop-up menu, its selected
+//! item focused ([`menu_item`]). Only on
 //! Windows and Linux do they also move the focus between a dialog's controls.
 
 use std::collections::{HashMap, HashSet};
@@ -155,7 +156,10 @@ impl Windows {
             && ctx.input(|i| {
                 !i.modifiers.any() && (i.key_pressed(Key::Enter) || i.key_pressed(Key::Space))
             });
-        if !popup {
+        if popup {
+            // Until the selected item of a menu opened by key has taken the focus.
+        } else {
+            set_opened_by_key(ctx, false);
             self.arrows_in_controls(ctx);
         }
         // The arrow keys move the focus between the controls of a dialog (a window over the
@@ -173,8 +177,9 @@ impl Windows {
 
     /// Gives this frame's arrow keys to the focused control that takes them: a radio button
     /// picks the one before (Up, Left) or after it (Down, Right) in its group, and a pop-up
-    /// menu opens with Up or Down. egui would move the focus with them instead.
-    fn arrows_in_controls(&self, ctx: &Context) {
+    /// menu opens with Down (egui opens it with Space), its selected item then taking the
+    /// focus. egui would move the focus with the arrows instead.
+    fn arrows_in_controls(&mut self, ctx: &Context) {
         let Some(focused) = ctx.memory(|m| m.focused()) else {
             return;
         };
@@ -190,8 +195,14 @@ impl Windows {
                     let radios = controls.radios.iter().filter(|(g, _)| g == group);
                     radios.map(|(_, id)| *id).collect()
                 });
-        if group.is_none() && !controls.menus.contains(&focused) {
-            return;
+        if group.is_none() {
+            if !controls.menus.contains(&focused) {
+                return;
+            }
+            let space = ctx.input(|i| i.key_pressed(Key::Space) && !i.modifiers.any());
+            set_opened_by_key(ctx, space);
+            // The focus goes to its item; it comes back here as the menu closes.
+            self.opener = Some(focused);
         }
         let mut steps = 0_i32;
         ctx.input_mut(|i| {
@@ -201,8 +212,8 @@ impl Windows {
                 (Key::ArrowDown, 1),
                 (Key::ArrowRight, 1),
             ] {
-                let vertical = matches!(key, Key::ArrowUp | Key::ArrowDown);
-                if (group.is_some() || vertical) && i.consume_key(egui::Modifiers::NONE, key) {
+                let takes = group.is_some() || key == Key::ArrowDown;
+                if takes && i.consume_key(egui::Modifiers::NONE, key) {
                     steps += step;
                 }
             }
@@ -222,7 +233,10 @@ impl Windows {
                 ctx.memory_mut(|m| m.request_focus(to));
                 to
             }
-            None => focused,
+            None => {
+                set_opened_by_key(ctx, true);
+                focused
+            }
         };
         // Pressed as a screen reader presses it: the radio button is picked, the menu opens.
         ctx.input_mut(|i| {
@@ -518,6 +532,25 @@ pub fn menu<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> InnerResponse<R>) -> In
         c.menus.insert(id);
     });
     shown
+}
+
+/// Whether the keys opened a pop-up menu whose selected item hasn't taken the focus yet.
+fn opened_by_key_id() -> Id {
+    Id::unique("kymo menu opened by key")
+}
+
+fn set_opened_by_key(ctx: &Context, opened: bool) {
+    ctx.data_mut(|d| d.insert_temp(opened_by_key_id(), opened));
+}
+
+/// Shows an item of a pop-up menu ([`menu`]) with `response`, `selected` if it is the menu's
+/// value: it takes the focus as the keys open the menu, so the arrow keys go on from it.
+pub fn menu_item(response: &Response, selected: bool) {
+    let ctx = &response.ctx;
+    if selected && ctx.data(|d| d.get_temp::<bool>(opened_by_key_id())) == Some(true) {
+        set_opened_by_key(ctx, false);
+        response.request_focus();
+    }
 }
 
 /// The button the keys pressed this frame, and in which pass.
