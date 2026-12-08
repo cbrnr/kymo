@@ -2,10 +2,11 @@
 
 ## [UNRELEASED] · 2026-12-08
 ### 🌀 Changed
-- Show which control has the keyboard focus in dialog windows with a ring around it, on all platforms ([#XX](https://github.com/cbrnr/kymo/pull/XX) by [Clemens Brunner](https://github.com/cbrnr)).
+- Show which control has the keyboard focus in dialog windows and on the start screen with a ring around it, on all platforms ([#XX](https://github.com/cbrnr/kymo/pull/XX) by [Clemens Brunner](https://github.com/cbrnr)).
 - Draw buttons on macOS as macOS does: the default button of a dialog in the accent color, and a focus ring around the button the keyboard is on ([#85](https://github.com/cbrnr/kymo/pull/85) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Move the keyboard focus into a window opened with its shortcut, such as Settings with ⌘, (Ctrl+,), instead of leaving it in the sidebar ([#XX](https://github.com/cbrnr/kymo/pull/XX) by [Clemens Brunner](https://github.com/cbrnr)).
 - Give the keyboard to the active window, as native apps do: Tab and the arrow keys stay in it, Esc closes only it, and the traces no longer move with keys meant for Settings or another open window ([#86](https://github.com/cbrnr/kymo/pull/86) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show which toolbar buttons are on (Edit Annotations, Minimap) in light mode as well ([#84](https://github.com/cbrnr/kymo/pull/84) by [Clemens Brunner](https://github.com/cbrnr)).
 

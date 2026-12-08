@@ -16,6 +16,7 @@ use eframe::egui::{
 use super::{elide_middle, text_button};
 use crate::document::home_shortened;
 use crate::recent::Recent;
+use crate::ui::focus::{self, Ring};
 use crate::ui::push_button::PushButton;
 
 /// The title without a recording.
@@ -250,6 +251,7 @@ impl StartScreen {
         // clicks, which go to the rows.
         let list = ui.interact(frame.response.rect, list_id(), Sense::FOCUSABLE);
         list.widget_info(|| WidgetInfo::labeled(Role::List, true, LIST));
+        focus::ring(ui, &list, Ring::Rounded(6.0));
         frame.inner
     }
 

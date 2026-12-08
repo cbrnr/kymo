@@ -1090,8 +1090,9 @@ impl KymoApp {
         self.unsaved_question(&ctx);
         self.notice_window(&ctx);
         self.update_window(&ctx);
-        // Once every control is shown.
-        crate::ui::focus::paint_ring(&ctx);
+        // Once every control is shown; in the main window only on the start screen, where
+        // the keys aren't the recording's.
+        crate::ui::focus::paint_ring(&ctx, self.viewer().is_none());
         let title = self.title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

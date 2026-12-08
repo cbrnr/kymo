@@ -11915,31 +11915,34 @@ fn home_shortened_paths_start_with_a_tilde() {
     }
 }
 
+/// Runs past the focus ring's zoom.
+fn settle(harness: &mut Harness<'_, KymoApp>) {
+    harness.run_steps(12);
+}
+
+/// Whether a focus ring shows: bluish at the middle of its top edge.
+fn ring_shows(harness: &mut Harness<'_, KymoApp>) -> bool {
+    let Some(rect) = kymo::ui::focus::ring_rect(&harness.ctx) else {
+        return false;
+    };
+    let image = harness.render().unwrap();
+    let ppp = harness.ctx.pixels_per_point();
+    let [r, _, b, _] = image
+        .get_pixel((rect.center().x * ppp) as u32, (rect.top() * ppp) as u32)
+        .0;
+    i32::from(b) > i32::from(r) + 40
+}
+
 /// Every control Tab moves to in a dialog gets a focus ring, bluish around its edge; a
 /// control clicked with the mouse gets none, as clicking leaves the focus where it was. The
 /// stepper's arrows are left out: Tab goes from one number field to the next.
 #[test]
 fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
-    use kymo::ui::focus::ring_rect;
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
     choose(&mut harness, "Edit", "Settings");
     harness.run_steps(4);
-    // Past the ring's zoom.
-    let settle = |h: &mut Harness<'_, KymoApp>| {
-        h.run_steps(12);
-    };
-    // The ring's color at the middle of its top edge.
-    let ring_color = |h: &mut Harness<'_, KymoApp>| {
-        let rect = ring_rect(&h.ctx).expect("a ring");
-        let image = h.render().unwrap();
-        let ppp = h.ctx.pixels_per_point();
-        let [r, g, b, _] = image
-            .get_pixel((rect.center().x * ppp) as u32, (rect.top() * ppp) as u32)
-            .0;
-        (r, g, b)
-    };
     harness.get_by_label("Restore Defaults").focus();
     settle(&mut harness);
     let start = harness.ctx.memory(|m| m.focused()).unwrap();
@@ -11947,11 +11950,7 @@ fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
     loop {
         harness.key_press(Key::Tab);
         settle(&mut harness);
-        let (r, _, b) = ring_color(&mut harness);
-        assert!(
-            i32::from(b) > i32::from(r) + 40,
-            "a ring at stop {stops}: {r}, {b}"
-        );
+        assert!(ring_shows(&mut harness), "a ring at stop {stops}");
         stops += 1;
         if harness.ctx.memory(|m| m.focused()) == Some(start) {
             break;
@@ -11970,5 +11969,54 @@ fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
     // A click on a checkbox takes the focus, and the ring, away.
     harness.get_by_label("Check at Startup").click();
     settle(&mut harness);
-    assert_eq!(ring_rect(&harness.ctx), None);
+    assert_eq!(kymo::ui::focus::ring_rect(&harness.ctx), None);
+}
+
+/// The start screen shows the focus with a ring too: around the recent list, then Open….
+/// With a recording open, the main window shows none.
+#[test]
+fn the_start_screen_gets_a_focus_ring() {
+    let first = without_triggers("bdf+c-small");
+    let mut harness = start_window(&[first.path()]);
+    settle(&mut harness);
+    assert!(harness.get_by_label(start::LIST).is_focused());
+    let list = kymo::ui::focus::ring_rect(&harness.ctx).expect("a ring");
+    assert!(list.contains_rect(harness.get_by_label(start::LIST).rect()));
+    assert!(ring_shows(&mut harness));
+    harness.key_press(Key::Tab);
+    settle(&mut harness);
+    assert!(harness.get_by_label("Open…").is_focused());
+    assert!(ring_shows(&mut harness));
+
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    for _ in 0..3 {
+        harness.key_press(Key::Tab);
+        settle(&mut harness);
+        assert!(harness.ctx.memory(|m| m.focused()).is_some());
+        assert_eq!(kymo::ui::focus::ring_rect(&harness.ctx), None);
+    }
+}
+
+/// A window opened with its shortcut takes the focus from the main window: Tab goes round
+/// its controls, not on in the sidebar.
+#[test]
+fn a_window_opened_by_shortcut_takes_the_focus() {
+    use kymo::ui::Overlay;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    for _ in 0..3 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+    }
+    let (_, on) = focus(&harness).expect("a focused control");
+    assert_eq!(on, egui::LayerId::background());
+    harness.key_press_modifiers(command(), Key::Comma);
+    harness.run_steps(4);
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    let settings = egui::LayerId::new(egui::Order::Middle, Overlay::Settings.id());
+    assert_eq!(focus(&harness).map(|(_, on)| on), Some(settings));
 }

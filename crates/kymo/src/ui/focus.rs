@@ -17,8 +17,8 @@
 //! In the main window, the arrow keys are left to egui, which knows the controls that keep
 //! them (the start screen's list).
 //!
-//! In a window over the recording or a modal dialog, the control with the focus shows it
-//! with a ring around it, as macOS draws it ([`paint_ring`]). Each control says what shape
+//! In a window over the recording, a modal dialog or the start screen, the control with the
+//! focus shows it with a ring around it, as macOS draws it ([`paint_ring`]). Each control says what shape
 //! its ring has as it is shown ([`control`], [`ring`]).
 
 use std::collections::HashMap;
@@ -46,6 +46,9 @@ pub struct Windows {
     /// The control to give back to the window a press made active, once the click is over:
     /// egui takes the focus from a control at a click beside it.
     restore: Option<(Window, Id)>,
+    /// The window active as the last frame began: one made active during a frame (opened
+    /// by a shortcut, or chosen again from a menu) gets the focus as the next one begins.
+    began: Window,
 }
 
 impl Default for Windows {
@@ -55,6 +58,7 @@ impl Default for Windows {
             open: Vec::new(),
             focus: HashMap::new(),
             restore: None,
+            began: None,
         }
     }
 }
@@ -78,7 +82,7 @@ impl Windows {
     /// arrow keys round the active window's controls. Call it at the start of the frame,
     /// before any control is shown.
     pub fn begin_frame(&mut self, ctx: &Context, open: &[Overlay]) {
-        let before = self.active();
+        let before = self.began;
         self.recent.retain(|w| w.is_none_or(|o| open.contains(&o)));
         self.focus
             .retain(|w, _| w.is_none_or(|o| open.contains(&o)));
@@ -102,6 +106,7 @@ impl Windows {
             }
         }
         let after = self.active();
+        self.began = after;
         let pressing = matches!(pressed, Some(Some(_)));
         if after != before {
             // After a press, once its click is over (below).
@@ -313,15 +318,20 @@ fn since_id() -> Id {
     Id::unique("kymo focus ring since")
 }
 
-/// Where the focused control's ring goes, if it has one: in a window over the recording or
-/// the modal dialog on top. A control that didn't say gets one around its edge, rounded as
-/// egui's controls are.
-fn place(ctx: &Context) -> Option<(Id, LayerId, Place)> {
+/// Where the focused control's ring goes, if it has one: in a window over the recording,
+/// the modal dialog on top, or with `main`, the main window. A control that didn't say gets
+/// one around its edge, rounded as egui's controls are.
+fn place(ctx: &Context, main: bool) -> Option<(Id, LayerId, Place)> {
     let id = ctx.memory(|m| m.focused())?;
     let response = ctx.read_response(id)?;
     let layer = response.layer_id;
     let modal = ctx.memory(|m| m.top_modal_layer());
-    if !matches!(window_of_layer(layer), Some(Some(_))) && modal != Some(layer) {
+    let shown = match window_of_layer(layer) {
+        Some(Some(_)) => true,
+        Some(None) => main,
+        None => false,
+    };
+    if !shown && modal != Some(layer) {
         return None;
     }
     let pass = ctx.cumulative_pass_nr();
@@ -346,20 +356,33 @@ fn place(ctx: &Context) -> Option<(Id, LayerId, Place)> {
     Some((id, layer, place))
 }
 
-/// The rectangle the focus ring of the control with the focus is drawn on (the middle of
-/// its stroke, once in place), if that control has one (see [`paint_ring`]).
+/// The rectangle the focus ring was drawn on last frame (the middle of its stroke, once in
+/// place), if one was (see [`paint_ring`]).
 pub fn ring_rect(ctx: &Context) -> Option<Rect> {
-    let (_, _, place) = place(ctx)?;
-    Some(place.rect.expand(RING_WIDTH / 2.0))
+    ctx.data(|d| d.get_temp::<Option<Rect>>(drawn_id()))
+        .flatten()
+}
+
+/// Where [`paint_ring`] drew the ring.
+fn drawn_id() -> Id {
+    Id::unique("kymo focus ring drawn")
 }
 
 /// Draws the ring around the control with the focus, if it is in a window over the
-/// recording or a modal dialog, as macOS draws it: [`RING_WIDTH`] wide outside its edge, in
+/// recording, a modal dialog, or with `main` (the start screen), the main window, as macOS
+/// draws it: [`RING_WIDTH`] wide outside its edge, in
 /// the accent color at half opacity. On macOS, it zooms in, from a larger ring fading in,
 /// when the control gains focus. Call it at the end of the frame, once every control is
 /// shown.
-pub fn paint_ring(ctx: &Context) {
-    let Some((id, layer, place)) = place(ctx) else {
+pub fn paint_ring(ctx: &Context, main: bool) {
+    let found = place(ctx, main);
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            drawn_id(),
+            found.map(|(_, _, p)| p.rect.expand(RING_WIDTH / 2.0)),
+        );
+    });
+    let Some((id, layer, place)) = found else {
         ctx.data_mut(|d| d.remove::<(Id, f64)>(since_id()));
         return;
     };
