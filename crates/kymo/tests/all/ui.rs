@@ -7686,8 +7686,16 @@ fn tab_moves_between_open_and_the_recent_list() {
     for _ in 0..2 {
         press(&mut harness, Modifiers::NONE, Key::Tab);
         assert_eq!(focused(&harness), (true, false));
-        // The arrow keys move nothing while Open… has the focus.
-        press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+        // The arrow keys move nothing while Open… has the focus, the focus included.
+        for key in [
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+        ] {
+            press(&mut harness, Modifiers::NONE, key);
+            assert_eq!(focused(&harness), (true, false), "{key:?}");
+        }
         press(&mut harness, Modifiers::NONE, Key::Tab);
         assert_eq!(focused(&harness), (false, true));
     }

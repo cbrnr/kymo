@@ -14,8 +14,8 @@
 //! to a modal dialog, which also keeps clicks from what is behind it), so [`Windows`] moves
 //! the focus instead. The controls of a window's title bar (its close button, and egui's
 //! title bar itself, which takes clicks) are left out, as the system leaves out its own.
-//! In the main window, the arrow keys are left to egui, which knows the controls that keep
-//! them (the start screen's list).
+//! In the main window, the arrow keys never move the focus: they are the recording's, or the
+//! start screen's list's.
 //!
 //! In a window over the recording, a modal dialog or the start screen, the control with the
 //! focus shows it with a ring around it, as macOS draws it ([`paint_ring`]). Each control says what shape
@@ -135,10 +135,13 @@ impl Windows {
         if !modal {
             self.keep_in_window(ctx);
         }
-        // On macOS, Tab alone moves the focus between controls, in a window over the
-        // recording or a dialog; the arrow keys stay the focused control's.
+        // Tab alone moves the focus between controls in the main window (the start screen:
+        // from Open… the arrows would go down into the list, which keeps them), and on
+        // macOS in a window over the recording or a dialog too; the arrow keys stay the
+        // focused control's.
         let window = modal || self.active().is_some();
-        if NATIVE_KEYS && window && !ctx.text_edit_focused() && arrow_pressed(ctx) {
+        let tab_only = !window || NATIVE_KEYS;
+        if tab_only && !ctx.text_edit_focused() && arrow_pressed(ctx) {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
         self.keys_for_buttons(ctx);
