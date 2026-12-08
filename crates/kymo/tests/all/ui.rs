@@ -12090,6 +12090,7 @@ fn the_start_screen_gets_a_focus_ring() {
 
 /// In a dialog, the arrow keys pick the next radio button of a group, not past its ends, and
 /// Up or Down open a focused pop-up menu. On macOS they move the focus from no other control.
+/// A menu closed with Esc or an item leaves the focus on it.
 #[test]
 fn arrow_keys_pick_radio_buttons_and_open_menus() {
     use kymo::settings::Theme;
@@ -12136,6 +12137,24 @@ fn arrow_keys_pick_radio_buttons_and_open_menus() {
     assert!(!egui::Popup::is_any_open(&harness.ctx));
     press(&mut harness, Key::ArrowDown);
     assert!(egui::Popup::is_any_open(&harness.ctx));
+    // Esc closes it, the focus back on it, Settings still open.
+    let menu_focused = |h: &Harness<'_, KymoApp>| {
+        h.get_all_by_role(egui::accesskit::Role::ComboBox)
+            .next()
+            .unwrap()
+            .is_focused()
+    };
+    press(&mut harness, Key::Escape);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.state().settings_open());
+    assert!(menu_focused(&harness));
+    // An item clicked: the focus is back on it too.
+    press(&mut harness, Key::ArrowDown);
+    harness.get_by_label("2 GB").click();
+    harness.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state().settings().tile_cache_mb, 2048);
+    assert!(menu_focused(&harness));
 }
 
 /// A window opened with its shortcut takes the focus from the main window: Tab goes round

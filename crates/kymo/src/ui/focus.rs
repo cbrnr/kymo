@@ -18,7 +18,7 @@
 //! start screen's list's.
 //!
 //! In a window over the recording, a modal dialog or the start screen, the control with the
-//! focus shows it with a ring around it, as macOS draws it ([`paint_ring`]). Each control says what shape
+//! focus shows it with a ring around it, as macOS draws it ([`Windows::end_frame`]). Each control says what shape
 //! its ring has as it is shown ([`control`], [`ring`]).
 //!
 //! Return and Enter press the active window's default button, wherever the focus is, and
@@ -57,6 +57,10 @@ pub struct Windows {
     /// The window active as the last frame began: one made active during a frame (opened
     /// by a shortcut, or chosen again from a menu) gets the focus as the next one begins.
     began: Window,
+    /// The control that had the focus as a popup or menu opened from it, while it is open
+    /// and until the focus is back: egui drops the focus at Esc, which closes the menu, and
+    /// at a click on its item.
+    opener: Option<Id>,
 }
 
 impl Default for Windows {
@@ -67,6 +71,7 @@ impl Default for Windows {
             focus: HashMap::new(),
             restore: None,
             began: None,
+            opener: None,
         }
     }
 }
@@ -131,6 +136,7 @@ impl Windows {
                 ctx.memory_mut(|m| m.request_focus(id));
             }
         }
+        self.back_to_opener(ctx, clicking);
         self.arrows_in_controls(ctx);
         if !modal {
             self.keep_in_window(ctx);
@@ -215,6 +221,43 @@ impl Windows {
                 },
             ));
         });
+    }
+
+    /// Gives the focus back to the control a popup or menu opened from, once it closed
+    /// and nothing has it (Esc, or a click on an item), as the system does: Tab goes on
+    /// from there. Only in the active window, and once a click is over.
+    fn back_to_opener(&mut self, ctx: &Context, clicking: bool) {
+        let Some(opener) = self.opener else {
+            return;
+        };
+        if egui::Popup::is_any_open(ctx) && !ctx.input(|i| i.key_pressed(Key::Escape)) {
+            return;
+        }
+        if ctx.memory(|m| m.focused()).is_some() || window_of(ctx, opener) != Some(self.active()) {
+            self.opener = None;
+            return;
+        }
+        if !clicking {
+            ctx.memory_mut(|m| m.request_focus(opener));
+            self.opener = None;
+        }
+    }
+
+    /// Follows the focus at the end of the frame, for a popup or menu that opened, and
+    /// draws the focus ring ([`paint_ring`]), in the main window with `main` (the start
+    /// screen). Call it once every control is shown.
+    pub fn end_frame(&mut self, ctx: &Context, main: bool) {
+        let focused = ctx.memory(|m| m.focused());
+        if egui::Popup::is_any_open(ctx) {
+            if let Some(id) = focused
+                && window_of(ctx, id).is_some()
+            {
+                self.opener = Some(id);
+            }
+        } else if focused.is_some() {
+            self.opener = None;
+        }
+        paint_ring(ctx, main);
     }
 
     /// The layer of the window that has the keys: the modal dialog on top, or else the
@@ -607,7 +650,7 @@ fn place(ctx: &Context, main: bool) -> Option<(Id, LayerId, Place)> {
 }
 
 /// The rectangle the focus ring was drawn on last frame (the middle of its stroke, once in
-/// place), if one was (see [`paint_ring`]).
+/// place), if one was (see [`Windows::end_frame`]).
 pub fn ring_rect(ctx: &Context) -> Option<Rect> {
     ctx.data(|d| d.get_temp::<Option<Rect>>(drawn_id()))
         .flatten()
@@ -624,7 +667,7 @@ fn drawn_id() -> Id {
 /// the accent color at half opacity. On macOS, it zooms in, from a larger ring fading in,
 /// when the control gains focus. Call it at the end of the frame, once every control is
 /// shown.
-pub fn paint_ring(ctx: &Context, main: bool) {
+fn paint_ring(ctx: &Context, main: bool) {
     let found = place(ctx, main);
     ctx.data_mut(|d| {
         d.insert_temp(
