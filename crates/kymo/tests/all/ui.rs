@@ -7140,6 +7140,87 @@ fn unsaved_changes_are_asked_about() {
     assert!(harness.state().closing());
 }
 
+/// In a dialog, Return presses the default button wherever the focus is, and Esc the Cancel
+/// button. A focused button takes Space; it takes Return only on Windows and Linux, as on
+/// macOS Return stays the default button's.
+#[test]
+fn return_and_esc_press_the_default_and_cancel_buttons() {
+    let file = without_triggers("bdf+c-small");
+    let dir = TempDir::new();
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let press = |h: &mut Harness<'_, KymoApp>, modifiers: Modifiers, key: Key| {
+        h.key_press_modifiers(modifiers, key);
+        h.run_steps(2);
+    };
+    // Edits the annotations, and asks about them with Close.
+    let ask = |h: &mut Harness<'_, KymoApp>| {
+        h.state_mut()
+            .answer_file_dialogs([Some(file.path().to_owned())]);
+        press(h, command(), Key::O);
+        ready(h);
+        press(h, command(), Key::E);
+        let (a, b) = (at_time(h, 2.0, 40.0), at_time(h, 4.0, 40.0));
+        drag(h, a, b);
+        press(h, command(), Key::W);
+        h.step();
+        assert_eq!(h.state().leaving(), Some(kymo::app::Leave::Close));
+    };
+    let edited = |h: &Harness<'_, KymoApp>| h.state().title().contains("(edited)");
+
+    // Esc: Cancel.
+    ask(&mut harness);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert_eq!(harness.state().leaving(), None);
+    assert!(edited(&harness));
+    // Return, nothing focused: Save….
+    press(&mut harness, command(), Key::W);
+    harness.step();
+    let saved = dir.path().join("saved.tsv");
+    harness
+        .state_mut()
+        .answer_file_dialogs([Some(saved.clone())]);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().title(), "Kymo");
+    assert!(saved.exists());
+
+    // Space presses the focused button.
+    ask(&mut harness);
+    harness.get_by_label("Cancel").focus();
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Space);
+    assert_eq!(harness.state().leaving(), None);
+    assert!(edited(&harness));
+
+    // Return with Don't Save focused: Save… on macOS, Don't Save elsewhere.
+    press(&mut harness, command(), Key::W);
+    harness.step();
+    harness.get_by_label("Don't Save").focus();
+    harness.run_steps(2);
+    let again = dir.path().join("again.tsv");
+    harness
+        .state_mut()
+        .answer_file_dialogs([Some(again.clone())]);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().title(), "Kymo");
+    assert_eq!(again.exists(), cfg!(target_os = "macos"));
+}
+
+/// On the start screen without recent recordings, Open… is the default button: Return
+/// presses it. With some, the list has Return, and Open… isn't the default.
+#[test]
+fn return_on_the_start_screen_opens() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = start_window(&[]);
+    harness.run_steps(3);
+    harness
+        .state_mut()
+        .answer_file_dialogs([Some(file.path().to_owned())]);
+    harness.key_press(Key::Enter);
+    ready(&mut harness);
+    assert_eq!(viewer(&harness).document().path, file.path());
+}
+
 /// The sidebar lists every type the recording has, in the sidebar's order, each in its
 /// color; the Channel Types window has a swatch for every type kymo knows, alphabetically.
 #[test]

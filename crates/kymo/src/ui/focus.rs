@@ -20,15 +20,20 @@
 //! In a window over the recording, a modal dialog or the start screen, the control with the
 //! focus shows it with a ring around it, as macOS draws it ([`paint_ring`]). Each control says what shape
 //! its ring has as it is shown ([`control`], [`ring`]).
+//!
+//! Return and Enter press the active window's default button, wherever the focus is, and
+//! Esc its Cancel button ([`push_button_keys`]), as in the system's dialogs. On macOS a
+//! focused control takes Space only, never Return; on Windows and Linux a focused push
+//! button takes Return itself.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{
     self, Context, Event, FocusDirection, Id, InnerResponse, Key, LayerId, Order, Rect, Response,
     Stroke, Ui, Vec2,
 };
 
-use super::{Overlay, theme};
+use super::{Overlay, start, theme};
 
 /// A window: the main window (`None`) or one over the recording.
 pub type Window = Option<Overlay>;
@@ -126,6 +131,63 @@ impl Windows {
         if !modal {
             self.keep_in_window(ctx);
         }
+        self.keys_for_buttons(ctx);
+    }
+
+    /// The layer of the window that has the keys: the modal dialog on top, or else the
+    /// active window's.
+    fn keys_layer(&self, ctx: &Context) -> LayerId {
+        ctx.memory(|m| m.top_modal_layer())
+            .unwrap_or_else(|| match self.active() {
+                Some(overlay) => LayerId::new(Order::Middle, overlay.id()),
+                None => LayerId::background(),
+            })
+    }
+
+    /// Gives this frame's Return (or Enter) to the default button of the window that has
+    /// the keys, and Esc (and ⌘. on macOS) to its Cancel button, taking them from the
+    /// controls; on macOS, Return is never a focused control's other than a text field's
+    /// or a list's. Not while a popup or menu is open, which has the keys.
+    fn keys_for_buttons(&self, ctx: &Context) {
+        if egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        let Some(buttons) = ctx
+            .data(|d| d.get_temp::<Buttons>(buttons_id()))
+            .filter(|b| b.pass + 1 >= ctx.cumulative_pass_nr())
+        else {
+            return;
+        };
+        let layer = self.keys_layer(ctx);
+        let focused = ctx.memory(|m| m.focused());
+        let mut pressed = None;
+        let enter = ctx.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.any());
+        // The start screen's list opens its row.
+        let list = focused == Some(start::list_id());
+        if enter && !list {
+            let focused_button = focused.is_some_and(|id| buttons.all.contains(&id));
+            match buttons.default.get(&layer) {
+                Some(&default) if NATIVE_KEYS || !focused_button => {
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                    pressed = Some(default);
+                }
+                _ if NATIVE_KEYS && focused.is_some() && !ctx.text_edit_focused() => {
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                }
+                _ => {}
+            }
+        }
+        if let Some(&cancel) = buttons.cancel.get(&layer) {
+            let escape = ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, Key::Escape)
+                    || NATIVE_KEYS && i.consume_key(egui::Modifiers::MAC_CMD, Key::Period)
+            });
+            if escape {
+                pressed = Some(cancel);
+            }
+        }
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(pressed_id(), pressed.map(|id| (id, pass))));
     }
 
     /// Takes the focus from the window that has it, for when it is active again, and, if
@@ -194,6 +256,62 @@ impl Windows {
                 m.request_focus(to);
             }
         });
+    }
+}
+
+/// Whether Return goes to the default button even from a focused button, and a focused
+/// control takes Space only, as on macOS.
+const NATIVE_KEYS: bool = cfg!(target_os = "macos");
+
+/// The push buttons shown in a pass: each window's (layer's) default and Cancel buttons
+/// that are enabled, and all of them.
+#[derive(Clone, Debug, Default)]
+struct Buttons {
+    pass: u64,
+    default: HashMap<LayerId, Id>,
+    cancel: HashMap<LayerId, Id>,
+    all: HashSet<Id>,
+}
+
+fn buttons_id() -> Id {
+    Id::unique("kymo push buttons")
+}
+
+/// The button the keys pressed this frame, and in which pass.
+fn pressed_id() -> Id {
+    Id::unique("kymo button pressed by key")
+}
+
+/// Lets the keys press the push button of `response`, just shown in `ui`: Return (or Enter)
+/// the `default` one and Esc the `cancel` one, while their window has the keys. Marks it
+/// clicked when they did.
+pub fn push_button_keys(ui: &Ui, response: &mut Response, default: bool, cancel: bool) {
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    let layer = response.layer_id;
+    let enabled = ui.is_enabled();
+    ctx.data_mut(|d| {
+        let buttons = d.get_temp_mut_or_default::<Buttons>(buttons_id());
+        if buttons.pass != pass {
+            *buttons = Buttons {
+                pass,
+                ..Buttons::default()
+            };
+        }
+        buttons.all.insert(response.id);
+        if enabled && default {
+            buttons.default.insert(layer, response.id);
+        }
+        if enabled && cancel {
+            buttons.cancel.insert(layer, response.id);
+        }
+    });
+    let pressed = ctx.data(|d| d.get_temp::<Option<(Id, u64)>>(pressed_id()));
+    if enabled && pressed.flatten() == Some((response.id, pass)) {
+        // As egui marks a button that Space or Return pressed while it had the focus.
+        response
+            .flags
+            .set(egui::response::Flags::FAKE_PRIMARY_CLICKED, true);
     }
 }
 

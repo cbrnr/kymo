@@ -195,7 +195,13 @@ impl StartScreen {
             }
         }
         ui.add_space(32.0);
-        let open = ui.add(PushButton::new("Open…").default_button().dialog());
+        // The default button only without a list, which takes Return itself.
+        let open = PushButton::new("Open…").dialog();
+        let open = if recent.paths().is_empty() {
+            ui.add(open.default_button())
+        } else {
+            ui.add(open)
+        };
         self.open = Some(open.id);
         if open.clicked() {
             *picked = Some(Picked::Open);
@@ -316,7 +322,7 @@ impl StartScreen {
 }
 
 /// The list of recent recordings, as a widget that takes the focus.
-fn list_id() -> Id {
+pub fn list_id() -> Id {
     Id::unique("kymo start screen recent")
 }
 

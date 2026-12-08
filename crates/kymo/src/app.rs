@@ -552,7 +552,10 @@ impl KymoApp {
                     {
                         answer = Some(Answer::Skip);
                     }
-                    if ui.add(PushButton::new("Later").dialog()).clicked() {
+                    if ui
+                        .add(PushButton::new("Later").cancel_button().dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Later);
                     }
                 });
@@ -1602,7 +1605,10 @@ impl KymoApp {
                     {
                         answer = Some(Answer::Save);
                     }
-                    if ui.add(PushButton::new("Cancel").dialog()).clicked() {
+                    if ui
+                        .add(PushButton::new("Cancel").cancel_button().dialog())
+                        .clicked()
+                    {
                         answer = Some(Answer::Cancel);
                     }
                     if ui.add(PushButton::new("Don't Save").dialog()).clicked() {

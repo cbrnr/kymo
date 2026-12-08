@@ -20,11 +20,13 @@ pub const DIALOG_WIDTH: f32 = 80.0;
 /// is darkened until it has this much, but macOS's blue keeps its own shade.
 pub const DEFAULT_TEXT_CONTRAST: f32 = 3.0;
 
-/// A push button: [`PushButton::default_button`] for the default one, [`PushButton::dialog`] for one
-/// in a dialog's row of buttons. Add it disabled with [`Ui::add_enabled`].
+/// A push button: [`PushButton::default_button`] for the default one,
+/// [`PushButton::cancel_button`] for the one Esc presses, [`PushButton::dialog`] for one in
+/// a dialog's row of buttons. Add it disabled with [`Ui::add_enabled`].
 pub struct PushButton {
     text: WidgetText,
     default: bool,
+    cancel: bool,
     dialog: bool,
 }
 
@@ -33,14 +35,21 @@ impl PushButton {
         Self {
             text: text.into(),
             default: false,
+            cancel: false,
             dialog: false,
         }
     }
 
-    /// The default button, the one Return presses: in the accent color on macOS while
-    /// enabled.
+    /// The default button, the one Return (or Enter) presses wherever the focus is in its
+    /// window: in the accent color on macOS while enabled.
     pub fn default_button(mut self) -> Self {
         self.default = true;
+        self
+    }
+
+    /// The Cancel button, the one Esc (and ⌘. on macOS) presses in its window.
+    pub fn cancel_button(mut self) -> Self {
+        self.cancel = true;
         self
     }
 
@@ -56,6 +65,15 @@ impl PushButton {
 
 impl Widget for PushButton {
     fn ui(self, ui: &mut Ui) -> Response {
+        let (default, cancel) = (self.default, self.cancel);
+        let mut response = self.show(ui);
+        focus::push_button_keys(ui, &mut response, default, cancel);
+        response
+    }
+}
+
+impl PushButton {
+    fn show(self, ui: &mut Ui) -> Response {
         if !NATIVE {
             let radius = ui.visuals().widgets.inactive.corner_radius.average();
             return focus::control(ui, Ring::Rounded(radius), |ui| {

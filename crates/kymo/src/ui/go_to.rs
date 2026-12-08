@@ -117,9 +117,8 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
             if response.changed() {
                 field.invalid = None;
             }
-            let (enter, escape) =
-                ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-            close = response.lost_focus() && escape;
+            // Return goes to Go, the default button, wherever the focus is.
+            close = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));
             ui.add(super::hint(description));
             if let Some(invalid) = field.invalid {
                 let color = ui.visuals().error_fg_color;
@@ -140,7 +139,7 @@ pub fn go_to_window(ctx: &egui::Context, open: &mut bool, field: &mut GoToField)
                 })
                 .inner
                 .clicked();
-            if go || response.lost_focus() && enter {
+            if go {
                 match field.time() {
                     Ok(t) => asked = Some(t),
                     Err(invalid) => {
