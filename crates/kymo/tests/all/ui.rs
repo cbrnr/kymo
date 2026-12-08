@@ -7973,19 +7973,17 @@ fn keyboard_focus_stays_in_its_window() {
     assert_eq!(focus(&harness).map(|(id, _)| id), Some(kept));
 
     // A click in the traces makes the main window active: Settings keeps its control for
-    // later, Tab goes round the main window's controls only, the arrow keys pan, and Esc
-    // leaves Settings open.
+    // later, Tab doesn't go into it (nor anywhere in the main window), the arrow keys pan,
+    // and Esc leaves Settings open.
     let traces = viewer(&harness).layout().unwrap().traces;
     let beside = egui::pos2(traces.right() - 10.0, traces.center().y);
     click(&mut harness, beside);
     assert_eq!(harness.state().active_window(), None);
     assert_eq!(focus(&harness), None);
-    for _ in 0..40 {
+    for _ in 0..3 {
         press(&mut harness, Modifiers::NONE, Key::Tab);
-        let (_, on) = focus(&harness).expect("a focused control");
-        assert_ne!(on, layer(Overlay::Settings), "Tab went into Settings");
+        assert_eq!(focus(&harness), None, "Tab focused a control");
     }
-    click(&mut harness, beside);
     press(&mut harness, Modifiers::NONE, Key::ArrowRight);
     assert_ne!(viewer(&harness).view().time(), time);
     press(&mut harness, Modifiers::NONE, Key::Escape);
@@ -12062,7 +12060,6 @@ fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
 }
 
 /// The start screen shows the focus with a ring too: around the recent list, then Open….
-/// With a recording open, the main window shows none.
 #[test]
 fn the_start_screen_gets_a_focus_ring() {
     let first = without_triggers("bdf+c-small");
@@ -12076,16 +12073,39 @@ fn the_start_screen_gets_a_focus_ring() {
     settle(&mut harness);
     assert!(harness.get_by_label("Open…").is_focused());
     assert!(ring_shows(&mut harness));
+}
 
+/// With a recording open, Tab and Shift+Tab focus nothing in the main window and leave the
+/// view as it is. The description field takes the focus from a click, with a ring, and
+/// keeps it through Tab.
+#[test]
+fn tab_focuses_nothing_in_the_main_window() {
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
-    for _ in 0..3 {
-        harness.key_press(Key::Tab);
-        settle(&mut harness);
-        assert!(harness.ctx.memory(|m| m.focused()).is_some());
-        assert_eq!(harness.state().focus_ring(), None);
+    let time = viewer(&harness).view().time();
+    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+        for _ in 0..3 {
+            harness.key_press_modifiers(modifiers, Key::Tab);
+            settle(&mut harness);
+            assert_eq!(harness.ctx.memory(|m| m.focused()), None);
+            assert_eq!(harness.state().focus_ring(), None);
+        }
     }
+    assert_eq!(viewer(&harness).view().time(), time);
+
+    // Editing annotations, which shows the field.
+    harness.key_press_modifiers(command(), Key::E);
+    harness.run_steps(2);
+    let field = "Description of new annotations";
+    let at = harness.get_by_label(field).rect().center();
+    click(&mut harness, at);
+    settle(&mut harness);
+    assert!(harness.get_by_label(field).is_focused());
+    assert!(ring_shows(&mut harness));
+    harness.key_press(Key::Tab);
+    settle(&mut harness);
+    assert!(harness.get_by_label(field).is_focused());
 }
 
 /// In a dialog, the arrow keys pick the next radio button of a group, not past its ends, and
@@ -12179,18 +12199,17 @@ fn arrow_keys_pick_radio_buttons_and_open_menus() {
     assert!(menu_focused(&harness));
 }
 
-/// A window opened with its shortcut takes the focus from the main window: Tab goes round
-/// its controls, not on in the sidebar.
+/// A window opened with its shortcut takes the focus from the start screen: Tab goes round
+/// its controls, not on to the start screen's.
 #[test]
 fn a_window_opened_by_shortcut_takes_the_focus() {
     use kymo::ui::Overlay;
-    let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
-    ready(&mut harness);
-    for _ in 0..3 {
-        harness.key_press(Key::Tab);
-        harness.run_steps(2);
-    }
+    let first = without_triggers("bdf+c-small");
+    let mut harness = start_window(&[first.path()]);
+    harness.run_steps(2);
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    assert!(harness.get_by_label("Open…").is_focused());
     let (_, on) = focus(&harness).expect("a focused control");
     assert_eq!(on, egui::LayerId::background());
     harness.key_press_modifiers(command(), Key::Comma);

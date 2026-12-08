@@ -15,11 +15,11 @@
 //! the focus instead. The controls of a window's title bar (its close button, and egui's
 //! title bar itself, which takes clicks) are left out, as the system leaves out its own.
 //! In the main window, the arrow keys never move the focus: they are the recording's, or the
-//! start screen's list's.
+//! start screen's list's. With a recording open, Tab doesn't move it either: the keys there are
+//! the recording's, and only a click focuses a control (a text field).
 //!
-//! In a window over the recording, a modal dialog or the start screen, the control with the
-//! focus has a ring around it ([`Windows::end_frame`]). Each control gives the shape of its
-//! ring as it is shown ([`control`], [`ring`]).
+//! The control with the focus has a ring around it ([`Windows::end_frame`]). Each control
+//! gives the shape of its ring as it is shown ([`control`], [`ring`]).
 //!
 //! Return and Enter press the active window's default button wherever the focus is, and Esc
 //! its Cancel button ([`push_button_keys`]). On macOS a focused control takes Space but not
@@ -101,9 +101,10 @@ impl Windows {
     /// that opened or was pressed becomes active, a press anywhere else in the main window
     /// makes that active, and a window that closed hands back to the one active before it.
     /// The focus goes with it. Then moves the focus for this frame's Tab, Shift+Tab and
-    /// arrow keys round the active window's controls. Call it at the start of the frame,
-    /// before any control is shown.
-    pub fn begin_frame(&mut self, ctx: &Context, open: &[Overlay]) {
+    /// arrow keys round the active window's controls, which in the main window are none
+    /// with a `recording` open. Call it at the start of the frame, before any control is
+    /// shown.
+    pub fn begin_frame(&mut self, ctx: &Context, open: &[Overlay], recording: bool) {
         let before = self.began;
         self.recent.retain(|w| w.is_none_or(|o| open.contains(&o)));
         self.focus
@@ -167,7 +168,7 @@ impl Windows {
         // the main window the arrows are the recording's or the start screen's list's.
         let spatial = !NATIVE_KEYS && (modal || self.active().is_some());
         if !modal {
-            self.keep_in_window(ctx, spatial && !popup);
+            self.keep_in_window(ctx, spatial && !popup, recording);
         }
         if !spatial && !popup && !ctx.text_edit_focused() && arrow_pressed(ctx) {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
@@ -276,9 +277,8 @@ impl Windows {
     }
 
     /// Follows the focus at the end of the frame, for a popup or menu that opened, and
-    /// draws the focus ring ([`Windows::paint_ring`]), in the main window only with `main`
-    /// (the start screen). Call it once every control is shown.
-    pub fn end_frame(&mut self, ctx: &Context, main: bool) {
+    /// draws the focus ring ([`Windows::paint_ring`]). Call it once every control is shown.
+    pub fn end_frame(&mut self, ctx: &Context) {
         if self.picked {
             egui::Popup::close_all(ctx);
         }
@@ -292,7 +292,7 @@ impl Windows {
         } else if in_window.is_some() {
             self.opener = None;
         }
-        self.paint_ring(ctx, main);
+        self.paint_ring(ctx);
     }
 
     /// Where the focus ring was drawn last frame (the middle of its stroke, once in place),
@@ -301,12 +301,11 @@ impl Windows {
         self.drawn
     }
 
-    /// Draws the ring around the control with the focus, if it is in a window over the
-    /// recording, a modal dialog, or with `main`, the main window: [`RING_WIDTH`] wide
-    /// outside its edge, in the accent color at half opacity. On macOS it zooms in from a
+    /// Draws the ring around the control with the focus, if it is in a window (not a popup or
+    /// menu): [`RING_WIDTH`] wide outside its edge, in the accent color at half opacity. On macOS it zooms in from a
     /// larger ring as it fades in, when the control gains the focus.
-    fn paint_ring(&mut self, ctx: &Context, main: bool) {
-        let found = place(ctx, main);
+    fn paint_ring(&mut self, ctx: &Context) {
+        let found = place(ctx);
         self.drawn = found.map(|(_, _, p)| p.rect.expand(RING_WIDTH / 2.0));
         let Some((id, layer, place)) = found else {
             self.ring = None;
@@ -418,8 +417,9 @@ impl Windows {
     }
 
     /// Moves the focus for this frame's Tab, Shift+Tab and (with `arrows`) arrow keys round
-    /// the active window's controls, and keeps egui from moving it.
-    fn keep_in_window(&self, ctx: &Context, arrows: bool) {
+    /// the active window's controls, and keeps egui from moving it. With a `recording` open,
+    /// the main window has none to go round.
+    fn keep_in_window(&self, ctx: &Context, arrows: bool, recording: bool) {
         let window = self.active();
         let focused = ctx.memory(|m| m.focused());
         // Focus in a popup or menu, or one left in another window, moves as egui moves it.
@@ -447,7 +447,11 @@ impl Windows {
         if moves.is_empty() {
             return;
         }
-        let controls = controls(ctx, window);
+        let controls = if window.is_none() && recording {
+            Vec::new()
+        } else {
+            controls(ctx, window)
+        };
         let mut to = focused;
         for direction in moves {
             if let Some(next) = step(&controls, to, direction) {
@@ -711,20 +715,15 @@ pub fn ring(ui: &Ui, response: &Response, ring: Ring) {
     });
 }
 
-/// Where the focused control's ring goes, if it has one: in a window over the recording,
-/// the modal dialog on top, or with `main`, the main window. A control that didn't say gets
-/// one around its edge, rounded as egui's controls are.
-fn place(ctx: &Context, main: bool) -> Option<(Id, LayerId, Place)> {
+/// Where the focused control's ring goes, if it has one: in a window or the modal dialog on
+/// top, not in a popup or menu. A control that didn't say gets one around its edge, rounded
+/// as egui's controls are.
+fn place(ctx: &Context) -> Option<(Id, LayerId, Place)> {
     let id = ctx.memory(|m| m.focused())?;
     let response = ctx.read_response(id)?;
     let layer = response.layer_id;
     let modal = ctx.memory(|m| m.top_modal_layer());
-    let shown = match window_of_layer(layer) {
-        Some(Some(_)) => true,
-        Some(None) => main,
-        None => false,
-    };
-    if !shown && modal != Some(layer) {
+    if window_of_layer(layer).is_none() && modal != Some(layer) {
         return None;
     }
     let place = last_controls(ctx)

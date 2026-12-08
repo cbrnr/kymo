@@ -22,7 +22,7 @@ use crate::ui::types::{
     Dots, Retype, SCALE_WITH_TYPE, Targets, change_type_items, channel_menu, mark_label, type_menu,
     type_swatch,
 };
-use crate::ui::{elide_middle, scrollbar};
+use crate::ui::{elide_middle, focus, scrollbar};
 use crate::view::ViewState;
 
 /// Runs `add_contents` in exactly the width `ui` offers, clipping whatever is wider. A panel
@@ -405,12 +405,14 @@ fn description_row(ui: &mut Ui, field: DescriptionField<'_>, legend: &Legend) ->
     row.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.add(Label::new(RichText::new(label).weak()).extend());
         let id = description_field_id();
-        let field = ui.add(
-            egui::TextEdit::singleline(text)
-                .id(id)
-                .hint_text("Description")
-                .desired_width(f32::INFINITY),
-        );
+        let field = focus::control(ui, focus::Ring::Edge, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .id(id)
+                    .hint_text("Description")
+                    .desired_width(f32::INFINITY),
+            )
+        });
         accessible_label(ui, &field, accessible.to_owned());
     });
     ui.add_space(4.0);
