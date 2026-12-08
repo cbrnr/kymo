@@ -12129,25 +12129,30 @@ fn arrow_keys_pick_radio_buttons_and_open_menus() {
     );
 
     // A pop-up menu opens with Down, not Up, its selected item (Tile Cache's 256 MB) focused.
-    harness
-        .get_all_by_role(egui::accesskit::Role::ComboBox)
-        .next()
-        .unwrap()
-        .focus();
-    harness.run_steps(2);
-    press(&mut harness, Key::ArrowUp);
-    assert!(!egui::Popup::is_any_open(&harness.ctx));
-    assert_eq!(harness.state().settings().tile_cache_mb, 256);
-    press(&mut harness, Key::ArrowDown);
-    assert!(egui::Popup::is_any_open(&harness.ctx));
-    assert!(harness.get_by_label("256 MB (Default)").is_focused());
-    // Esc closes it, the focus back on it, Settings still open.
+    // On Windows and Linux, Up moves the focus to the control above instead.
+    let focus_menu = |h: &mut Harness<'_, KymoApp>| {
+        h.get_all_by_role(egui::accesskit::Role::ComboBox)
+            .next()
+            .unwrap()
+            .focus();
+        h.run_steps(2);
+    };
     let menu_focused = |h: &Harness<'_, KymoApp>| {
         h.get_all_by_role(egui::accesskit::Role::ComboBox)
             .next()
             .unwrap()
             .is_focused()
     };
+    focus_menu(&mut harness);
+    press(&mut harness, Key::ArrowUp);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state().settings().tile_cache_mb, 256);
+    assert_eq!(menu_focused(&harness), cfg!(target_os = "macos"));
+    focus_menu(&mut harness);
+    press(&mut harness, Key::ArrowDown);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.get_by_label("256 MB (Default)").is_focused());
+    // Esc closes it, the focus back on it, Settings still open.
     press(&mut harness, Key::Escape);
     assert!(!egui::Popup::is_any_open(&harness.ctx));
     assert!(harness.state().settings_open());
