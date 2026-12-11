@@ -145,8 +145,8 @@ fn source_hint(screen: &Screen) -> &'static str {
 /// The Paper Scale window, while `open`, in a grid as Settings: the paper speed, a button
 /// that opens the Channel Types window (`channel_types`), where each type's sensitivity is
 /// set, and the screen's width as a field with a Reset button and where it comes from.
-/// Below them a ruler and a card's outline at the size the width gives; dragging either's
-/// right end calibrates the screen. Without a known screen (`None`), the width row says so.
+/// Below them a ruler and a card's outline at the size the width gives; dragging either
+/// calibrates the screen. Without a known screen (`None`), the width row says so.
 /// Returns whether the paper speed changed; the caller applies it at once.
 pub fn paper_scale_window(
     ctx: &egui::Context,
@@ -173,13 +173,17 @@ pub fn paper_scale_window(
                         "Where Paper Scale starts and Default Window returns to.",
                     );
                     let label = ui.label("Sensitivity");
-                    if ui
-                        .add(PushButton::new(CHANNEL_TYPES_BUTTON))
-                        .labelled_by(label.id)
-                        .clicked()
-                    {
-                        *channel_types = true;
-                    }
+                    // In a row of its own, as the width's buttons: alone in the grid's cell
+                    // the button would get more room above and below.
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(PushButton::new(CHANNEL_TYPES_BUTTON))
+                            .labelled_by(label.id)
+                            .clicked()
+                        {
+                            *channel_types = true;
+                        }
+                    });
                     ui.end_row();
                     hint(ui, "Each channel type has its own. EEG starts at 7 µV/mm.");
                     let label = ui.label("Screen Width");
@@ -203,8 +207,7 @@ pub fn paper_scale_window(
             };
             ui.add_space(12.0);
             ui.add(super::hint(
-                "To calibrate the screen hold a ruler or a credit card against it. Then drag \
-                 the right end of the one drawn here until it matches.",
+                "Hold a real ruler or card against the screen and drag the one here to match.",
             ));
             ui.add_space(8.0);
             ruler(ui, &mut screen);
@@ -221,8 +224,8 @@ fn hint(ui: &mut Ui, text: &str) {
 }
 
 /// A 10 cm ruler and a card's outline at the size the screen's width gives, from the left
-/// of the space left in `ui`. Dragging either's right end makes it as long as the pointer
-/// says, calibrating the screen.
+/// of the space left in `ui`. Dragging either scales it from its start so that the point
+/// grabbed follows the pointer, calibrating the screen.
 fn ruler(ui: &mut Ui, screen: &mut Screen) {
     let ppp = ui.ctx().pixels_per_point();
     let per_mm = (screen.density().points_per_mm(ppp)) as f32;
@@ -249,67 +252,73 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         vec2(mm(CARD_MM[0]), mm(CARD_MM[1])),
     );
 
-    // Dragging the right end of whichever was pressed.
-    let grabbed = |pos: Pos2| {
+    // Dragging either scales it from its start (the ruler's 0, the card's left edge): the
+    // point grabbed follows the pointer, so any tick or the card's edge can be matched.
+    // Grabs within 10 mm of the start, where a small move would scale it a lot, are ignored.
+    let which = |pos: Pos2| {
         if pos.y <= ruler_rect.bottom() + gap / 2.0 {
-            RULER_MM
+            (RULER_MM, left)
         } else {
-            CARD_MM[0]
+            (CARD_MM[0], edge)
         }
     };
-    // Where the one grabbed starts: the ruler's 0, the card's left edge.
-    let grabbed_start = |length: f64| if length == RULER_MM { left } else { edge };
-    let near_end = |pos: Pos2| {
-        let end = if grabbed(pos) == RULER_MM {
-            left + mm(RULER_MM)
-        } else {
-            card_rect.right()
-        };
-        (pos.x - end).abs() <= mm(4.0).max(6.0)
-    };
-    // The end under the pointer, or being dragged, is highlighted.
-    let mut hot = None;
-    if response.hovered()
-        && let Some(pos) = response.hover_pos()
-        && near_end(pos)
+    let over = |pos: Pos2| ruler_rect.contains(pos) || card_rect.contains(pos);
+    let grab_id = response.id.with("grab");
+    if response.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
     {
-        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        hot = Some(grabbed(pos));
+        let (length, start) = which(origin);
+        let at_mm = f64::from((origin.x - start) / per_mm);
+        let grab = (over(origin) && at_mm >= 10.0).then_some((length, at_mm));
+        ui.data_mut(|d| d.insert_temp(grab_id, grab));
     }
-    if response.dragged()
-        && let (Some(origin), Some(pos)) = (
-            ui.input(|i| i.pointer.press_origin()),
-            response.interact_pointer_pos(),
-        )
+    let grab = if response.dragged() {
+        ui.data(|d| d.get_temp::<Option<(f64, f64)>>(grab_id))
+            .flatten()
+    } else {
+        None
+    };
+    // The one under the pointer, or being dragged, is outlined in the accent color.
+    let mut hot = grab.map(|(length, _)| length);
+    if let Some((length, at_mm)) = grab
+        && let Some(pos) = response.interact_pointer_pos()
     {
+        let start = if length == RULER_MM { left } else { edge };
+        let points = f64::from(pos.x - start).max(1.0);
+        screen.calibrate(width_from_length(
+            screen.monitor.pixels[0],
+            at_mm,
+            points,
+            ppp,
+        ));
+    }
+    if hot.is_none()
+        && response.hovered()
+        && let Some(pos) = response.hover_pos()
+        && over(pos)
+    {
+        hot = Some(which(pos).0);
+    }
+    if hot.is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        hot = Some(grabbed(origin));
-        let length = f64::from(pos.x - grabbed_start(grabbed(origin))).max(1.0);
-        let width = width_from_length(screen.monitor.pixels[0], grabbed(origin), length, ppp);
-        screen.calibrate(width);
     }
 
     let painter = ui.painter_at(rect.expand(1.0));
     let visuals = ui.visuals();
     let stroke = Stroke::new(1.0, visuals.text_color());
     let weak = Stroke::new(1.0, visuals.weak_text_color());
-    let accent = Stroke::new(2.0, visuals.selection.stroke.color);
+    let accent = Stroke::new(1.5, visuals.selection.stroke.color);
     painter.rect_stroke(
         ruler_rect,
         CornerRadius::same(2),
-        weak,
+        if hot == Some(RULER_MM) { accent } else { weak },
         egui::StrokeKind::Middle,
     );
     let font = FontId::proportional((mm(3.0)).clamp(8.0, 14.0));
     for (at, tick) in ruler_ticks() {
         let x = ((left + mm(at)) * ppp).round() / ppp + 0.5 / ppp;
         let top = ruler_rect.top();
-        let end = at == RULER_MM && hot == Some(RULER_MM);
-        painter.vline(
-            x,
-            top..=top + mm(tick.length_mm()),
-            if end { accent } else { stroke },
-        );
+        painter.vline(x, top..=top + mm(tick.length_mm()), stroke);
         let Tick::Centimeter(cm) = tick else {
             continue;
         };
@@ -354,17 +363,13 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
     painter.rect_stroke(
         card_rect,
         CornerRadius::same(radius),
-        stroke,
+        if hot == Some(CARD_MM[0]) {
+            accent
+        } else {
+            stroke
+        },
         egui::StrokeKind::Middle,
     );
-    if hot == Some(CARD_MM[0]) {
-        let inset = f32::from(radius);
-        painter.vline(
-            card_rect.right(),
-            card_rect.top() + inset..=card_rect.bottom() - inset,
-            accent,
-        );
-    }
     painter.text(
         card_rect.center(),
         Align2::CENTER_CENTER,

@@ -8262,7 +8262,7 @@ fn paper_scale_window_sets_speed_and_calibrates() {
 
     // Dragging the ruler's 10 to 400 points from its 0, a margin in from the left edge:
     // 4 points per millimeter.
-    let hint = harness.get_by_label_contains("To calibrate").rect();
+    let hint = harness.get_by_label_contains("Hold a real ruler").rect();
     let per_mm = 96.0 / 25.4;
     let zero = (hint.left() as f32).round() + 0.5 + 3.0 * per_mm;
     let y = hint.bottom() as f32 + 8.0 + 6.0 * per_mm;
@@ -8278,6 +8278,21 @@ fn paper_scale_window_sets_speed_and_calibrates() {
         width(&harness)
     );
     harness.get_by_label_contains("is calibrated");
+    // At 4 points per millimeter now, grabbing the card 50 mm in from its left edge and
+    // dragging that to 150 points from it: 3 points per millimeter, 2560 / 3 mm.
+    let edge = (hint.left() as f32).round() + 0.5;
+    let card_y = hint.bottom() as f32 + 8.0 + (12.0 + 6.0 + 20.0) * 4.0;
+    drag(
+        &mut harness,
+        egui::pos2(edge + 200.0, card_y),
+        egui::pos2(edge + 150.0, card_y),
+    );
+    harness.run_steps(2);
+    assert!(
+        (width(&harness) - 2560.0 / 3.0).abs() <= 1.0,
+        "{}",
+        width(&harness)
+    );
 
     // Its Channel Types… button opens Channel Types, for the sensitivities.
     harness
