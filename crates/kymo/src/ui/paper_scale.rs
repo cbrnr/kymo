@@ -238,7 +238,8 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         mm(RULER_MM) + 2.0 * margin + 1.0,
         ruler_height + gap + mm(CARD_MM[1]) + 1.0,
     );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
+    // Dragged only, never focused: the width's field above is how the keyboard sets it.
+    let (rect, response) = ui.allocate_exact_size(size, Sense::DRAG);
     // The ruler's and the card's left edges on the left border, on a pixel; the ruler's 0
     // a margin in.
     let edge = rect.left().round() + 0.5;

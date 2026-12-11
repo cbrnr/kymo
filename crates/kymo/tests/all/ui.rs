@@ -8294,6 +8294,16 @@ fn paper_scale_window_sets_speed_and_calibrates() {
         width(&harness)
     );
 
+    // Tab goes round the window's controls, all above the drawing, never to it.
+    let drawing_top = hint.bottom() as f32;
+    for _ in 0..8 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+        let focused = harness.ctx.memory(|m| m.focused()).unwrap();
+        let rect = harness.ctx.read_response(focused).unwrap().rect;
+        assert!(rect.bottom() < drawing_top, "focus on {rect:?}");
+    }
+
     // Its Channel Types… button opens Channel Types, for the sensitivities.
     harness
         .get_by_role_and_label(Role::Button, "Sensitivity")
