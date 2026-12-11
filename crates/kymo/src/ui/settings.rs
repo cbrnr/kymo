@@ -33,16 +33,17 @@ pub struct DiskCacheRow<'a> {
 /// The Settings window, while `open`. Its Channel Types row's button opens the Channel
 /// Types window (`channel_types`); its Disk Cache row, where there is a cache, sets its
 /// limit, shows the cache and sets `disk.clear` when its button is clicked, and with the
-/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Screen row and the ruler below calibrate the monitor the window is
-/// on, where it is known (`screen`). Returns whether a setting changed; the caller applies
-/// it at once.
+/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Screen row
+/// calibrates the monitor the window is on, where it is known (`screen`), and opens the
+/// Calibrate Screen window (its flag). Returns whether a setting changed; the caller
+/// applies it at once.
 pub fn settings_window(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     channel_types: &mut bool,
     disk: DiskCacheRow,
-    mut screen: Option<Screen>,
+    mut screen: Option<(Screen, &mut bool)>,
 ) -> bool {
     let DiskCacheRow {
         cache,
@@ -207,13 +208,10 @@ pub fn settings_window(
                             });
                             ui.end_row();
                             hint(ui, "Look for a newer version on GitHub once a day.");
-                            if let Some(screen) = &mut screen {
-                                screen::screen_row(ui, screen);
+                            if let Some((screen, calibrate)) = &mut screen {
+                                screen::screen_row(ui, screen, calibrate);
                             }
                         });
-                    if let Some(screen) = &mut screen {
-                        screen::ruler(ui, screen);
-                    }
                 });
             ui.add_space(6.0);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {

@@ -8135,6 +8135,18 @@ fn paper_scale_fixes_millimeters() {
     assert_eq!(viewer(&harness).status().paper, "");
 }
 
+/// Puts the window on a 2560 × 1440 monitor at a scale of 1, which kymo knows nothing more
+/// of (the harness has none).
+fn on_monitor(harness: &mut Harness<'_, KymoApp>) {
+    let viewport = harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default();
+    viewport.monitor_size = Some(egui::vec2(2560.0, 1440.0));
+    viewport.native_pixels_per_point = Some(1.0);
+}
+
 /// Settings' Screen row shows the width of the monitor the window is on, a guess without
 /// a calibration; typing a width or dragging the ruler's end calibrates it, and Reset
 /// drops the calibration.
@@ -8143,14 +8155,7 @@ fn settings_calibrate_the_screen() {
     use egui::accesskit::Role;
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
-    // A 2560 × 1440 monitor at a scale of 1, which kymo knows nothing more of.
-    let viewport = harness
-        .input_mut()
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default();
-    viewport.monitor_size = Some(egui::vec2(2560.0, 1440.0));
-    viewport.native_pixels_per_point = Some(1.0);
+    on_monitor(&mut harness);
     ready(&mut harness);
     choose(&mut harness, "Edit", "Settings");
     harness.run_steps(2);
@@ -8164,7 +8169,7 @@ fn settings_calibrate_the_screen() {
     assert_eq!(width(&harness), 677.0);
     harness.get_by_label_contains("a guess (96 pixels per inch)");
     let reset_enabled = |h: &Harness<'_, KymoApp>| {
-        !h.get_by_role_and_label(Role::Button, "Screen")
+        !h.get_by_role_and_label(Role::Button, "Reset")
             .accesskit_node()
             .is_disabled()
     };
@@ -8179,24 +8184,23 @@ fn settings_calibrate_the_screen() {
     harness.run_steps(2);
     let paper = viewer(&harness).status().paper.clone();
     assert!(!paper.starts_with('≈'), "{paper}");
-    harness
-        .get_by_role_and_label(Role::Button, "Screen")
-        .click();
+    harness.get_by_role_and_label(Role::Button, "Reset").click();
     harness.run_steps(2);
     assert_eq!(width(&harness), 677.0);
     assert!(viewer(&harness).status().paper.starts_with('≈'));
 
-    // Dragging the ruler's 10 to 400 points from its 0: 4 points per millimeter.
-    let label = harness
-        .get_by_label_contains("a guess (96 pixels per inch)")
-        .rect();
-    let left = harness
-        .get_by_role_and_label(Role::Label, "Screen")
-        .rect()
-        .left() as f32;
+    // Calibrate Screen opens over Settings. Dragging its ruler's 10 to 400 points from its
+    // 0: 4 points per millimeter.
+    harness
+        .get_by_role_and_label(Role::Button, "Calibrate\u{2026}")
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().calibrate_open());
+    harness.get_by_label("Screen width: 677 mm (a guess)");
+    let hint = harness.get_by_label_contains("Hold a ruler").rect();
     let per_mm = 96.0 / 25.4;
-    let zero = left.round() + 0.5 + 3.0 * per_mm;
-    let y = label.bottom() as f32 + 6.0 + 6.0 * per_mm;
+    let zero = (hint.left() as f32).round() + 0.5 + 3.0 * per_mm;
+    let y = hint.bottom() as f32 + 8.0 + 6.0 * per_mm;
     drag(
         &mut harness,
         egui::pos2(zero + 100.0 * per_mm, y),
@@ -8208,6 +8212,7 @@ fn settings_calibrate_the_screen() {
         "{}",
         width(&harness)
     );
+    harness.get_by_label_contains("mm (calibrated)");
     harness.get_by_label_contains("as calibrated");
 }
 
@@ -10636,6 +10641,8 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
     use kymo::ui::Overlay;
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
+    // A monitor, for Calibrate Screen.
+    on_monitor(&mut harness);
     ready(&mut harness);
     let rect = |h: &Harness<'_, KymoApp>, overlay: Overlay| {
         h.ctx.memory(|m| m.area_rect(overlay.id())).unwrap()
@@ -10661,13 +10668,16 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
             Overlay::GoToTime => app.go_to_open(),
             Overlay::RecordingInfo => app.info_open(),
             Overlay::ChannelTypes => app.channel_types_open(),
+            Overlay::CalibrateScreen => app.calibrate_open(),
         }
     };
     // Channel Types opens from Settings, over it.
     let open = |h: &mut Harness<'_, KymoApp>, overlay: Overlay| {
         let ctx = h.ctx.clone();
         let action = match overlay {
-            Overlay::Settings | Overlay::ChannelTypes => Action::Settings,
+            Overlay::Settings | Overlay::ChannelTypes | Overlay::CalibrateScreen => {
+                Action::Settings
+            }
             Overlay::Shortcuts => Action::Shortcuts,
             Overlay::About => Action::About,
             Overlay::GoToTime => Action::GoToTime,
@@ -10677,6 +10687,11 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
         h.run_steps(4);
         if overlay == Overlay::ChannelTypes {
             h.get_by_role_and_label(egui::accesskit::Role::Button, "Channel Types")
+                .click();
+            h.run_steps(2);
+        }
+        if overlay == Overlay::CalibrateScreen {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Calibrate\u{2026}")
                 .click();
             h.run_steps(2);
         }

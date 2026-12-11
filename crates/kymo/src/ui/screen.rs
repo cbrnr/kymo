@@ -1,5 +1,6 @@
-//! Calibrating the screen in Settings: its width in millimeters, and a ruler and a card's
-//! outline drawn at the size it gives, to hold real ones against.
+//! Calibrating the screen: its width in millimeters in Settings, and the Calibrate Screen
+//! window, with a ruler and a card's outline drawn at the size it gives, to hold real ones
+//! against.
 
 use eframe::egui::{self, Align2, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use eframe::egui::{pos2, vec2};
@@ -7,6 +8,7 @@ use eframe::egui::{pos2, vec2};
 use crate::display::{Calibrations, Monitor, Source, density};
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
+use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// The ruler's length in millimeters.
 pub const RULER_MM: f64 = 100.0;
@@ -18,8 +20,16 @@ const CARD_RADIUS_MM: f64 = 3.18;
 /// How far the ruler goes on beyond its 0 and 10, in millimeters.
 const RULER_MARGIN_MM: f64 = 3.0;
 
-/// What the Screen row's button is labeled.
+/// What the Screen row's buttons are labeled.
 pub const RESET: &str = "Reset";
+pub const CALIBRATE: &str = "Calibrate\u{2026}";
+
+/// The Calibrate Screen window's title.
+pub const CALIBRATE_SCREEN: &str = "Calibrate Screen";
+
+/// Where an ID-1 card's magnetic stripe lies, from its top edge, in millimeters (ISO/IEC
+/// 7811).
+const STRIPE_MM: [f64; 2] = [5.54, 15.82];
 
 /// The monitor the window is on, its calibrations and the system's scale, for the Screen
 /// row and the ruler.
@@ -102,8 +112,9 @@ pub fn width_from_length(
 }
 
 /// The Screen row in Settings' grid: the screen's width (calibrating it when changed), a
-/// button that drops the calibration, and a hint of where the width comes from.
-pub fn screen_row(ui: &mut Ui, screen: &mut Screen) {
+/// button that opens the Calibrate Screen window (`calibrate`), one that drops the
+/// calibration, and a hint of where the width comes from.
+pub fn screen_row(ui: &mut Ui, screen: &mut Screen, calibrate: &mut bool) {
     let label = ui.label("Screen");
     ui.horizontal(|ui| {
         // In whole millimeters, as a ruler reads it.
@@ -113,36 +124,64 @@ pub fn screen_row(ui: &mut Ui, screen: &mut Screen) {
         if field.changed() {
             screen.calibrate(width);
         }
+        if ui.add(PushButton::new(CALIBRATE)).clicked() {
+            *calibrate = true;
+        }
         let calibrated = screen.density().source == Source::Calibrated;
-        if ui
-            .add_enabled(calibrated, PushButton::new(RESET))
-            .labelled_by(label.id)
-            .clicked()
-        {
+        if ui.add_enabled(calibrated, PushButton::new(RESET)).clicked() {
             screen.calibrations.set(&screen.monitor.key, f64::NAN);
         }
     });
     ui.end_row();
     let hint = match screen.density().source {
         Source::Calibrated => "This screen's width, as calibrated.",
-        Source::Reported => {
-            "This screen's width, as the system reports it. Drag the ruler's or the card's \
-             right end until it matches a real one held against the screen."
-        }
-        Source::Nominal => {
-            "This screen's width is a guess (96 pixels per inch). Drag the ruler's or the \
-             card's right end until it matches a real one held against the screen."
-        }
+        Source::Reported => "This screen's width, as the system reports it.",
+        Source::Nominal => "This screen's width is a guess (96 pixels per inch).",
     };
     ui.label("");
     ui.add(super::hint(hint));
     ui.end_row();
 }
 
+/// The Calibrate Screen window, while `open`: a ruler and a card's outline at the size the
+/// screen's width gives, and that width; dragging either's right end calibrates the
+/// screen. Without a known screen (`None`), it says so.
+pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Screen>) {
+    Overlay::CalibrateScreen.center_on_open(ctx, *open);
+    egui::Window::new(window_title(
+        ctx,
+        Overlay::CalibrateScreen,
+        CALIBRATE_SCREEN,
+    ))
+    .resizable(false)
+    .show_overlay(ctx, Overlay::CalibrateScreen, open, |ui| {
+        let Some(mut screen) = screen else {
+            ui.label("The screen's size isn't known.");
+            return;
+        };
+        ui.add(super::hint(
+            "Hold a ruler or a credit card against the screen, then drag the right end \
+                 of the one drawn here until it matches.",
+        ));
+        ui.add_space(8.0);
+        ruler(ui, &mut screen);
+        ui.add_space(8.0);
+        let state = match screen.density().source {
+            Source::Calibrated => "calibrated",
+            Source::Reported => "as the system reports it",
+            Source::Nominal => "a guess",
+        };
+        ui.label(format!(
+            "Screen width: {:.0} mm ({state})",
+            screen.width_mm()
+        ));
+    });
+}
+
 /// A 10 cm ruler and a card's outline at the size the screen's width gives, from the left
 /// of the space left in `ui`. Dragging either's right end makes it as long as the pointer
 /// says, calibrating the screen.
-pub fn ruler(ui: &mut Ui, screen: &mut Screen) {
+fn ruler(ui: &mut Ui, screen: &mut Screen) {
     let ppp = ui.ctx().pixels_per_point();
     let per_mm = (screen.density().points_per_mm(ppp)) as f32;
     let mm = |x: f64| x as f32 * per_mm;
@@ -224,7 +263,25 @@ pub fn ruler(ui: &mut Ui, screen: &mut Screen) {
             );
         }
     }
+    // Its unit, between the 0 and the 1, below their numbers.
+    painter.text(
+        pos2(left + mm(5.0), ruler_rect.bottom() - mm(1.0)),
+        Align2::CENTER_BOTTOM,
+        "cm",
+        font.clone(),
+        visuals.weak_text_color(),
+    );
     let radius = mm(CARD_RADIUS_MM).clamp(0.0, 255.0) as u8;
+    // The magnetic stripe, faintly, as on a card's back.
+    let stripe = Rect::from_x_y_ranges(
+        card_rect.x_range(),
+        card_rect.top() + mm(STRIPE_MM[0])..=card_rect.top() + mm(STRIPE_MM[1]),
+    );
+    painter.rect_filled(
+        stripe.shrink2(vec2(0.5, 0.0)),
+        0.0,
+        visuals.weak_text_color().gamma_multiply(0.12),
+    );
     painter.rect_stroke(
         card_rect,
         CornerRadius::same(radius),
