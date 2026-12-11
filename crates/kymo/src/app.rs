@@ -333,8 +333,9 @@ impl KymoApp {
     /// The density of the monitor the window is on: as calibrated, as the system reports
     /// it, or nominal (see [`density`]). The monitor is looked up again when its size or the
     /// system's scale changes, and on macOS when the window moves (to another screen,
-    /// maybe, or as the laptop's lid closes); `None` while the window is on none.
-    fn monitor_density(&mut self, ctx: &egui::Context) -> Option<Density> {
+    /// maybe, or as the laptop's lid closes). Nominal while the window's monitor isn't
+    /// known.
+    fn monitor_density(&mut self, ctx: &egui::Context) -> Density {
         let (size, native, position) = ctx.input(|i| {
             let viewport = i.viewport();
             (
@@ -360,12 +361,11 @@ impl KymoApp {
             };
             self.monitor = Some((query, monitor));
         }
-        let monitor = self.monitor.as_ref()?.1.as_ref()?;
-        Some(density(
-            monitor,
-            &self.options.calibrations,
-            native.unwrap_or(1.0),
-        ))
+        let native = native.unwrap_or(1.0);
+        match self.monitor.as_ref().and_then(|(_, m)| m.as_ref()) {
+            Some(monitor) => density(monitor, &self.options.calibrations, native),
+            None => Density::nominal(native),
+        }
     }
 
     pub fn set_chrome(&mut self, chrome: Chrome) {
@@ -457,6 +457,7 @@ impl KymoApp {
             viewer.set_scale_bars(settings.scale_bars);
             viewer.set_status_bar(settings.status_bar);
             viewer.set_clock_time(settings.clock_time);
+            viewer.set_paper_scale(settings.paper_scale);
             viewer.set_minimap(
                 settings.minimap,
                 settings.minimap_height,
@@ -721,6 +722,7 @@ impl KymoApp {
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
             clock_time: self.options.settings.clock_time,
+            paper_scale: self.options.settings.paper_scale,
             start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
             shown: viewer.is_some_and(|v| v.legend().shown_count().0 > 0),
@@ -1088,9 +1090,7 @@ impl KymoApp {
                     height: insets.top,
                     draw: &mut draw_toolbar,
                 });
-                viewer.set_points_per_mm(
-                    density.map(|d| d.points_per_mm(ui.ctx().pixels_per_point())),
-                );
+                viewer.set_points_per_mm(Some(density.points_per_mm(ui.ctx().pixels_per_point())));
                 let shown = viewer.show(
                     ui,
                     &self.gpu,
@@ -1249,6 +1249,10 @@ impl KymoApp {
             }),
             Action::ToggleClockTime => self.set_settings(Settings {
                 clock_time: !self.options.settings.clock_time,
+                ..self.options.settings.clone()
+            }),
+            Action::TogglePaperScale => self.set_settings(Settings {
+                paper_scale: !self.options.settings.paper_scale,
                 ..self.options.settings.clone()
             }),
             // In front too if it was open, behind Channel Types, which opens over it.
@@ -1942,6 +1946,7 @@ impl KymoApp {
                 viewer.set_scale_bars(self.options.settings.scale_bars);
                 viewer.set_status_bar(self.options.settings.status_bar);
                 viewer.set_clock_time(self.options.settings.clock_time);
+                viewer.set_paper_scale(self.options.settings.paper_scale);
                 viewer.set_minimap(
                     self.options.settings.minimap,
                     self.options.settings.minimap_height,
@@ -2032,6 +2037,7 @@ struct AppMenuState {
     scale_bars: bool,
     minimap: bool,
     clock_time: bool,
+    paper_scale: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
     /// Whether the recording has stim channels, whose codes the rule annotates.
@@ -2084,6 +2090,7 @@ impl MenuState for AppMenuState {
             Action::ToggleMinimap => Some(self.minimap),
             // Off where it can't apply.
             Action::ToggleClockTime => Some(self.clock_time && self.start_time),
+            Action::TogglePaperScale => Some(self.paper_scale),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }

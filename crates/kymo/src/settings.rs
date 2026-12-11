@@ -49,6 +49,7 @@ const MENU_BAR_KEY: &str = "kymo.menu_bar";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
 const CLOCK_TIME_KEY: &str = "kymo.clock_time";
+const PAPER_SCALE_KEY: &str = "kymo.paper_scale";
 /// Where the global Remove DC switch was kept, before each type alone decided; removed on
 /// save.
 const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
@@ -209,6 +210,8 @@ pub struct Settings {
     /// Whether times are times of day from the recording's start time (where it has one)
     /// rather than from its start.
     pub clock_time: bool,
+    /// Whether amplitudes are per millimeter on screen and time a paper speed, as on paper.
+    pub paper_scale: bool,
     /// Per channel type: its color, Remove Drift, and scaling each channel on its own.
     pub types: TypeSettings,
     pub theme: Theme,
@@ -237,6 +240,7 @@ impl Default for Settings {
             minimap_height: minimap::DEFAULT_HEIGHT,
             minimap_signals: true,
             clock_time: false,
+            paper_scale: false,
             types: TypeSettings::default(),
             theme: Theme::System,
             animations: true,
@@ -291,6 +295,9 @@ impl Settings {
             clock_time: get(CLOCK_TIME_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.clock_time),
+            paper_scale: get(PAPER_SCALE_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.paper_scale),
             types: match get(CHANNEL_TYPES_KEY) {
                 Some(text) => parse_types(&text),
                 None => old_types(&get),
@@ -324,6 +331,7 @@ impl Settings {
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
         storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
         storage.set_string(CLOCK_TIME_KEY, self.clock_time.to_string());
+        storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
         storage.remove_string(OLD_REMOVE_DC_KEY);
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
         for name in OLD_TYPES {
@@ -371,6 +379,7 @@ impl Settings {
             },
             minimap_signals: self.minimap_signals,
             clock_time: self.clock_time,
+            paper_scale: self.paper_scale,
             types: self.types,
             theme: self.theme,
             animations: self.animations,

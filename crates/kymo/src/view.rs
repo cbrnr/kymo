@@ -1196,6 +1196,7 @@ impl ViewState {
             | Action::ToggleScaleBars
             | Action::ToggleMinimap
             | Action::ToggleClockTime
+            | Action::TogglePaperScale
             | Action::AutoScale
             | Action::StimEveryChange
             | Action::StimFromZero

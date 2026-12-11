@@ -8087,6 +8087,43 @@ fn show_clock_time_writes_and_reads_times_of_day() {
     harness.get_by_role_and_label(Role::Button, "0:00.0 to 0:20.0");
 }
 
+/// View → Paper Scale fixes amplitudes per millimeter and time as a paper speed, at
+/// round values, and is remembered; without a known monitor, at 96 pixels per inch.
+#[test]
+fn paper_scale_fixes_millimeters() {
+    use kymo::view::{SENSITIVITIES, SPEEDS};
+    let in_series = |series: &[f64], value: f64| {
+        let mantissa = value / 10f64.powf(value.log10().floor());
+        series
+            .iter()
+            .any(|&m| (m - mantissa).abs() < 1e-6 || (m * 10.0 - mantissa).abs() < 1e-6)
+    };
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    assert!(!checked(&mut harness, "View", "Paper Scale"));
+    assert_eq!(viewer(&harness).view().speed(), None);
+
+    choose(&mut harness, "View", "Paper Scale");
+    harness.run_steps(2);
+    assert!(harness.state().settings().paper_scale);
+    assert!(checked(&mut harness, "View", "Paper Scale"));
+    let view = viewer(&harness).view();
+    assert!(view.physical());
+    assert!(in_series(&SPEEDS, view.speed().unwrap()));
+    let eeg = view.scale_group(kymo_core::ChannelId(0));
+    assert!(in_series(&SENSITIVITIES, view.group_sensitivity(&eeg).unwrap()));
+    // A row's amplitude is its sensitivity times its height at 96 pixels per inch.
+    let row_mm = view.row_mm().unwrap();
+    let amplitude = view.group_amplitude(&eeg);
+    assert!((amplitude / view.group_sensitivity(&eeg).unwrap() - row_mm).abs() < 1e-9);
+
+    choose(&mut harness, "View", "Paper Scale");
+    harness.run_steps(2);
+    assert!(!harness.state().settings().paper_scale);
+    assert!(!viewer(&harness).view().physical());
+}
+
 /// Each label in Settings sits level with its setting's first line, rather than centered on
 /// all of them.
 #[test]

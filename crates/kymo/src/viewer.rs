@@ -364,6 +364,9 @@ pub struct Viewer {
     trace_width: f32,
     /// Whether times are times of day, where the recording has a start time.
     clock_time: bool,
+    /// Whether the view is to have a fixed physical scale (see
+    /// [`set_paper_scale`](Self::set_paper_scale)).
+    paper_scale: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     /// Whether the status line is shown below the traces.
@@ -490,6 +493,7 @@ impl Viewer {
             antialias: true,
             trace_width: TraceWidth::default().points(),
             clock_time: false,
+            paper_scale: false,
             show_scale_bars: true,
             show_status_bar: true,
             scale_bars: Vec::new(),
@@ -826,6 +830,12 @@ impl Viewer {
     /// start time.
     pub fn set_clock_time(&mut self, on: bool) {
         self.clock_time = on;
+    }
+
+    /// Whether amplitudes are per millimeter on screen and time a paper speed: from the
+    /// next frame that knows the trace area's size in millimeters on.
+    pub fn set_paper_scale(&mut self, on: bool) {
+        self.paper_scale = on;
     }
 
     /// Whether the recording has a start time, for Show Clock Time.
@@ -1656,6 +1666,9 @@ impl Viewer {
             self.points_per_mm
                 .map(|per_mm| [traces.width(), traces.height()].map(|x| f64::from(x) / per_mm)),
         );
+        if self.view.physical() != self.paper_scale {
+            self.view.set_physical(self.paper_scale);
+        }
 
         // Tiles: ask for what's missing, draw what's cached.
         self.width_px = size_px[0];

@@ -53,6 +53,7 @@ fn defaults_without_storage_or_values() {
     // Its menus under the toolbar's menu button (Windows, Linux).
     assert!(!defaults.menu_bar);
     assert!(!defaults.clock_time);
+    assert!(!defaults.paper_scale);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
     assert_eq!(Settings::load(None), defaults);
@@ -96,6 +97,7 @@ fn saved_settings_read_back() {
         minimap_height: 80.5,
         minimap_signals: false,
         clock_time: true,
+        paper_scale: true,
         types: types(
             &[
                 ChannelKind::EEG,
@@ -178,6 +180,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         minimap_height: 80.5,
         minimap_signals: false,
         clock_time: true,
+        paper_scale: true,
         types: types(
             &[ChannelKind::EEG],
             &[ChannelKind::MISC],
@@ -274,6 +277,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
+            "kymo.paper_scale",
+            Settings {
+                paper_scale: defaults.paper_scale,
+                ..saved.clone()
+            },
+        ),
+        (
             "kymo.channel_types",
             Settings {
                 types: TypeSettings::default(),
@@ -331,6 +341,7 @@ fn values_out_of_range_are_clamped() {
         minimap_height: 1.0,
         minimap_signals: true,
         clock_time: false,
+        paper_scale: false,
         types: TypeSettings::default(),
         theme: Theme::System,
         animations: false,

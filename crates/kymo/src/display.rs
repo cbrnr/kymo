@@ -74,6 +74,16 @@ impl Density {
         self.pixels_per_mm / f64::from(pixels_per_point)
     }
 
+    /// The window system's nominal density at its scale `native_pixels_per_point`, for a
+    /// monitor nothing is known of.
+    pub fn nominal(native_pixels_per_point: f32) -> Density {
+        let scale = f64::from(native_pixels_per_point);
+        Density {
+            pixels_per_mm: NOMINAL_PPI / MM_PER_INCH * if scale > 0.0 { scale } else { 1.0 },
+            source: Source::Nominal,
+        }
+    }
+
     /// Whether it may be off by more than a ruler shows.
     pub fn approximate(&self) -> bool {
         self.source != Source::Calibrated
@@ -149,11 +159,7 @@ pub fn density(
             source: Source::Reported,
         };
     }
-    let scale = f64::from(native_pixels_per_point);
-    Density {
-        pixels_per_mm: NOMINAL_PPI / MM_PER_INCH * if scale > 0.0 { scale } else { 1.0 },
-        source: Source::Nominal,
-    }
+    Density::nominal(native_pixels_per_point)
 }
 
 /// The width in millimeters of a monitor `pixels` in size that reports itself
