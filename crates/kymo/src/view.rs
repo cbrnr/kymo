@@ -609,11 +609,55 @@ impl ViewState {
             ScaleGroup::Channel(c) => group_default(self.kind_of(*c), self.unit_of(*c)),
         };
         match self.physical {
-            Some(reference) if self.fixed(group) => {
-                snap_sensitivity(default / reference, Snap::Nearest)
-            }
+            Some(reference) if self.fixed(group) => self
+                .set_sensitivity(group)
+                .unwrap_or_else(|| snap_sensitivity(default / reference, Snap::Nearest)),
             _ => default,
         }
+    }
+
+    /// The Paper Scale sensitivity set for a scale group's type, where it applies: to
+    /// channels in the type's quantity (or any channels, for a type without one), as its
+    /// default amplitude does.
+    pub fn set_sensitivity(&self, group: &ScaleGroup) -> Option<f64> {
+        let (kind, unit) = self.kind_and_unit(group);
+        Self::in_own_quantity(kind, unit)
+            .then(|| self.types.sensitivity(kind))
+            .flatten()
+    }
+
+    fn kind_and_unit<'a>(&'a self, group: &'a ScaleGroup) -> (&'a ChannelKind, &'a UnitKey) {
+        match group {
+            ScaleGroup::Shared(kind, unit) => (kind, unit),
+            ScaleGroup::Channel(c) => (self.kind_of(*c), self.unit_of(*c)),
+        }
+    }
+
+    /// Whether channels of `kind` in `unit` measure the type's own quantity (any unit, for
+    /// a type without one), which its default amplitude and sensitivity are in.
+    fn in_own_quantity(kind: &ChannelKind, unit: &UnitKey) -> bool {
+        match (types::start(kind).quantity, unit) {
+            (None, _) => true,
+            (Some(own), UnitKey::Quantity(q)) => own == *q,
+            _ => false,
+        }
+    }
+
+    /// The sensitivity `kind`'s channels in its own quantity share with a fixed physical
+    /// scale (those of its first such group, by the order), as a type's Paper Scale is set
+    /// in; `None` without a fixed physical scale or such channels.
+    pub fn kind_sensitivity(&self, kind: &ChannelKind) -> Option<f64> {
+        self.order
+            .iter()
+            .filter(|&&c| self.kind_of(c) == kind)
+            .map(|&c| self.scale_group(c))
+            .find(|g| {
+                matches!(g, ScaleGroup::Shared(..)) && {
+                    let (kind, unit) = self.kind_and_unit(g);
+                    Self::in_own_quantity(kind, unit)
+                }
+            })
+            .and_then(|g| self.group_sensitivity(&g))
     }
 
     /// Millimeters per row for a scale group whose amplitude is per millimeter (as when
@@ -671,8 +715,9 @@ impl ViewState {
     }
 
     /// Fixes amplitudes per millimeter on screen (`on`), or per row again. Every scale
-    /// group starts where it is drawn: per millimeter, rounded to the nearest of
-    /// [`SENSITIVITIES`]. Turning it on needs the trace area's size
+    /// group starts at its type's sensitivity where one is set (see
+    /// [`set_sensitivity`](Self::set_sensitivity)), else where it is drawn: per
+    /// millimeter, rounded to the nearest of [`SENSITIVITIES`]. Turning it on needs the trace area's size
     /// ([`set_area_mm`](Self::set_area_mm)); returns whether the mode is as asked.
     pub fn set_physical(&mut self, on: bool) -> bool {
         if on == self.physical() {
@@ -689,7 +734,8 @@ impl ViewState {
             view.scale = 1.0;
             for (group, amplitude) in groups.into_iter().zip(amplitudes) {
                 let base = if on && view.fixed(&group) {
-                    snap_sensitivity(amplitude / row_mm, Snap::Nearest)
+                    view.set_sensitivity(&group)
+                        .unwrap_or_else(|| snap_sensitivity(amplitude / row_mm, Snap::Nearest))
                 } else {
                     amplitude
                 };
@@ -1061,8 +1107,22 @@ impl ViewState {
 
     /// The per-type settings from now on (the app's settings decide). Amplitudes fitted to
     /// groups that no longer exist stay, for when they come back.
+    /// Takes the settings per type. With a fixed physical scale, a type whose sensitivity
+    /// was set anew goes to it.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
-        self.at_once(|view| view.types = types);
+        self.at_once(|view| {
+            let groups = view.all_groups();
+            let before: Vec<Option<f64>> = groups.iter().map(|g| view.set_sensitivity(g)).collect();
+            view.types = types;
+            if view.physical() {
+                for (group, before) in groups.into_iter().zip(before) {
+                    let now = view.set_sensitivity(&group);
+                    if now != before && matches!(group, ScaleGroup::Shared(..)) {
+                        view.fitted.remove(&group);
+                    }
+                }
+            }
+        });
     }
 
     pub fn is_bad(&self, channel: ChannelId) -> bool {

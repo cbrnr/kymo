@@ -8135,6 +8135,72 @@ fn paper_scale_fixes_millimeters() {
     assert_eq!(viewer(&harness).status().paper, "");
 }
 
+/// With Paper Scale on, a type's menu keeps its sensitivity as the one it starts at, and
+/// returns it to Auto; the Channel Types window sets it as typed, in its unit.
+#[test]
+fn paper_scale_per_type() {
+    use egui::accesskit::Role;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    choose(&mut harness, "View", "Paper Scale");
+    harness.run_steps(2);
+    let eeg = ChannelKind::EEG;
+    let sensitivity = |h: &Harness<'_, KymoApp>| h.state().settings().types.sensitivity(&eeg);
+    let current = viewer(&harness).view().kind_sensitivity(&eeg).unwrap();
+    assert_eq!(sensitivity(&harness), None);
+
+    let menu = |h: &mut Harness<'_, KymoApp>| {
+        h.get_by_label("Options for EEG channels").click();
+        h.run_steps(2);
+    };
+    menu(&mut harness);
+    harness
+        .get_by_label_contains("Keep Paper Scale at ")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(sensitivity(&harness), Some(current));
+    // Kept, the item is grayed out until the scale changes.
+    menu(&mut harness);
+    assert!(
+        harness
+            .get_by_label_contains("Keep Paper Scale at ")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("Automatic Paper Scale").click();
+    harness.run_steps(2);
+    assert_eq!(sensitivity(&harness), None);
+
+    // Typed in Channel Types: 10 µV/mm, the traces there at once; empty for Auto.
+    open_channel_types(&mut harness);
+    let field = "Paper Scale of EEG";
+    let type_in = |h: &mut Harness<'_, KymoApp>, text: &str| {
+        h.get_by_role_and_label(Role::TextInput, field).focus();
+        h.run_steps(2);
+        press(h, command(), Key::A);
+        if !text.is_empty() {
+            h.get_by_role_and_label(Role::TextInput, field)
+                .type_text(text);
+        } else {
+            press(h, Modifiers::NONE, Key::Backspace);
+        }
+        h.run_steps(2);
+        press(h, Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+    };
+    type_in(&mut harness, "10");
+    assert_eq!(sensitivity(&harness), Some(1e-5));
+    let now = viewer(&harness).view().kind_sensitivity(&eeg).unwrap();
+    assert!((now - 1e-5).abs() < 1e-15, "{now}");
+    type_in(&mut harness, "0,5");
+    assert_eq!(sensitivity(&harness), Some(5e-7));
+    type_in(&mut harness, "nonsense");
+    assert_eq!(sensitivity(&harness), Some(5e-7));
+    type_in(&mut harness, "");
+    assert_eq!(sensitivity(&harness), None);
+}
+
 /// Puts the window on a 2560 × 1440 monitor at a scale of 1, which kymo knows nothing more
 /// of (the harness has none).
 fn on_monitor(harness: &mut Harness<'_, KymoApp>) {

@@ -64,6 +64,9 @@ const ANIMATIONS_KEY: &str = "kymo.animations";
 const ANNOTATION_COLORS_KEY: &str = "kymo.annotation_colors";
 const CALIBRATIONS_KEY: &str = "kymo.monitor_widths_mm";
 const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
+/// The types' Paper Scale sensitivities, a line each (see [`format_sensitivities`]): kept
+/// apart from [`CHANNEL_TYPES_KEY`], whose lines earlier versions read.
+const SENSITIVITIES_KEY: &str = "kymo.channel_type_sensitivities";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
 
 /// The types kymo had before types were names, by MNE's names, whose settings were kept
@@ -298,9 +301,15 @@ impl Settings {
             paper_scale: get(PAPER_SCALE_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.paper_scale),
-            types: match get(CHANNEL_TYPES_KEY) {
-                Some(text) => parse_types(&text),
-                None => old_types(&get),
+            types: {
+                let mut types = match get(CHANNEL_TYPES_KEY) {
+                    Some(text) => parse_types(&text),
+                    None => old_types(&get),
+                };
+                if let Some(text) = get(SENSITIVITIES_KEY) {
+                    parse_sensitivities(&text, &mut types);
+                }
+                types
             },
             theme: get(THEME_KEY)
                 .and_then(|v| Theme::parse(&v))
@@ -334,6 +343,7 @@ impl Settings {
         storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
         storage.remove_string(OLD_REMOVE_DC_KEY);
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
+        storage.set_string(SENSITIVITIES_KEY, format_sensitivities(&self.types));
         for name in OLD_TYPES {
             for key in old_type_keys(name) {
                 storage.remove_string(&key);
@@ -436,8 +446,15 @@ pub fn nearest(mb: u32, offered: &[u32]) -> u32 {
 /// breaks escaped, separated by tabs.
 fn format_types(types: &TypeSettings) -> String {
     let flag = |v: Option<bool>| v.map_or_else(String::new, |v| v.to_string());
+    // A known type with only a sensitivity has its line in [`format_sensitivities`] alone.
     types
         .entries()
+        .filter(|t| {
+            t.color.is_some()
+                || t.remove_drift.is_some()
+                || t.own_scale.is_some()
+                || ChannelKind::named(&t.name).known().is_none()
+        })
         .map(|t| {
             let color = t
                 .color
@@ -470,9 +487,34 @@ fn parse_types(text: &str) -> TypeSettings {
             color: parse_rgb(color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
             remove_drift: dc.trim().parse().ok(),
             own_scale: own.trim().parse().ok(),
+            sensitivity: None,
         });
     }
     types
+}
+
+/// The types' Paper Scale sensitivities: a line per type with one, the value, a tab and the
+/// type's name (escaped as in [`format_types`]).
+fn format_sensitivities(types: &TypeSettings) -> String {
+    types
+        .entries()
+        .filter_map(|t| Some(format!("{}\t{}\n", t.sensitivity?, escape(&t.name))))
+        .collect()
+}
+
+/// The inverse of [`format_sensitivities`], into `types`; unreadable lines are skipped.
+fn parse_sensitivities(text: &str, types: &mut TypeSettings) {
+    for line in text.lines() {
+        let Some((value, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let (Ok(value), Some(name)) = (value.trim().parse::<f64>(), unescape(name)) else {
+            continue;
+        };
+        if !name.trim().is_empty() {
+            types.set_sensitivity(&ChannelKind::named(&name), Some(value));
+        }
+    }
 }
 
 /// The settings per channel type as kept before types were names, a key per setting and

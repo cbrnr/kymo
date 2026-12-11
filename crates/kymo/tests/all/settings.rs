@@ -804,3 +804,34 @@ fn calibrations_skip_unreadable_lines() {
     want.set("mac:610:a050:0", 344.5);
     assert_eq!(back, want);
 }
+
+/// Paper Scale sensitivities read back, known and custom types alike, kept apart from the
+/// other type settings, whose lines stay as earlier versions read them.
+#[test]
+fn type_sensitivities_read_back_apart() {
+    let mut types = TypeSettings::default();
+    types.set_sensitivity(&ChannelKind::EEG, Some(7e-6));
+    types.set_sensitivity(&ChannelKind::named("Gaze\ttab"), Some(2.5));
+    types.set_color(&ChannelKind::EOG, Some(Color32::from_rgb(1, 2, 3)));
+    let saved = Settings {
+        types,
+        ..Settings::default()
+    };
+    let mut storage = Memory::default();
+    saved.save(&mut storage);
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded.types, saved.types);
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(7e-6));
+    // EEG has nothing else set: no line of its own in the type settings.
+    let lines = storage.get_string("kymo.channel_types").unwrap();
+    assert!(!lines.contains("EEG"), "{lines}");
+    // Unreadable lines are skipped.
+    storage.set_string(
+        "kymo.channel_type_sensitivities",
+        "garbage\n-1\tEEG\nx\tEOG\n0.001\tECG\n".into(),
+    );
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), None);
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EOG), None);
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::ECG), Some(0.001));
+}

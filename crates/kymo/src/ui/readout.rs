@@ -73,6 +73,31 @@ pub fn display_unit(kind: &ChannelKind, unit: &Unit) -> (String, f64) {
     (target.0.to_owned(), to_si / target.1)
 }
 
+/// The unit a type's Paper Scale sensitivity is shown and set in, per millimeter, and how
+/// many of it the stored value (SI units per millimeter in the type's quantity) is: "µV/mm"
+/// and 1e6 for EEG, "fT/cm per mm" for gradiometers, "per mm" and 1 for a type without a
+/// quantity, whose channels keep their own units.
+pub fn sensitivity_unit(kind: &ChannelKind) -> (String, f64) {
+    let si = match types::start(kind).quantity {
+        Some(Quantity::Voltage) => "V",
+        Some(Quantity::Conductance) => "S",
+        Some(Quantity::MagneticField) => "T",
+        Some(Quantity::FieldGradient) => "T/m",
+        _ => return ("per mm".to_owned(), 1.0),
+    };
+    let unit = Unit {
+        label: si.to_owned(),
+        to_si: Some(1.0),
+    };
+    let (shown, factor) = display_unit(kind, &unit);
+    let per_mm = if shown.contains('/') {
+        format!("{shown} per mm")
+    } else {
+        format!("{shown}/mm")
+    };
+    (per_mm, factor)
+}
+
 pub fn read(
     recording: &Recording,
     cache: &TileCache,

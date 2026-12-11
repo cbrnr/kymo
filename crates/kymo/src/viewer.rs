@@ -1888,7 +1888,11 @@ impl Viewer {
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
-            let fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            let mut fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            // On opening, types with a Paper Scale sensitivity of their own keep it.
+            if self.opening_fit && self.view.physical() {
+                fit.retain(|group, _| self.view.set_sensitivity(group).is_none());
+            }
             self.view.set_amplitudes(fit, !self.opening_fit);
             self.auto_scale = false;
         }

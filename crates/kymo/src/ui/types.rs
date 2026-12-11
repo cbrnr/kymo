@@ -17,6 +17,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::menus::check_item;
 use crate::ui::palette::type_color;
 use crate::ui::push_button::PushButton;
+use crate::ui::readout::sensitivity_unit;
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// The window's title, and the button that opens it.
@@ -322,7 +323,9 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
 /// A "⋯" button `height` high at the end of a type's row, named "Options for {label}" for
 /// screen readers: gray, or in the text color while `kind`'s Remove Drift or scaling
 /// differs from its start. A click opens a menu (no title, as it opens at the type's row):
-/// Remove Drift and Scale Each Channel as checkable items (neither for stim channels), Select (its
+/// Remove Drift and Scale Each Channel as checkable items, and with Paper Scale on (`paper`,
+/// the type's sensitivity now) Keep Paper Scale and Automatic Paper Scale (none of them for
+/// stim channels), Select (its
 /// `channels` channels, in the channel list), Change Type To (see [`change_type_menu`]; its
 /// channels are `targets`), Reset, enabled while anything differs from the type's start (its
 /// color too; a custom type keeps its entry), and All Types…, which asks for the Channel
@@ -332,7 +335,7 @@ pub fn type_menu(
     kind: &ChannelKind,
     label: &str,
     types: &mut TypeSettings,
-    (targets, recording): (&Targets<'_>, &[ChannelKind]),
+    (targets, recording, paper): (&Targets<'_>, &[ChannelKind], Option<f64>),
     channels: usize,
     height: f32,
 ) -> MenuChoice {
@@ -364,6 +367,9 @@ pub fn type_menu(
                 if item.clicked() {
                     types.set_own_scale(kind, !own_scale);
                 }
+                if let Some(current) = paper {
+                    paper_scale_items(ui, kind, types, current);
+                }
                 ui.separator();
             }
             let select = format!("Select {channels} {name} Channel{}", plural(channels));
@@ -384,6 +390,30 @@ pub fn type_menu(
     });
     choice
 }
+
+/// A type's Paper Scale items in its menu, with Paper Scale on: keeping its sensitivity
+/// now (`current`) as the one it starts at, and returning to Auto.
+fn paper_scale_items(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, current: f64) {
+    let (unit, per_si) = sensitivity_unit(kind);
+    let set = types.sensitivity(kind);
+    let same = set.is_some_and(|s| (s - current).abs() <= 1e-9 * current.abs());
+    let keep = format!(
+        "Keep Paper Scale at {} {unit}",
+        format_sensitivity(current * per_si)
+    );
+    if ui.add_enabled(!same, Button::new(keep)).clicked() {
+        types.set_sensitivity(kind, Some(current));
+    }
+    if ui
+        .add_enabled(set.is_some(), Button::new(AUTO_PAPER_SCALE))
+        .clicked()
+    {
+        types.set_sensitivity(kind, None);
+    }
+}
+
+/// What returns a type to its converted default sensitivity, in its menu.
+pub const AUTO_PAPER_SCALE: &str = "Automatic Paper Scale";
 
 /// A "⋯" button `height` high at the end of a channel's row, named "Options for {label}"
 /// for screen readers, its dots drawn as `dots` says: a menu for that channel alone (what
@@ -443,6 +473,70 @@ pub fn channel_menu_items(
 /// The checkboxes' text, also the window's column headers.
 const REMOVE_DRIFT: &str = "Remove Drift";
 const OWN_SCALE: &str = "Scale Each Channel";
+
+/// The sensitivity column's header.
+const PAPER_SCALE: &str = "Paper Scale";
+
+/// What a type's Paper Scale field is named, for screen readers.
+pub fn sensitivity_label(kind: &ChannelKind) -> String {
+    format!("Paper Scale of {}", kind.name())
+}
+
+/// The Paper Scale field's width, in ems.
+const SENSITIVITY_EMS: f32 = 4.0;
+
+/// The widest unit a Paper Scale field has after it.
+const WIDEST_UNIT: &str = "fT/cm per mm";
+
+/// A type's Paper Scale sensitivity as a field, in the unit [`sensitivity_unit`] gives,
+/// which follows it: empty ("Auto") for none. What is typed applies when the field loses
+/// the focus (Return or a click elsewhere): a positive number sets it, nothing removes it,
+/// anything else (or Esc) leaves it as it was.
+fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) {
+    let (unit, per_si) = sensitivity_unit(kind);
+    let shown = types
+        .sensitivity(kind)
+        .map(|s| format_sensitivity(s * per_si))
+        .unwrap_or_default();
+    let id = ui.make_persistent_id(("paper scale", kind.key()));
+    let typed = ui.data_mut(|d| d.get_temp::<String>(id));
+    let mut text = typed.clone().unwrap_or_else(|| shown.clone());
+    let em = egui::TextStyle::Body.resolve(ui.style()).size;
+    let response = focus::control(ui, Ring::Edge, |ui| {
+        ui.add(
+            TextEdit::singleline(&mut text)
+                .hint_text("Auto")
+                .desired_width(em * SENSITIVITY_EMS)
+                .align(egui::Align2::RIGHT_CENTER),
+        )
+    });
+    label_for(ui, &response, sensitivity_label(kind));
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else {
+        if response.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            let text = text.trim().replace(',', ".");
+            if text.is_empty() {
+                types.set_sensitivity(kind, None);
+            } else if let Ok(value) = text.parse::<f64>()
+                && value.is_finite()
+                && value > 0.0
+            {
+                types.set_sensitivity(kind, Some(value / per_si));
+            }
+        }
+        if typed.is_some() {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+    }
+    ui.label(RichText::new(unit).weak());
+}
+
+/// A sensitivity as its field shows it: up to three decimals, without trailing zeros.
+pub fn format_sensitivity(value: f64) -> String {
+    let text = format!("{value:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
 
 /// What the window marks types kymo knows and the others with.
 const BUILT_IN: &str = "Built in";
@@ -561,8 +655,9 @@ pub fn channel_types_window(
                 "Remove Drift centers a type's traces on their mean over the window and reads \
                  their values from it, so offsets and slow drifts are gone; otherwise traces \
                  are centered on their mean over the whole recording, stay still and read as \
-                 they are. Scale Each Channel scales each of its channels on its own, rather than all alike. A type's color \
-                 in the sidebar sets them too.",
+                 they are. Scale Each Channel scales each of its channels on its own, rather than all alike. Paper \
+                 Scale is the sensitivity a type starts at with View → Paper Scale; Auto \
+                 converts its default. A type's color in the sidebar sets them too.",
             ));
         });
     *types != before
@@ -583,6 +678,7 @@ struct Columns {
     name: f32,
     remove_drift: f32,
     own_scale: f32,
+    paper: f32,
     origin: f32,
     button: f32,
 }
@@ -606,13 +702,22 @@ impl Columns {
             name: row + SWATCH_GAP + names,
             remove_drift: width(REMOVE_DRIFT),
             own_scale: width(OWN_SCALE),
+            paper: width(PAPER_SCALE).max(
+                font.size * SENSITIVITY_EMS + style.spacing.item_spacing.x + width(WIDEST_UNIT),
+            ),
             origin: width(BUILT_IN).max(width(CUSTOM)),
             button: width("Reset").max(width("Forget")) + padding,
         }
     }
 
     fn total(&self) -> f32 {
-        self.name + self.remove_drift + self.own_scale + self.origin + self.button + 4.0 * GAP
+        self.name
+            + self.remove_drift
+            + self.own_scale
+            + self.paper
+            + self.origin
+            + self.button
+            + 5.0 * GAP
     }
 }
 
@@ -627,7 +732,7 @@ fn type_grid(ui: &mut Ui, shown: &[&ChannelKind], types: &mut TypeSettings, colu
         });
     };
     egui::Grid::new("channel types")
-        .num_columns(5)
+        .num_columns(6)
         .spacing([GAP, 4.0])
         .min_col_width(0.0)
         .striped(true)
@@ -641,6 +746,9 @@ fn type_grid(ui: &mut Ui, shown: &[&ChannelKind], types: &mut TypeSettings, colu
             });
             fixed(ui, columns.own_scale, Align::Center, &mut |ui| {
                 ui.label(header(OWN_SCALE));
+            });
+            fixed(ui, columns.paper, Align::Min, &mut |ui| {
+                ui.label(header(PAPER_SCALE));
             });
             ui.label("");
             ui.label("");
@@ -681,6 +789,7 @@ fn type_row(
     if kind.is_stim() {
         ui.label("");
         ui.label("");
+        ui.label("");
     } else {
         // Each checkbox centered under its header.
         let mut remove_drift = types.remove_drift(kind);
@@ -706,6 +815,9 @@ fn type_row(
         if own_scale != types.own_scale(kind) {
             types.set_own_scale(kind, own_scale);
         }
+        fixed(ui, columns.paper, Align::Min, &mut |ui| {
+            sensitivity_field(ui, kind, types);
+        });
     }
     let known = kind.known().is_some();
     ui.label(RichText::new(if known { BUILT_IN } else { CUSTOM }).weak());

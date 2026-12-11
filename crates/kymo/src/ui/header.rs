@@ -2008,7 +2008,7 @@ fn kind_row(
                 &kind,
                 &label,
                 types,
-                (&targets, &recording),
+                (&targets, &recording, view.kind_sensitivity(&kind)),
                 ids.len(),
                 row_height,
             );

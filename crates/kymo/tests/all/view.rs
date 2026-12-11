@@ -1923,3 +1923,54 @@ fn zooming_steps_through_paper_speeds() {
     }
     assert_time(&view, 0.0..600.0);
 }
+
+/// [`types::TypeSettings`] with `kind`'s Paper Scale sensitivity set to `value`.
+fn with_sensitivity(kind: &ChannelKind, value: f64) -> types::TypeSettings {
+    let mut types = types::TypeSettings::default();
+    types.set_sensitivity(kind, Some(value));
+    types
+}
+
+#[test]
+fn a_types_set_sensitivity_is_where_it_starts_and_returns() {
+    let (_, mut view) = state();
+    view.set_type_settings(with_sensitivity(&ChannelKind::EEG, 7e-6));
+    view.set_area_mm(Some([300.0, 200.0]));
+    // Turned on: EEG at its own, EOG converted (0.15 mV on 10 mm).
+    assert!(view.set_physical(true));
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
+    assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 15e-6));
+    assert_eq!(view.set_sensitivity(&eeg_group()), Some(7e-6));
+    assert_eq!(view.set_sensitivity(&eog_group()), None);
+    assert!(same(
+        view.kind_sensitivity(&ChannelKind::EEG).unwrap(),
+        7e-6
+    ));
+    // Scaled, then back to it.
+    act(&mut view, Action::ScaleUp);
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 5e-6));
+    act(&mut view, Action::DefaultScale);
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
+    // Set anew: there at once; removed: the converted default (20 µV on 10 mm).
+    view.set_type_settings(with_sensitivity(&ChannelKind::EEG, 1e-5));
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 1e-5));
+    view.set_type_settings(types::TypeSettings::default());
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
+    // Without Paper Scale, none.
+    assert!(view.set_physical(false));
+    assert_eq!(view.kind_sensitivity(&ChannelKind::EEG), None);
+}
+
+#[test]
+fn a_set_sensitivity_is_only_for_the_types_quantity() {
+    // EEG channels in °C don't take EEG's sensitivity in volts.
+    let celsius = ScaleGroup::Shared(ChannelKind::EEG, UnitKey::Label("°C".into()));
+    let (_, mut view) = state();
+    view.set_type_settings(with_sensitivity(&ChannelKind::EEG, 7e-6));
+    assert_eq!(view.set_sensitivity(&celsius), None);
+    assert_eq!(view.set_sensitivity(&eeg_group()), Some(7e-6));
+    // Stim channels have none.
+    let mut types = types::TypeSettings::default();
+    types.set_sensitivity(&ChannelKind::STIM, Some(1.0));
+    assert_eq!(types.sensitivity(&ChannelKind::STIM), None);
+}
