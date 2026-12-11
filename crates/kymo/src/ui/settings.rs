@@ -88,7 +88,7 @@ pub fn settings_window(
                                 }
                             });
                             ui.end_row();
-                            no_hint(ui);
+                            hint(ui, "System follows the system's light or dark mode.");
                             ui.label("Traces");
                             ui.horizontal(|ui| {
                                 for width in TraceWidth::ALL {
@@ -102,13 +102,13 @@ pub fn settings_window(
                                 }
                             });
                             ui.end_row();
-                            no_hint(ui);
+                            hint(ui, "How wide traces are drawn.");
                             ui.label("Animations");
                             focus::control(ui, Ring::Checkbox, |ui| {
                                 ui.checkbox(&mut settings.animations, "Animate Changes")
                             });
                             ui.end_row();
-                            no_hint(ui);
+                            hint(ui, "Show changes to the traces with smooth motion.");
                             let label = ui.label(CHANNEL_TYPES);
                             if ui
                                 .add(PushButton::new(EDIT_TYPES))
@@ -376,14 +376,6 @@ pub fn megabytes_text(mb: u32) -> String {
 fn hint(ui: &mut Ui, text: &str) {
     ui.label("");
     ui.add(super::hint(text));
-    ui.end_row();
-}
-
-/// Room below a row without a hint, as high as a hint, so that rows keep the same rhythm.
-fn no_hint(ui: &mut Ui) {
-    let height = ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(super::HINT_SIZE)));
-    ui.label("");
-    ui.allocate_space(egui::vec2(0.0, height));
     ui.end_row();
 }
 

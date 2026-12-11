@@ -11764,6 +11764,7 @@ fn toolbar_buttons_perform_their_actions() {
         ("Scale Down", Action::ScaleDown),
         ("Scale Up", Action::ScaleUp),
         ("Auto Scale", Action::AutoScale),
+        ("Paper Scale", Action::TogglePaperScale),
         ("Edit Annotations", Action::ToggleEditing),
         ("Minimap", Action::ToggleMinimap),
         ("Recording Info", Action::RecordingInfo),
@@ -11790,7 +11791,11 @@ fn toolbar_buttons_perform_their_actions() {
             recording: true,
             tools: ToolState {
                 disabled: vec![Action::AutoScale],
-                on: vec![Action::ToggleMinimap, Action::ToggleSidebar],
+                on: vec![
+                    Action::ToggleMinimap,
+                    Action::ToggleSidebar,
+                    Action::TogglePaperScale,
+                ],
             },
             clicked: Vec::new(),
         },
@@ -11802,8 +11807,11 @@ fn toolbar_buttons_perform_their_actions() {
         let rect = node.rect();
         assert!(rect.left() > last, "{name} is left of the one before it");
         last = rect.left();
-        let toggle = matches!(action, Action::ToggleEditing | Action::ToggleMinimap);
-        let on = toggle.then_some(action == Action::ToggleMinimap);
+        let toggle = matches!(
+            action,
+            Action::ToggleEditing | Action::ToggleMinimap | Action::TogglePaperScale
+        );
+        let on = toggle.then_some(action != Action::ToggleEditing);
         assert_eq!(
             node.accesskit_node()
                 .toggled()
@@ -12072,12 +12080,13 @@ fn the_menu_button_is_on_the_start_screen() {
 #[test]
 fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     use kymo::ui::toolbar::{GROUP_GAP, MenuButton};
+    const WIDTH: f32 = 360.0;
     let tools = ToolState {
         disabled: Vec::new(),
         on: Vec::new(),
     };
     let mut harness = builder()
-        .with_size(egui::vec2(320.0, 200.0))
+        .with_size(egui::vec2(WIDTH, 200.0))
         .build_ui(|ui| {
             let menu = Some(MenuButton::Egui(Platform::Linux));
             kymo::ui::toolbar::panel(ui, true, menu, &tools, Platform::Linux);
@@ -12089,8 +12098,8 @@ fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     assert_eq!(sidebar.left(), menu.right() + GROUP_GAP);
     assert_eq!(zoom_out.left(), sidebar.right() + GROUP_GAP);
     // No closer to the right edge than the menu button to the left one.
-    let last = harness.get_by_label("Auto Scale").rect();
-    assert!(320.0 - last.right() >= menu.left(), "{last:?}");
+    let last = harness.get_by_label("Paper Scale").rect();
+    assert!(WIDTH - last.right() >= menu.left(), "{last:?}");
     for name in ["Edit Annotations", "Minimap", "Recording Info"] {
         assert!(harness.query_by_label(name).is_none(), "{name}");
     }
