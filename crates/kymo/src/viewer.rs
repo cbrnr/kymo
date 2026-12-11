@@ -1724,8 +1724,10 @@ impl Viewer {
                 .map(|d| d.points_per_mm(ui.ctx().pixels_per_point()))
                 .map(|per_mm| [traces.width(), traces.height()].map(|x| f64::from(x) / per_mm)),
         );
+        // Animated but as the recording opens.
         if self.view.physical() != self.paper_scale {
-            self.view.set_physical(self.paper_scale);
+            let animate = self.first_frame.is_some();
+            self.view.set_physical(self.paper_scale, animate);
         }
 
         // Tiles: ask for what's missing, draw what's cached.

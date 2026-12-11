@@ -732,16 +732,17 @@ impl ViewState {
     /// scale group goes to its type's sensitivity (see
     /// [`set_sensitivity`](Self::set_sensitivity)) and the window to the paper speed (see
     /// [`set_paper_speed`](Self::set_paper_speed)) from the same start. Turned off, traces
-    /// and the window stay as they are drawn. Turning it on needs the trace area's size
-    /// ([`set_area_mm`](Self::set_area_mm)); returns whether the mode is as asked.
-    pub fn set_physical(&mut self, on: bool) -> bool {
+    /// and the window stay as they are drawn. Either way the change animates like a view
+    /// action if `animate` (not as a recording opens). Turning it on needs the trace area's
+    /// size ([`set_area_mm`](Self::set_area_mm)); returns whether the mode is as asked.
+    pub fn set_physical(&mut self, on: bool, animate: bool) -> bool {
         if on == self.physical() {
             return true;
         }
         let Some(row_mm) = self.row_mm() else {
             return !on;
         };
-        self.at_once(|view| {
+        let change = |view: &mut Self| {
             let groups = view.all_groups();
             let amplitudes: Vec<f64> = groups.iter().map(|g| view.group_amplitude(g)).collect();
             view.physical = on.then_some(row_mm);
@@ -756,7 +757,12 @@ impl ViewState {
             if on {
                 view.paper_span();
             }
-        });
+        };
+        if animate {
+            self.animated(change);
+        } else {
+            self.at_once(change);
+        }
         true
     }
 

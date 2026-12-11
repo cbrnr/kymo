@@ -1575,7 +1575,7 @@ impl KymoApp {
             self.notice = Some((
                 "Could Not Load the Channels".to_owned(),
                 format!(
-                    "{} holds channel types. Open a recording first and then drop it on it.",
+                    "{} holds channel types. Open a recording first and then drop the file onto it.",
                     file_name(&path)
                 ),
             ));
@@ -1583,7 +1583,7 @@ impl KymoApp {
             self.notice = Some((
                 "Could Not Load the Annotations".to_owned(),
                 format!(
-                    "{} holds annotations. Open a recording first and then drop them on it.",
+                    "{} holds annotations. Open a recording first and then drop the file onto it.",
                     file_name(&path)
                 ),
             ));

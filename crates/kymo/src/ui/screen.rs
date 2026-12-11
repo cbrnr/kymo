@@ -17,7 +17,8 @@ pub const RULER_MM: f64 = 100.0;
 pub const CARD_MM: [f64; 2] = [85.6, 53.98];
 const CARD_RADIUS_MM: f64 = 3.18;
 
-/// How far the ruler goes on beyond its 0 and 10, in millimeters.
+/// How far the ruler goes on beyond its 10, in millimeters, for the number (its 0 is at its
+/// left edge, where the card's left edge is too).
 const RULER_MARGIN_MM: f64 = 3.0;
 
 /// What the Screen row's buttons are labeled.
@@ -117,35 +118,51 @@ pub fn width_from_length(
 pub fn screen_row(ui: &mut Ui, screen: &mut Screen, calibrate: &mut bool) {
     let label = ui.label("Screen");
     ui.horizontal(|ui| {
-        // In whole millimeters, as a ruler reads it.
-        let mut width = screen.width_mm().round();
-        let field = stepper(ui, &mut width, screen.widths(), 1.0, "mm", "Screen Width")
-            .labelled_by(label.id);
-        if field.changed() {
-            screen.calibrate(width);
-        }
+        width_field(ui, screen, label.id);
         if ui.add(PushButton::new(CALIBRATE)).clicked() {
             *calibrate = true;
         }
-        let calibrated = screen.density().source == Source::Calibrated;
-        if ui.add_enabled(calibrated, PushButton::new(RESET)).clicked() {
-            screen.calibrations.set(&screen.monitor.key, f64::NAN);
-        }
+        reset_button(ui, screen);
     });
     ui.end_row();
-    let hint = match screen.density().source {
-        Source::Calibrated => "This screen's width is calibrated.",
-        Source::Reported => "This screen's width is what the system reports.",
-        Source::Nominal => "This screen's width is a guess (96 pixels per inch).",
-    };
+    let hint = source_hint(screen);
     ui.label("");
     ui.add(super::hint(hint));
     ui.end_row();
 }
 
+/// The screen's width in whole millimeters, as a ruler reads it, as a field named by
+/// `label`; a change calibrates the screen.
+fn width_field(ui: &mut Ui, screen: &mut Screen, label: egui::Id) {
+    let mut width = screen.width_mm().round();
+    let field =
+        stepper(ui, &mut width, screen.widths(), 1.0, "mm", "Screen Width").labelled_by(label);
+    if field.changed() {
+        screen.calibrate(width);
+    }
+}
+
+/// A button that drops the screen's calibration, enabled while it has one.
+fn reset_button(ui: &mut Ui, screen: &mut Screen) {
+    let calibrated = screen.density().source == Source::Calibrated;
+    if ui.add_enabled(calibrated, PushButton::new(RESET)).clicked() {
+        screen.calibrations.set(&screen.monitor.key, f64::NAN);
+    }
+}
+
+/// Where the screen's width comes from, as a hint.
+fn source_hint(screen: &Screen) -> &'static str {
+    match screen.density().source {
+        Source::Calibrated => "This screen's width is calibrated.",
+        Source::Reported => "This screen's width is what the system reports.",
+        Source::Nominal => "This screen's width is a guess (96 pixels per inch).",
+    }
+}
+
 /// The Calibrate Screen window, while `open`: a ruler and a card's outline at the size the
-/// screen's width gives, and that width; dragging either's right end calibrates the
-/// screen. Without a known screen (`None`), it says so.
+/// screen's width gives, then that width as a field with a Reset button and where it comes
+/// from; dragging either's right end calibrates the screen. Without a known screen
+/// (`None`), it says so.
 pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Screen>) {
     Overlay::CalibrateScreen.center_on_open(ctx, *open);
     egui::Window::new(window_title(
@@ -163,18 +180,15 @@ pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Scr
             "Hold a ruler or a credit card against the screen. Then drag the right end \
              of the one drawn here until it matches.",
         ));
-        ui.add_space(8.0);
+        ui.add_space(12.0);
         ruler(ui, &mut screen);
-        ui.add_space(8.0);
-        let state = match screen.density().source {
-            Source::Calibrated => "calibrated",
-            Source::Reported => "reported by the system",
-            Source::Nominal => "a guess",
-        };
-        ui.label(format!(
-            "Screen width: {:.0} mm ({state})",
-            screen.width_mm()
-        ));
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let label = ui.label("Screen Width");
+            width_field(ui, &mut screen, label.id);
+            reset_button(ui, &mut screen);
+        });
+        ui.add(super::hint(source_hint(&screen)));
     });
 }
 
@@ -187,17 +201,18 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
     let mm = |x: f64| x as f32 * per_mm;
     let ruler_height = mm(12.0);
     let gap = mm(6.0);
-    // The ruler goes on a little beyond its 0 and 10, for their numbers.
+    // The ruler goes on a little beyond its 10, for the number.
     let margin = mm(RULER_MARGIN_MM);
     let size = vec2(
-        mm(RULER_MM) + 2.0 * margin + 1.0,
+        mm(RULER_MM) + margin + 1.0,
         ruler_height + gap + mm(CARD_MM[1]) + 1.0,
     );
     let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
-    let left = rect.left().round() + 0.5 + margin;
+    // The ruler's 0 and the card's left edge on the left border, on a pixel.
+    let left = rect.left().round() + 0.5;
     let ruler_rect = Rect::from_min_size(
-        pos2(left - margin, rect.top()),
-        vec2(mm(RULER_MM) + 2.0 * margin, ruler_height),
+        pos2(left, rect.top()),
+        vec2(mm(RULER_MM) + margin, ruler_height),
     );
     let card_rect = Rect::from_min_size(
         pos2(left, ruler_rect.bottom() + gap),
@@ -220,11 +235,14 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         };
         (pos.x - end).abs() <= mm(4.0).max(6.0)
     };
+    // The end under the pointer, or being dragged, is highlighted.
+    let mut hot = None;
     if response.hovered()
         && let Some(pos) = response.hover_pos()
         && near_end(pos)
     {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        hot = Some(grabbed(pos));
     }
     if response.dragged()
         && let (Some(origin), Some(pos)) = (
@@ -233,6 +251,7 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         )
     {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        hot = Some(grabbed(origin));
         let length = f64::from(pos.x - left).max(1.0);
         let width = width_from_length(screen.monitor.pixels[0], grabbed(origin), length, ppp);
         screen.calibrate(width);
@@ -242,6 +261,7 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
     let visuals = ui.visuals();
     let stroke = Stroke::new(1.0, visuals.text_color());
     let weak = Stroke::new(1.0, visuals.weak_text_color());
+    let accent = Stroke::new(2.0, visuals.selection.stroke.color);
     painter.rect_stroke(
         ruler_rect,
         CornerRadius::same(2),
@@ -252,10 +272,35 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
     for (at, tick) in ruler_ticks() {
         let x = ((left + mm(at)) * ppp).round() / ppp + 0.5 / ppp;
         let top = ruler_rect.top();
-        painter.vline(x, top..=top + mm(tick.length_mm()), stroke);
-        if let Tick::Centimeter(cm) = tick {
+        let end = at == RULER_MM && hot == Some(RULER_MM);
+        painter.vline(
+            x,
+            top..=top + mm(tick.length_mm()),
+            if end { accent } else { stroke },
+        );
+        let Tick::Centimeter(cm) = tick else {
+            continue;
+        };
+        let y = top + mm(tick.length_mm()) + 1.0;
+        if cm == 0 {
+            // The 0 starts at its tick, on the edge, with the unit after it.
+            let zero = painter.text(
+                pos2(x + 2.0, y),
+                Align2::LEFT_TOP,
+                "0",
+                font.clone(),
+                visuals.text_color(),
+            );
             painter.text(
-                pos2(x, top + mm(tick.length_mm()) + 1.0),
+                pos2(zero.right() + 3.0, y),
+                Align2::LEFT_TOP,
+                "cm",
+                font.clone(),
+                visuals.weak_text_color(),
+            );
+        } else {
+            painter.text(
+                pos2(x, y),
                 Align2::CENTER_TOP,
                 cm.to_string(),
                 font.clone(),
@@ -263,14 +308,6 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
             );
         }
     }
-    // Its unit, between the 0 and the 1, below their numbers.
-    painter.text(
-        pos2(left + mm(5.0), ruler_rect.bottom() - mm(1.0)),
-        Align2::CENTER_BOTTOM,
-        "cm",
-        font.clone(),
-        visuals.weak_text_color(),
-    );
     let radius = mm(CARD_RADIUS_MM).clamp(0.0, 255.0) as u8;
     // The magnetic stripe, faintly, as on a card's back.
     let stripe = Rect::from_x_y_ranges(
@@ -288,10 +325,18 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         stroke,
         egui::StrokeKind::Middle,
     );
+    if hot == Some(CARD_MM[0]) {
+        let inset = f32::from(radius);
+        painter.vline(
+            card_rect.right(),
+            card_rect.top() + inset..=card_rect.bottom() - inset,
+            accent,
+        );
+    }
     painter.text(
         card_rect.center(),
         Align2::CENTER_CENTER,
-        "Credit card",
+        "Credit Card",
         font,
         visuals.weak_text_color(),
     );

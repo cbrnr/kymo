@@ -8254,11 +8254,19 @@ fn settings_calibrate_the_screen() {
         .click();
     harness.run_steps(4);
     assert!(harness.state().calibrate_open());
-    harness.get_by_label("Screen width: 677 mm (a guess)");
+    // Its own field for the width, after Settings' one.
+    let dialog_width = |h: &Harness<'_, KymoApp>| {
+        h.get_by_role_and_label(Role::SpinButton, "Screen Width")
+            .value()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    assert_eq!(dialog_width(&harness), 677.0);
+    // The ruler's 0 is at the left edge, under the hint.
     let hint = harness.get_by_label_contains("Hold a ruler").rect();
     let per_mm = 96.0 / 25.4;
-    let zero = (hint.left() as f32).round() + 0.5 + 3.0 * per_mm;
-    let y = hint.bottom() as f32 + 8.0 + 6.0 * per_mm;
+    let zero = (hint.left() as f32).round() + 0.5;
+    let y = hint.bottom() as f32 + 12.0 + 6.0 * per_mm;
     drag(
         &mut harness,
         egui::pos2(zero + 100.0 * per_mm, y),
@@ -8270,8 +8278,12 @@ fn settings_calibrate_the_screen() {
         "{}",
         width(&harness)
     );
-    harness.get_by_label_contains("mm (calibrated)");
-    harness.get_by_label_contains("is calibrated");
+    assert_eq!(dialog_width(&harness), width(&harness));
+    // Settings' hint and the dialog's.
+    assert_eq!(
+        harness.query_all_by_label_contains("is calibrated").count(),
+        2
+    );
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on
