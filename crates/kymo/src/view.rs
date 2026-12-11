@@ -25,6 +25,50 @@ pub const ZOOM_STEP: f64 = 2.0;
 pub const SCALE_STEP: f64 = 1.189_207_115_002_721;
 /// Factor on the number of rows per [`Action::MoreChannels`].
 pub const ROWS_STEP: f64 = 1.25;
+/// The sensitivities a fixed physical scale steps through: these times powers of ten
+/// (1, 1.5, 2, 3, 5, 7, 10 µV/mm …), in SI units per millimeter.
+pub const SENSITIVITIES: [f64; 6] = [1.0, 1.5, 2.0, 3.0, 5.0, 7.0];
+
+/// Which value of [`SENSITIVITIES`] [`snap_sensitivity`] takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap {
+    /// The nearest one (on a log scale).
+    Nearest,
+    /// The smallest one at least as large: traces as tall or smaller, so they still fit.
+    Up,
+    /// The next larger one.
+    Next,
+    /// The next smaller one.
+    Previous,
+}
+
+/// The value of the series [`SENSITIVITIES`] (times powers of ten) `snap` picks for
+/// `value`; `value` itself if it isn't positive and finite.
+pub fn snap_sensitivity(value: f64, snap: Snap) -> f64 {
+    if !(value.is_finite() && value > 0.0) {
+        return value;
+    }
+    const TOLERANCE: f64 = 1e-9;
+    let exponent = value.log10().floor() as i32;
+    let series =
+        (exponent - 1..=exponent + 1).flat_map(|e| SENSITIVITIES.map(|m| m * 10f64.powi(e)));
+    let found = match snap {
+        Snap::Nearest => series.min_by(|a, b| {
+            let distance = |x: &f64| (x / value).ln().abs();
+            distance(a).total_cmp(&distance(b))
+        }),
+        Snap::Up => series
+            .filter(|&x| x >= value * (1.0 - TOLERANCE))
+            .reduce(f64::min),
+        Snap::Next => series
+            .filter(|&x| x > value * (1.0 + TOLERANCE))
+            .reduce(f64::min),
+        Snap::Previous => series
+            .filter(|&x| x < value * (1.0 - TOLERANCE))
+            .reduce(f64::max),
+    };
+    found.unwrap_or(value)
+}
 
 /// Size of the trace area in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,6 +238,13 @@ pub struct ViewState {
     fitted: HashMap<ScaleGroup, f64>,
     /// The factor on every amplitude from scaling up and down.
     scale: f64,
+    /// The trace area's height in millimeters on screen, if known (see
+    /// [`set_area_mm`](Self::set_area_mm)).
+    area_mm: Option<f64>,
+    /// With a fixed physical scale (see [`set_physical`](Self::set_physical)), the row height
+    /// in millimeters the defaults were converted at; `None` with amplitudes per row. With
+    /// one, `fitted` and `scale` give amplitudes per millimeter.
+    physical: Option<f64>,
     /// The channels scaled on their own by hand (see [`scale_channels`](Self::scale_channels)),
     /// each a scale group of its own whatever its type's setting.
     alone: BTreeSet<ChannelId>,
@@ -271,6 +322,8 @@ impl ViewState {
             jumps: 0,
             fitted: HashMap::new(),
             scale: 1.0,
+            area_mm: None,
+            physical: None,
             alone: BTreeSet::new(),
             rows_residual: 1.0,
             types: TypeSettings::default(),
@@ -514,15 +567,147 @@ impl ViewState {
     /// Amplitude per channel spacing for a scale group, in SI units, where the last changes
     /// sent it.
     pub fn group_amplitude(&self, group: &ScaleGroup) -> f64 {
-        let base = self
-            .fitted
-            .get(group)
-            .copied()
-            .unwrap_or_else(|| match group {
-                ScaleGroup::Shared(kind, unit) => group_default(kind, unit),
-                ScaleGroup::Channel(c) => group_default(self.kind_of(*c), self.unit_of(*c)),
-            });
-        base * self.scale
+        self.group_base(group) * self.scale * self.per_row(group)
+    }
+
+    /// Whether a scale group's amplitude is per millimeter: with a fixed physical scale,
+    /// but for stim channels, whose rows hold codes rather than amplitudes.
+    fn fixed(&self, group: &ScaleGroup) -> bool {
+        self.physical.is_some()
+            && !match group {
+                ScaleGroup::Shared(kind, _) => kind.is_stim(),
+                ScaleGroup::Channel(c) => self.kind_of(*c).is_stim(),
+            }
+    }
+
+    /// A scale group's amplitude before `scale`: per row, or per millimeter with a fixed
+    /// physical scale; its default where Auto Scale and scaling on its own left none (with
+    /// a fixed physical scale, converted at the row height it was turned on at).
+    fn group_base(&self, group: &ScaleGroup) -> f64 {
+        if let Some(&base) = self.fitted.get(group) {
+            return base;
+        }
+        let default = match group {
+            ScaleGroup::Shared(kind, unit) => group_default(kind, unit),
+            ScaleGroup::Channel(c) => group_default(self.kind_of(*c), self.unit_of(*c)),
+        };
+        match self.physical {
+            Some(reference) if self.fixed(group) => {
+                snap_sensitivity(default / reference, Snap::Nearest)
+            }
+            _ => default,
+        }
+    }
+
+    /// Millimeters per row for a scale group whose amplitude is per millimeter (as when
+    /// the fixed physical scale was turned on while the trace area's size isn't known); 1
+    /// for one whose amplitude is per row.
+    fn per_row(&self, group: &ScaleGroup) -> f64 {
+        match self.physical {
+            Some(reference) if self.fixed(group) => self.row_mm().unwrap_or(reference),
+            _ => 1.0,
+        }
+    }
+
+    /// The height of a row in millimeters on screen, if the trace area's is known.
+    pub fn row_mm(&self) -> Option<f64> {
+        self.area_mm.map(|mm| mm / self.rows() as f64)
+    }
+
+    /// Tells the trace area's height in millimeters on screen (`None` if not known), which
+    /// a fixed physical scale keeps amplitudes per millimeter at. Values that aren't
+    /// positive and finite count as not known.
+    pub fn set_area_mm(&mut self, mm: Option<f64>) {
+        self.area_mm = mm.filter(|mm| mm.is_finite() && *mm > 0.0);
+    }
+
+    /// Whether amplitudes are fixed per millimeter on screen rather than per row.
+    pub fn physical(&self) -> bool {
+        self.physical.is_some()
+    }
+
+    /// Fixes amplitudes per millimeter on screen (`on`), or per row again. Every scale
+    /// group starts where it is drawn: per millimeter, rounded to the nearest of
+    /// [`SENSITIVITIES`]. Turning it on needs the trace area's size
+    /// ([`set_area_mm`](Self::set_area_mm)); returns whether the mode is as asked.
+    pub fn set_physical(&mut self, on: bool) -> bool {
+        if on == self.physical() {
+            return true;
+        }
+        let Some(row_mm) = self.row_mm() else {
+            return !on;
+        };
+        self.at_once(|view| {
+            let groups = view.all_groups();
+            let amplitudes: Vec<f64> = groups.iter().map(|g| view.group_amplitude(g)).collect();
+            view.physical = on.then_some(row_mm);
+            view.scale = 1.0;
+            for (group, amplitude) in groups.into_iter().zip(amplitudes) {
+                let base = if on && view.fixed(&group) {
+                    snap_sensitivity(amplitude / row_mm, Snap::Nearest)
+                } else {
+                    amplitude
+                };
+                view.fitted.insert(group, base);
+            }
+        });
+        true
+    }
+
+    /// A scale group's sensitivity with a fixed physical scale: SI units per millimeter on
+    /// screen; `None` without one, and for stim channels.
+    pub fn group_sensitivity(&self, group: &ScaleGroup) -> Option<f64> {
+        self.fixed(group)
+            .then(|| self.group_base(group) * self.scale)
+    }
+
+    /// The scale groups of every channel.
+    fn all_groups(&self) -> Vec<ScaleGroup> {
+        let mut groups: Vec<ScaleGroup> = Vec::new();
+        for c in 0..self.kinds.len() as u32 {
+            let group = self.scale_group(ChannelId(c));
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+        groups
+    }
+
+    /// Steps every scale group's sensitivity to the next of [`SENSITIVITIES`]: smaller
+    /// (taller traces) if `up`. Stim channels scale by [`SCALE_STEP`], as without a fixed
+    /// physical scale.
+    fn step_groups(&mut self, up: bool) {
+        for group in self.all_groups() {
+            let base = self.stepped(&group, up);
+            self.fitted.insert(group, base);
+        }
+    }
+
+    /// A scale group's base after a step (see [`step_groups`](Self::step_groups)).
+    fn stepped(&self, group: &ScaleGroup, up: bool) -> f64 {
+        let base = self.group_base(group);
+        if !self.fixed(group) {
+            return if up {
+                base / SCALE_STEP
+            } else {
+                base * SCALE_STEP
+            };
+        }
+        let snap = if up { Snap::Previous } else { Snap::Next };
+        snap_sensitivity(base * self.scale, snap) / self.scale
+    }
+
+    /// Steps `channels`' sensitivities each on its own, as
+    /// [`scale_channels`](Self::scale_channels) scales them.
+    fn step_channels(&mut self, channels: &[ChannelId], up: bool) {
+        for &c in channels {
+            if c.0 as usize >= self.kinds.len() {
+                continue;
+            }
+            let base = self.stepped(&self.scale_group(c), up);
+            self.alone.insert(c);
+            self.fitted.insert(ScaleGroup::Channel(c), base);
+        }
     }
 
     /// Amplitude per channel spacing for one channel, in its own physical unit. A unit
@@ -568,7 +753,7 @@ impl ViewState {
                 if c.0 as usize >= view.kinds.len() {
                     continue;
                 }
-                let base = view.group_amplitude(&view.scale_group(c)) / view.scale;
+                let base = view.group_base(&view.scale_group(c));
                 view.alone.insert(c);
                 view.fitted.insert(ScaleGroup::Channel(c), base / factor);
             }
@@ -615,13 +800,20 @@ impl ViewState {
     }
 
     /// Sets the amplitude per channel spacing (SI units) of each scale group given; the
-    /// others, and values that aren't positive and finite, stay as they are. If `animate`,
-    /// the traces take their time to get there (see [`advance`](Self::advance)).
+    /// others, and values that aren't positive and finite, stay as they are. With a fixed
+    /// physical scale, the sensitivity becomes the one of [`SENSITIVITIES`] that keeps
+    /// the traces no taller. If `animate`, the traces take their time to get there (see
+    /// [`advance`](Self::advance)).
     pub fn set_amplitudes(&mut self, amplitudes: HashMap<ScaleGroup, f64>, animate: bool) {
         let change = |view: &mut Self| {
             for (group, amplitude) in amplitudes {
                 if amplitude.is_finite() && amplitude > 0.0 {
-                    view.fitted.insert(group, amplitude / view.scale);
+                    let base = if view.fixed(&group) {
+                        snap_sensitivity(amplitude / view.per_row(&group), Snap::Up)
+                    } else {
+                        amplitude
+                    };
+                    view.fitted.insert(group, base / view.scale);
                 }
             }
         };
@@ -913,6 +1105,12 @@ impl ViewState {
                 let fewer = (rows / ROWS_STEP).round() as usize;
                 self.jump(|view| view.set_rows(fewer.min(view.rows().saturating_sub(1))));
             }
+            Action::ScaleUp | Action::ScaleDown if self.physical() => {
+                self.step_groups(action == Action::ScaleUp);
+            }
+            Action::ScaleSelectedUp | Action::ScaleSelectedDown if self.physical() => {
+                self.step_channels(&self.selected(), action == Action::ScaleSelectedUp);
+            }
             Action::ScaleUp => self.scale(SCALE_STEP),
             Action::ScaleDown => self.scale(1.0 / SCALE_STEP),
             Action::ScaleSelectedUp => self.scale_channels(&self.selected(), SCALE_STEP),
@@ -922,10 +1120,14 @@ impl ViewState {
             Action::DeselectChannels => {
                 self.clear_selection();
             }
+            // With a fixed physical scale, the defaults are converted at the rows' height now.
             Action::DefaultScale => {
                 self.fitted.clear();
                 self.alone.clear();
                 self.scale = 1.0;
+                if self.physical.is_some() {
+                    self.physical = self.row_mm().or(self.physical);
+                }
             }
             Action::Open
             | Action::GoToTime

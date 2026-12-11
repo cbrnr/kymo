@@ -4,7 +4,10 @@ use std::ops::Range;
 
 use kymo::action::{Action, Gesture};
 use kymo::types;
-use kymo::view::{Area, DEFAULT_ROWS, SCALE_STEP, ScaleGroup, UnitKey, ViewState};
+use kymo::view::{
+    Area, DEFAULT_ROWS, SCALE_STEP, SENSITIVITIES, ScaleGroup, Snap, UnitKey, ViewState,
+    snap_sensitivity,
+};
 use kymo_core::testing::NoReader;
 use kymo_core::tile::{Direction, prefetch, tiles_for_view};
 use kymo_core::{
@@ -1654,4 +1657,197 @@ fn row_actions_are_jumps_the_rows_slide_in() {
     // Nor scrolling, which follows the pointer.
     view.scroll_points(-30.0, 400.0);
     assert_eq!(view.jumps(), jumps);
+}
+
+/// Equal up to rounding, relative to their size however small.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs())
+}
+
+#[test]
+fn sensitivities_snap_to_the_series() {
+    let cases = [
+        (8e-6, Snap::Nearest, 7e-6),
+        (8.8e-6, Snap::Nearest, 1e-5),
+        (8e-6, Snap::Up, 1e-5),
+        (2e-6, Snap::Up, 2e-6),
+        (2e-6, Snap::Nearest, 2e-6),
+        (1e-6, Snap::Next, 1.5e-6),
+        (1e-6, Snap::Previous, 7e-7),
+        (7e-15, Snap::Next, 1e-14),
+        (150.0, Snap::Previous, 100.0),
+    ];
+    for (value, snap, want) in cases {
+        let got = snap_sensitivity(value, snap);
+        assert!(same(got, want), "{value} {snap:?}: {got}");
+    }
+    for value in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let got = snap_sensitivity(value, Snap::Up);
+        assert!(got == value || (got.is_nan() && value.is_nan()));
+    }
+}
+
+/// Whether `value` is one of [`SENSITIVITIES`] times a power of ten.
+fn in_series(value: f64) -> bool {
+    let mantissa = value / 10f64.powf(value.log10().floor());
+    SENSITIVITIES
+        .iter()
+        .any(|&m| same(m, mantissa) || same(m * 10.0, mantissa))
+}
+
+proptest! {
+    /// Every snap lands in the series, on the side it says.
+    #[test]
+    fn snaps_land_in_the_series(exponent in -16.0..4.0f64) {
+        let value = 10f64.powf(exponent);
+        let up = snap_sensitivity(value, Snap::Up);
+        let next = snap_sensitivity(value, Snap::Next);
+        let previous = snap_sensitivity(value, Snap::Previous);
+        let nearest = snap_sensitivity(value, Snap::Nearest);
+        for x in [up, next, previous, nearest] {
+            prop_assert!(in_series(x), "{x}");
+        }
+        prop_assert!(up >= value * (1.0 - 1e-9) && up <= next);
+        prop_assert!(next > value && previous < value);
+        prop_assert!(next / previous <= 1.5 * 1.5 + 1e-9);
+        prop_assert!(nearest == up || nearest == previous);
+    }
+}
+
+/// [`state`] in a trace area 200 mm tall: rows of 10 mm.
+fn physical_state() -> (Recording, ViewState) {
+    let (rec, mut view) = state();
+    view.set_area_mm(Some(200.0));
+    assert!(view.set_physical(true));
+    (rec, view)
+}
+
+#[test]
+fn a_physical_scale_needs_the_areas_size() {
+    let (_, mut view) = state();
+    assert!(!view.set_physical(true));
+    assert!(!view.physical());
+    assert_eq!(view.group_sensitivity(&eeg_group()), None);
+    assert!(view.set_physical(false));
+    view.set_area_mm(Some(f64::NAN));
+    assert!(!view.set_physical(true));
+}
+
+fn eeg_group() -> ScaleGroup {
+    ScaleGroup::Shared(ChannelKind::EEG, UnitKey::Quantity(Quantity::Voltage))
+}
+
+fn eog_group() -> ScaleGroup {
+    ScaleGroup::Shared(ChannelKind::EOG, UnitKey::Quantity(Quantity::Voltage))
+}
+
+#[test]
+fn a_physical_scale_keeps_amplitudes_per_millimeter() {
+    let (_, mut view) = physical_state();
+    // 20 µV per row of 10 mm.
+    assert!(view.physical());
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
+    // Half as many rows, twice as tall: twice the amplitude per row.
+    view.set_rows(10);
+    assert!(same(view.channel_amplitude(ChannelId(0)), 40.0));
+    // A smaller window: shorter rows.
+    view.set_area_mm(Some(50.0));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 10.0));
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
+    // Back to amplitudes per row, from where they are drawn.
+    assert!(view.set_physical(false));
+    assert_eq!(view.group_sensitivity(&eeg_group()), None);
+    view.set_area_mm(Some(400.0));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 10.0));
+}
+
+#[test]
+fn turning_a_physical_scale_on_rounds_to_the_series() {
+    let (_, mut view) = state();
+    // Rows of 11.5 mm: 20 µV per row is 1.74 µV/mm, 0.15 mV 13 µV/mm.
+    view.set_area_mm(Some(230.0));
+    assert!(view.set_physical(true));
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
+    assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 15e-6));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 23.0));
+    assert!(same(view.channel_amplitude(ChannelId(30)), 15e-3 * 11.5));
+    // Stim codes keep their scale per row, whatever the rows' height.
+    let stim = view.scale_group(ChannelId(31));
+    assert_eq!(view.group_sensitivity(&stim), None);
+    assert!(same(view.channel_amplitude(ChannelId(31)), 1.0));
+    view.set_rows(10);
+    assert!(same(view.channel_amplitude(ChannelId(31)), 1.0));
+    act(&mut view, Action::ScaleUp);
+    assert!(same(
+        view.channel_amplitude(ChannelId(31)),
+        1.0 / SCALE_STEP
+    ));
+}
+
+#[test]
+fn scaling_steps_through_the_series() {
+    let (_, mut view) = physical_state();
+    for want in [1.5e-6, 1e-6, 7e-7] {
+        act(&mut view, Action::ScaleUp);
+        assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), want));
+    }
+    assert!(same(view.channel_amplitude(ChannelId(0)), 7.0));
+    for want in [1e-6, 1.5e-6, 2e-6, 3e-6] {
+        act(&mut view, Action::ScaleDown);
+        assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), want));
+    }
+    // Every group steps: EOG from 15 µV/mm.
+    assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 2e-5));
+    // Pinching scales smoothly.
+    view.gesture(
+        Gesture::Scale { factor: 1.2 },
+        Area {
+            width: 800.0,
+            height: 600.0,
+        },
+        None,
+    );
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2.5e-6));
+    // The next step lands in the series again.
+    act(&mut view, Action::ScaleUp);
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
+}
+
+#[test]
+fn selected_channels_step_on_their_own() {
+    let (rec, mut view) = physical_state();
+    let before = amplitudes(&rec, &view);
+    view.select(ChannelId(3));
+    act(&mut view, Action::ScaleSelectedUp);
+    assert!(same(view.channel_amplitude(ChannelId(3)), 15.0));
+    assert!(view.scaled_alone(ChannelId(3)));
+    let after = amplitudes(&rec, &view);
+    for c in (0..before.len()).filter(|&c| c != 3) {
+        assert_eq!(after[c], before[c], "channel {c}");
+    }
+    act(&mut view, Action::ScaleSelectedDown);
+    act(&mut view, Action::ScaleSelectedDown);
+    assert!(same(view.channel_amplitude(ChannelId(3)), 30.0));
+}
+
+#[test]
+fn auto_scale_rounds_up_with_a_physical_scale() {
+    let (_, mut view) = physical_state();
+    // 25 µV per row of 10 mm fits at 2.5 µV/mm: 3 µV/mm keeps the traces within.
+    view.set_amplitudes([(eeg_group(), 25e-6)].into_iter().collect(), true);
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 3e-6));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 30.0));
+}
+
+#[test]
+fn default_scale_converts_at_the_rows_height_now() {
+    let (_, mut view) = physical_state();
+    act(&mut view, Action::ScaleUp);
+    view.set_rows(10);
+    // Rows of 20 mm: 20 µV per row is 1 µV/mm.
+    act(&mut view, Action::DefaultScale);
+    assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 1e-6));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
+    assert!(view.physical());
 }
