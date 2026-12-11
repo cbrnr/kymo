@@ -1654,7 +1654,7 @@ impl Viewer {
 
         self.view.set_area_mm(
             self.points_per_mm
-                .map(|per_mm| f64::from(traces.height()) / per_mm),
+                .map(|per_mm| [traces.width(), traces.height()].map(|x| f64::from(x) / per_mm)),
         );
 
         // Tiles: ask for what's missing, draw what's cached.

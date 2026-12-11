@@ -6,7 +6,7 @@ use kymo::action::{Action, Gesture};
 use kymo::types;
 use kymo::view::{
     Area, DEFAULT_ROWS, SCALE_STEP, SENSITIVITIES, ScaleGroup, Snap, UnitKey, ViewState,
-    snap_sensitivity,
+    snap_sensitivity, snap_speed,
 };
 use kymo_core::testing::NoReader;
 use kymo_core::tile::{Direction, prefetch, tiles_for_view};
@@ -1717,7 +1717,7 @@ proptest! {
 /// [`state`] in a trace area 200 mm tall: rows of 10 mm.
 fn physical_state() -> (Recording, ViewState) {
     let (rec, mut view) = state();
-    view.set_area_mm(Some(200.0));
+    view.set_area_mm(Some([300.0, 200.0]));
     assert!(view.set_physical(true));
     (rec, view)
 }
@@ -1729,7 +1729,7 @@ fn a_physical_scale_needs_the_areas_size() {
     assert!(!view.physical());
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
     assert!(view.set_physical(false));
-    view.set_area_mm(Some(f64::NAN));
+    view.set_area_mm(Some([300.0, f64::NAN]));
     assert!(!view.set_physical(true));
 }
 
@@ -1752,13 +1752,13 @@ fn a_physical_scale_keeps_amplitudes_per_millimeter() {
     view.set_rows(10);
     assert!(same(view.channel_amplitude(ChannelId(0)), 40.0));
     // A smaller window: shorter rows.
-    view.set_area_mm(Some(50.0));
+    view.set_area_mm(Some([300.0, 50.0]));
     assert!(same(view.channel_amplitude(ChannelId(0)), 10.0));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
     // Back to amplitudes per row, from where they are drawn.
     assert!(view.set_physical(false));
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
-    view.set_area_mm(Some(400.0));
+    view.set_area_mm(Some([300.0, 400.0]));
     assert!(same(view.channel_amplitude(ChannelId(0)), 10.0));
 }
 
@@ -1766,7 +1766,7 @@ fn a_physical_scale_keeps_amplitudes_per_millimeter() {
 fn turning_a_physical_scale_on_rounds_to_the_series() {
     let (_, mut view) = state();
     // Rows of 11.5 mm: 20 µV per row is 1.74 µV/mm, 0.15 mV 13 µV/mm.
-    view.set_area_mm(Some(230.0));
+    view.set_area_mm(Some([300.0, 230.0]));
     assert!(view.set_physical(true));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 2e-6));
     assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 15e-6));
@@ -1850,4 +1850,76 @@ fn default_scale_converts_at_the_rows_height_now() {
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 1e-6));
     assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
     assert!(view.physical());
+}
+
+#[test]
+fn speeds_snap_to_paper_speeds() {
+    let cases = [
+        (40.0, Snap::Nearest, 30.0),
+        (50.0, Snap::Nearest, 60.0),
+        (30.0, Snap::Next, 60.0),
+        (60.0, Snap::Next, 100.0),
+        (10.0, Snap::Previous, 6.0),
+        (7.0, Snap::Up, 10.0),
+        (0.02, Snap::Previous, 0.015),
+    ];
+    for (value, snap, want) in cases {
+        let got = snap_speed(value, snap);
+        assert!(same(got, want), "{value} {snap:?}: {got}");
+    }
+}
+
+fn speed(view: &ViewState) -> f64 {
+    view.speed().expect("a physical scale")
+}
+
+#[test]
+fn a_physical_scale_keeps_the_paper_speed() {
+    let (_, mut view) = state();
+    assert_eq!(view.speed(), None);
+    // 20 s on 250 mm is 12.5 mm/s: 15 mm/s is the nearest paper speed.
+    view.set_area_mm(Some([250.0, 200.0]));
+    assert_eq!(view.speed(), None);
+    act(&mut view, Action::PanRight);
+    assert!(view.set_physical(true));
+    assert!(same(speed(&view), 15.0));
+    assert_time(&view, 5.0..5.0 + 250.0 / 15.0);
+    // Twice as wide: twice the seconds, from the same start.
+    view.set_area_mm(Some([500.0, 200.0]));
+    assert!(same(speed(&view), 15.0));
+    assert_time(&view, 5.0..5.0 + 500.0 / 15.0);
+    // The height doesn't change the time.
+    view.set_area_mm(Some([500.0, 100.0]));
+    assert_time(&view, 5.0..5.0 + 500.0 / 15.0);
+    // Back to a span of its own: resizing keeps it.
+    assert!(view.set_physical(false));
+    assert_eq!(view.speed(), None);
+    view.set_area_mm(Some([250.0, 100.0]));
+    assert_time(&view, 5.0..5.0 + 500.0 / 15.0);
+}
+
+#[test]
+fn zooming_steps_through_paper_speeds() {
+    let (_, mut view) = physical_state();
+    // 20 s on 300 mm.
+    assert!(same(speed(&view), 15.0));
+    for want in [20.0, 30.0, 60.0, 100.0] {
+        act(&mut view, Action::ZoomIn);
+        assert!(same(speed(&view), want));
+    }
+    for want in [60.0, 30.0, 20.0, 15.0, 10.0] {
+        act(&mut view, Action::ZoomOut);
+        assert!(same(speed(&view), want));
+    }
+    assert_time(&view, 0.0..30.0);
+    // Zooming smoothly leaves the series; Default Window returns to it.
+    view.zoom(1.1, 0.0);
+    assert!(same(speed(&view), 11.0));
+    act(&mut view, Action::DefaultWindow);
+    assert!(same(speed(&view), 15.0));
+    // Never beyond the recording: 600 s at most.
+    for _ in 0..20 {
+        act(&mut view, Action::ZoomOut);
+    }
+    assert_time(&view, 0.0..600.0);
 }

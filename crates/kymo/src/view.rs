@@ -29,7 +29,11 @@ pub const ROWS_STEP: f64 = 1.25;
 /// (1, 1.5, 2, 3, 5, 7, 10 µV/mm …), in SI units per millimeter.
 pub const SENSITIVITIES: [f64; 6] = [1.0, 1.5, 2.0, 3.0, 5.0, 7.0];
 
-/// Which value of [`SENSITIVITIES`] [`snap_sensitivity`] takes.
+/// The paper speeds a fixed physical scale zooms through: these times powers of ten (10,
+/// 15, 20, 30, 60 mm/s …), in millimeters per second.
+pub const SPEEDS: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
+
+/// Which value of a series [`snap_sensitivity`] and [`snap_speed`] take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Snap {
     /// The nearest one (on a log scale).
@@ -45,13 +49,25 @@ pub enum Snap {
 /// The value of the series [`SENSITIVITIES`] (times powers of ten) `snap` picks for
 /// `value`; `value` itself if it isn't positive and finite.
 pub fn snap_sensitivity(value: f64, snap: Snap) -> f64 {
+    snap_to(&SENSITIVITIES, value, snap)
+}
+
+/// The value of the series [`SPEEDS`] (times powers of ten) `snap` picks for `value`;
+/// `value` itself if it isn't positive and finite.
+pub fn snap_speed(value: f64, snap: Snap) -> f64 {
+    snap_to(&SPEEDS, value, snap)
+}
+
+/// The value of the series `mantissas` (in [1, 10), times powers of ten) `snap` picks for
+/// `value`; `value` itself if it isn't positive and finite.
+fn snap_to(mantissas: &[f64], value: f64, snap: Snap) -> f64 {
     if !(value.is_finite() && value > 0.0) {
         return value;
     }
     const TOLERANCE: f64 = 1e-9;
     let exponent = value.log10().floor() as i32;
-    let series =
-        (exponent - 1..=exponent + 1).flat_map(|e| SENSITIVITIES.map(|m| m * 10f64.powi(e)));
+    let series = (exponent - 1..=exponent + 1)
+        .flat_map(|e| mantissas.iter().map(move |m| m * 10f64.powi(e)));
     let found = match snap {
         Snap::Nearest => series.min_by(|a, b| {
             let distance = |x: &f64| (x / value).ln().abs();
@@ -238,12 +254,13 @@ pub struct ViewState {
     fitted: HashMap<ScaleGroup, f64>,
     /// The factor on every amplitude from scaling up and down.
     scale: f64,
-    /// The trace area's height in millimeters on screen, if known (see
+    /// The trace area's width and height in millimeters on screen, if known (see
     /// [`set_area_mm`](Self::set_area_mm)).
-    area_mm: Option<f64>,
+    area_mm: Option<[f64; 2]>,
     /// With a fixed physical scale (see [`set_physical`](Self::set_physical)), the row height
     /// in millimeters the defaults were converted at; `None` with amplitudes per row. With
-    /// one, `fitted` and `scale` give amplitudes per millimeter.
+    /// one, `fitted` and `scale` give amplitudes per millimeter, and the span follows the
+    /// trace area's width.
     physical: Option<f64>,
     /// The channels scaled on their own by hand (see [`scale_channels`](Self::scale_channels)),
     /// each a scale group of its own whatever its type's setting.
@@ -611,14 +628,41 @@ impl ViewState {
 
     /// The height of a row in millimeters on screen, if the trace area's is known.
     pub fn row_mm(&self) -> Option<f64> {
-        self.area_mm.map(|mm| mm / self.rows() as f64)
+        self.area_mm.map(|[_, height]| height / self.rows() as f64)
     }
 
-    /// Tells the trace area's height in millimeters on screen (`None` if not known), which
-    /// a fixed physical scale keeps amplitudes per millimeter at. Values that aren't
+    /// Tells the trace area's width and height in millimeters on screen (`None` if not
+    /// known), which a fixed physical scale keeps amplitudes per millimeter and its paper
+    /// speed at: a wider area shows more seconds, from the same start. Sizes that aren't
     /// positive and finite count as not known.
-    pub fn set_area_mm(&mut self, mm: Option<f64>) {
-        self.area_mm = mm.filter(|mm| mm.is_finite() && *mm > 0.0);
+    pub fn set_area_mm(&mut self, mm: Option<[f64; 2]>) {
+        let mm = mm.filter(|mm| mm.iter().all(|x| x.is_finite() && *x > 0.0));
+        let before = std::mem::replace(&mut self.area_mm, mm);
+        if let (true, Some([was, _]), Some([now, _])) = (self.physical(), before, mm)
+            && was != now
+        {
+            self.at_once(|view| {
+                view.span *= now / was;
+                view.clamp();
+            });
+        }
+    }
+
+    /// The paper speed with a fixed physical scale: millimeters on screen per second, where
+    /// the last changes sent the window; `None` without one, or while the trace area's
+    /// size isn't known.
+    pub fn speed(&self) -> Option<f64> {
+        let [width, _] = self.area_mm?;
+        self.physical().then(|| width / self.span)
+    }
+
+    /// Makes the span that of the speed of [`SPEEDS`] `snap` picks from the one now, from
+    /// the same start (as far as the recording goes); nothing without a speed.
+    fn snap_span(&mut self, snap: Snap) {
+        if let (Some(speed), Some([width, _])) = (self.speed(), self.area_mm) {
+            self.span = width / snap_speed(speed, snap);
+            self.clamp();
+        }
     }
 
     /// Whether amplitudes are fixed per millimeter on screen rather than per row.
@@ -641,6 +685,7 @@ impl ViewState {
             let groups = view.all_groups();
             let amplitudes: Vec<f64> = groups.iter().map(|g| view.group_amplitude(g)).collect();
             view.physical = on.then_some(row_mm);
+            view.snap_span(Snap::Nearest);
             view.scale = 1.0;
             for (group, amplitude) in groups.into_iter().zip(amplitudes) {
                 let base = if on && view.fixed(&group) {
@@ -1078,11 +1123,15 @@ impl ViewState {
             Action::ToEnd => self.pan(self.duration),
             // From the window's start, as Default Window keeps it, so zooming in and out
             // returns to the same window unless the end of the recording moved it.
+            Action::ZoomIn if self.physical() => self.snap_span(Snap::Next),
+            Action::ZoomOut if self.physical() => self.snap_span(Snap::Previous),
             Action::ZoomIn => self.zoom(ZOOM_STEP, 0.0),
             Action::ZoomOut => self.zoom(1.0 / ZOOM_STEP, 0.0),
+            // With a fixed physical scale, at the nearest paper speed.
             Action::DefaultWindow => {
                 self.span = self.default_span;
                 self.clamp();
+                self.snap_span(Snap::Nearest);
             }
             Action::Fit => {
                 self.start = 0.0;
