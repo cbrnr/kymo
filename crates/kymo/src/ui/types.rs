@@ -602,13 +602,16 @@ pub fn channel_types_window(
     } else {
         Columns::default()
     };
+    // Room beside the table for the scroll bar, which floats over it rather than over the
+    // last column.
+    let width = columns.total() + egui::style::ScrollStyle::solid().allocated_width();
     Overlay::ChannelTypes.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::ChannelTypes, CHANNEL_TYPES))
         .resizable(false)
         // The window's width counts its frame too; set from the first frame, which egui
         // would lay out narrower, widening the window a frame later.
         .min_width(
-            columns.total()
+            width
                 + egui::Frame::window(&ctx.global_style())
                     .total_margin()
                     .sum()
@@ -619,15 +622,18 @@ pub fn channel_types_window(
                 ui.add(
                     TextEdit::singleline(filter)
                         .hint_text("Filter")
-                        .desired_width(columns.total()),
+                        .desired_width(width),
                 )
             });
             label_for(ui, &field, "Filter Channel Types".to_owned());
             ui.add_space(6.0);
             let shown: Vec<&ChannelKind> = listed.iter().filter(|k| matches(k, filter)).collect();
             let max_height = ui.ctx().content_rect().height() * 0.6;
+            // At its full height from the first frame when it scrolls, rather than growing
+            // into it over several, so the window opens centered.
             egui::ScrollArea::vertical()
                 .max_height(max_height)
+                .min_scrolled_height(max_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     if shown.is_empty() {
@@ -637,17 +643,20 @@ pub fn channel_types_window(
                     type_grid(ui, &shown, types, &columns);
                 });
             ui.add_space(6.0);
-            ui.add(super::hint(
-                "Remove Drift centers a type's traces on their mean over the window and reads \
-                 their values from it. This removes offsets and slow drifts. Without it traces \
-                 are centered on their mean over the whole recording and read as they are. \
-                 Scale Each Channel scales each of a type's channels on its own rather than \
-                 all alike. A type's color in the sidebar sets these two too. Paper Scale is \
-                 the sensitivity a type shows at with View → Paper Scale.",
-            ));
+            ui.add(super::hint("Point at a column's header for what it sets."));
         });
     *types != before
 }
+
+/// What the column headers explain when pointed at.
+const REMOVE_DRIFT_TIP: &str = "Centers a type's traces on their mean over the window and reads \
+     their values from it. This removes offsets and slow drifts. Without it traces are \
+     centered on their mean over the whole recording and read as they are. A type's menu in \
+     the sidebar sets it too.";
+const OWN_SCALE_TIP: &str = "Scales each of a type's channels on its own rather than all \
+     alike. A type's menu in the sidebar sets it too.";
+const PAPER_SCALE_TIP: &str = "The sensitivity a type shows at with View → Paper Scale. An \
+     empty field returns to the type's standard.";
 
 /// Space between the window's columns.
 const GAP: f32 = 12.0;
@@ -725,16 +734,18 @@ fn type_grid(ui: &mut Ui, shown: &[&ChannelKind], types: &mut TypeSettings, colu
         .show(ui, |ui| {
             let header = |text: &str| RichText::new(text).weak();
             fixed(ui, columns.name, Align::Min, &mut |ui| {
-                ui.label(header("Type"));
+                ui.label(header("Type"))
+                    .on_hover_text("Click a type's color to change it.");
             });
             fixed(ui, columns.remove_drift, Align::Center, &mut |ui| {
-                ui.label(header(REMOVE_DRIFT));
+                ui.label(header(REMOVE_DRIFT))
+                    .on_hover_text(REMOVE_DRIFT_TIP);
             });
             fixed(ui, columns.own_scale, Align::Center, &mut |ui| {
-                ui.label(header(OWN_SCALE));
+                ui.label(header(OWN_SCALE)).on_hover_text(OWN_SCALE_TIP);
             });
             fixed(ui, columns.paper, Align::Min, &mut |ui| {
-                ui.label(header(PAPER_SCALE));
+                ui.label(header(PAPER_SCALE)).on_hover_text(PAPER_SCALE_TIP);
             });
             ui.label("");
             ui.label("");
