@@ -7285,20 +7285,28 @@ fn every_channel_type_has_a_row_a_color_and_a_swatch() {
         assert!(colored > 10, "{kind:?}: {colored} pixels of {color:?}");
     }
 
-    // The Channel Types window lists every type kymo knows, alphabetically, each with its
-    // swatch.
+    // The Channel Types window lists the recording's types first, then every other type
+    // kymo knows under Other Types, folded until clicked; each part alphabetically, each
+    // type with its swatch.
     open_channel_types(&mut harness);
-    let mut names: Vec<&str> = kymo_core::KNOWN_KINDS.iter().map(|k| k.name).collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    let tops: Vec<f32> = names
+    assert!(harness.query_by_label("Color of Bio").is_none());
+    harness.get_by_label("Other Types").click();
+    harness.run_steps(4);
+    let top = |name: &str| {
+        harness
+            .get_by_label(&format!("Color of {name}"))
+            .rect()
+            .top()
+    };
+    let mut first: Vec<&str> = present.to_vec();
+    first.sort_by_key(|n| n.to_lowercase());
+    let mut others: Vec<&str> = kymo_core::KNOWN_KINDS
         .iter()
-        .map(|name| {
-            harness
-                .get_by_label(&format!("Color of {name}"))
-                .rect()
-                .top()
-        })
+        .map(|k| k.name)
+        .filter(|n| !present.contains(n))
         .collect();
+    others.sort_by_key(|n| n.to_lowercase());
+    let tops: Vec<f32> = first.iter().chain(&others).map(|n| top(n)).collect();
     assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
     for kind in &KINDS {
         harness.get_by_label(&format!("Color of {}", kind.name()));
@@ -8736,9 +8744,9 @@ fn a_types_menu_sets_it_and_opens_all_types() {
     assert!(harness.query_by_label(ALL_TYPES).is_none());
 }
 
-/// The Channel Types window lists every type kymo knows, the recording's own and those set
-/// before, marked "Built in" or "Custom"; its filter narrows them by name, other spelling
-/// or mark; a box acts at once; Forget drops what was set for a custom type, which stays
+/// The Channel Types window lists the recording's types and custom ones first, those set
+/// before too, custom ones marked "Custom", the other types kymo knows folded under Other
+/// Types; its filter narrows them all by name, other spelling or mark; a box acts at once; Forget drops what was set for a custom type, which stays
 /// listed while the recording has it and otherwise leaves the list; Esc closes it.
 #[test]
 fn the_channel_types_window_lists_filters_and_forgets() {
@@ -8755,25 +8763,24 @@ fn the_channel_types_window_lists_filters_and_forgets() {
     type_options(&mut harness, "EEG channels in Amp");
     harness.get_by_label(ALL_TYPES).click();
     harness.run_steps(10);
-    let mark = |h: &Harness<'_, KymoApp>, name: &str| {
+    let custom = |h: &Harness<'_, KymoApp>, name: &str| {
         let row = h
             .get_by_label(&format!("Color of {name}"))
             .rect()
             .center()
             .y;
-        ["Built in", "Custom"]
-            .into_iter()
-            .find(|m| {
-                h.query_all_by_role_and_label(Role::Label, m)
-                    .any(|n| (n.rect().center().y - row).abs() < 1.0)
-            })
-            .unwrap_or_else(|| panic!("no mark in {name}'s row"))
+        h.query_all_by_role_and_label(Role::Label, "Custom")
+            .any(|n| (n.rect().center().y - row).abs() < 1.0)
     };
-    assert_eq!(mark(&harness, "Temperature"), "Built in");
-    assert_eq!(mark(&harness, "EEG"), "Built in");
-    assert_eq!(mark(&harness, "AUX"), "Custom");
-    assert_eq!(mark(&harness, "Gaze"), "Custom");
-    assert_eq!(mark(&harness, "Joystick"), "Custom");
+    assert!(!custom(&harness, "EEG"));
+    assert!(custom(&harness, "AUX"));
+    assert!(custom(&harness, "Gaze"));
+    assert!(custom(&harness, "Joystick"));
+    // The other types folded.
+    assert!(harness.query_by_label("Color of Temperature").is_none());
+    harness.get_by_label("Other Types").click();
+    harness.run_steps(4);
+    assert!(!custom(&harness, "Temperature"));
     assert!(harness.query_by_label("Reset Temperature").is_none());
     harness.get_by_label("Forget Joystick");
     assert!(harness.query_by_label("Forget AUX").is_none());
