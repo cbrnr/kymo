@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-08
+## [0.5.1] · 2026-12-11
 ### 🌀 Changed
 - Stop Tab from moving the keyboard focus through the main window's controls while a recording is open ([#92](https://github.com/cbrnr/kymo/pull/92) by [Clemens Brunner](https://github.com/cbrnr)).
 - Press the default button of a dialog with Return and its Cancel button with Esc ([#91](https://github.com/cbrnr/kymo/pull/91) by [Clemens Brunner](https://github.com/cbrnr)).

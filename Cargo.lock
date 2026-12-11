@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "kymo"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "kymo-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2136,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "kymo-testgen"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "jiff",
