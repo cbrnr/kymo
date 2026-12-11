@@ -58,6 +58,7 @@ fn options() -> Options {
             ..settings()
         },
         annotation_colors: Default::default(),
+        calibrations: Default::default(),
         recent: Default::default(),
         updates: None,
         update_state: Default::default(),

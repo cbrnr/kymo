@@ -251,12 +251,19 @@ mod mac {
             }
         }
 
-        /// The monitor the window is on, `pixels` in size: keyed by its maker, model and
-        /// serial number, with the width macOS reports for it (from its EDID). macOS makes
-        /// a size up from 72 pixels per inch where the EDID gives none; that one doesn't
-        /// count. `None` if the window is on no screen.
-        pub fn monitor(&self, pixels: [u32; 2]) -> Option<Monitor> {
+        /// The monitor the window is on: its size in the window's pixels, keyed by its
+        /// maker, model and serial number, with the width macOS reports for it (from its
+        /// EDID). macOS makes a size up from 72 pixels per inch where the EDID gives none;
+        /// that one doesn't count. Pixels and size come from the same screen, also while
+        /// the window moves to another. `None` if the window is on no screen.
+        pub fn monitor(&self) -> Option<Monitor> {
             let screen = self.window.screen()?;
+            let frame = screen.frame();
+            let backing = screen.backingScaleFactor();
+            let pixels = [
+                (frame.size.width * backing).round() as u32,
+                (frame.size.height * backing).round() as u32,
+            ];
             let number = screen
                 .deviceDescription()
                 .objectForKey(ns_string!("NSScreenNumber"))?
@@ -317,7 +324,7 @@ impl Chrome {
         match self.0 {}
     }
 
-    pub fn monitor(&self, _: [u32; 2]) -> Option<crate::display::Monitor> {
+    pub fn monitor(&self) -> Option<crate::display::Monitor> {
         match self.0 {}
     }
 }

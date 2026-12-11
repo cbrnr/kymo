@@ -21,12 +21,16 @@ use crate::action::Action;
 use crate::annotations::AnnotationColors;
 use crate::app_mode::AppMode;
 use crate::disk_cache::DiskCache;
+use crate::display::{Calibrations, Density, Monitor, connected_edids, density, match_edid};
 use crate::document::{self, Document, Loading, error_text, file_name, format_duration, plural};
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::opened::Inbox;
 use crate::recent::Recent;
-use crate::settings::{Settings, Theme, load_annotation_colors, save_annotation_colors};
+use crate::settings::{
+    Settings, Theme, load_annotation_colors, load_calibrations, save_annotation_colors,
+    save_calibrations,
+};
 use crate::ui::Overlay;
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
@@ -46,6 +50,11 @@ use crate::viewer::{TopBar, Viewer};
 use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "Kymo";
+
+/// What the monitor the window is on was looked up for: the monitor's size in points and
+/// the system's scale, and on macOS, where the window's screen is asked for, where the
+/// window is.
+type MonitorQuery = (Option<egui::Vec2>, Option<f32>, Option<egui::Pos2>);
 
 /// The smallest the window gets, in points.
 const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
@@ -102,6 +111,8 @@ pub struct Options {
     pub updates: Option<Source>,
     /// When the startup check last ran and the version skipped, from earlier runs.
     pub update_state: UpdateState,
+    /// The widths of the monitors calibrated, as remembered from earlier runs.
+    pub calibrations: Calibrations,
     /// Whether text is in the system's interface font where Kymo has one (macOS, Windows;
     /// see [`crate::ui::fonts`]), as egui's, Ubuntu Light, is thin and looks foreign there;
     /// off for egui's fonts, which lay text out the same on every platform.
@@ -132,6 +143,7 @@ impl Default for Options {
             },
             settings: Settings::default(),
             annotation_colors: AnnotationColors::new(),
+            calibrations: Calibrations::new(),
             recent: Recent::default(),
             updates: None,
             update_state: UpdateState::default(),
@@ -148,6 +160,9 @@ pub struct KymoApp {
     native_menu: Option<NativeMenu>,
     /// The window's title bar, unified with the header bar egui draws (macOS).
     chrome: Option<Chrome>,
+    /// The monitor the window is on, and what it was looked up for (see
+    /// [`monitor_density`](Self::monitor_density)).
+    monitor: Option<(MonitorQuery, Option<Monitor>)>,
     /// Where the toolbar's menu button was last drawn, for the system's menu to open below
     /// it (Windows).
     menu_button: Option<egui::Rect>,
@@ -268,6 +283,7 @@ impl KymoApp {
             native_menu: None,
             menu_button: None,
             chrome: None,
+            monitor: None,
             show_sidebar: true,
             stim_options: EventOptions::default(),
             shortcuts_open: false,
@@ -314,6 +330,44 @@ impl KymoApp {
 
     /// Takes over the window's title bar, made transparent over the window's content: egui
     /// draws the header bar there from now on.
+    /// The density of the monitor the window is on: as calibrated, as the system reports
+    /// it, or nominal (see [`density`]). The monitor is looked up again when its size or the
+    /// system's scale changes, and on macOS when the window moves (to another screen,
+    /// maybe, or as the laptop's lid closes); `None` while the window is on none.
+    fn monitor_density(&mut self, ctx: &egui::Context) -> Option<Density> {
+        let (size, native, position) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.monitor_size,
+                viewport.native_pixels_per_point,
+                viewport.outer_rect.map(|r| r.min),
+            )
+        });
+        let query = (size, native, position.filter(|_| self.chrome.is_some()));
+        if self
+            .monitor
+            .as_ref()
+            .is_none_or(|(asked, _)| *asked != query)
+        {
+            let monitor = match &self.chrome {
+                Some(chrome) => chrome.monitor(),
+                None => size.map(|size| {
+                    let pixels = (size * ctx.pixels_per_point()).round();
+                    let pixels = [pixels.x as u32, pixels.y as u32];
+                    match_edid(pixels, &connected_edids())
+                        .unwrap_or_else(|| Monitor::unknown(pixels))
+                }),
+            };
+            self.monitor = Some((query, monitor));
+        }
+        let monitor = self.monitor.as_ref()?.1.as_ref()?;
+        Some(density(
+            monitor,
+            &self.options.calibrations,
+            native.unwrap_or(1.0),
+        ))
+    }
+
     pub fn set_chrome(&mut self, chrome: Chrome) {
         self.chrome = Some(chrome);
     }
@@ -1024,6 +1078,7 @@ impl KymoApp {
                 toolbar_action = title_bar::show(ui, bar, state, platform);
             }
         };
+        let density = self.monitor_density(ui.ctx());
         // Without a sidebar, the whole window is the main area, in its color.
         let central = egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())));
@@ -1033,6 +1088,9 @@ impl KymoApp {
                     height: insets.top,
                     draw: &mut draw_toolbar,
                 });
+                viewer.set_points_per_mm(
+                    density.map(|d| d.points_per_mm(ui.ctx().pixels_per_point())),
+                );
                 let shown = viewer.show(
                     ui,
                     &self.gpu,
@@ -1912,6 +1970,7 @@ impl eframe::App for KymoApp {
         self.options.settings.save(storage);
         self.options.update_state.save(storage);
         save_annotation_colors(&self.options.annotation_colors, storage);
+        save_calibrations(&self.options.calibrations, storage);
         self.options.recent.save(storage);
     }
 
@@ -2125,6 +2184,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         let options = Options {
             settings: Settings::load(cc.storage),
             annotation_colors: load_annotation_colors(cc.storage),
+            calibrations: load_calibrations(cc.storage),
             recent: Recent::load(cc.storage),
             updates: Some(Source::github()),
             update_state: UpdateState::load(cc.storage),

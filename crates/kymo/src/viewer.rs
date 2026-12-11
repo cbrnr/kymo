@@ -333,6 +333,8 @@ pub struct Viewer {
     status: StatusLine,
     /// Width of the trace area in physical pixels at the last frame.
     width_px: u32,
+    /// egui points per millimeter on the monitor the window is on, if known.
+    points_per_mm: Option<f64>,
     /// Widest channel name, measured once per font size.
     names_width: Option<(f32, f32)>,
     /// The names column's width as dragged, in points, while the recording is open; `None`
@@ -474,6 +476,7 @@ impl Viewer {
             hover: Hover::default(),
             status: StatusLine::default(),
             width_px: 0,
+            points_per_mm: None,
             names_width: None,
             names_dragged: None,
             name_room: 0.0,
@@ -809,6 +812,12 @@ impl Viewer {
     }
 
     /// How wide traces are drawn from the next frame on.
+    /// Tells egui points per millimeter on the monitor the window is on (`None` if not
+    /// known), for a scale fixed per millimeter.
+    pub fn set_points_per_mm(&mut self, points_per_mm: Option<f64>) {
+        self.points_per_mm = points_per_mm.filter(|p| p.is_finite() && *p > 0.0);
+    }
+
     pub fn set_trace_width(&mut self, width: TraceWidth) {
         self.trace_width = width.points();
     }
@@ -1642,6 +1651,11 @@ impl Viewer {
             }
             None => String::new(),
         };
+
+        self.view.set_area_mm(
+            self.points_per_mm
+                .map(|per_mm| f64::from(traces.height()) / per_mm),
+        );
 
         // Tiles: ask for what's missing, draw what's cached.
         self.width_px = size_px[0];
