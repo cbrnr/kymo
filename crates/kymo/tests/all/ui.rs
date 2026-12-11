@@ -8122,7 +8122,10 @@ fn paper_scale_fixes_millimeters() {
     assert!((amplitude / view.group_sensitivity(&eeg).unwrap() - row_mm).abs() < 1e-9);
     // The status line says so, approximate without a calibration.
     let paper = &viewer(&harness).status().paper;
-    assert!(paper.starts_with("≈ ") && paper.ends_with(" mm/s"), "{paper}");
+    assert!(
+        paper.starts_with("≈ ") && paper.ends_with(" mm/s"),
+        "{paper}"
+    );
     harness.get_by_label(paper);
 
     choose(&mut harness, "View", "Paper Scale");
@@ -8130,6 +8133,82 @@ fn paper_scale_fixes_millimeters() {
     assert!(!harness.state().settings().paper_scale);
     assert!(!viewer(&harness).view().physical());
     assert_eq!(viewer(&harness).status().paper, "");
+}
+
+/// Settings' Screen row shows the width of the monitor the window is on, a guess without
+/// a calibration; typing a width or dragging the ruler's end calibrates it, and Reset
+/// drops the calibration.
+#[test]
+fn settings_calibrate_the_screen() {
+    use egui::accesskit::Role;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
+    // A 2560 × 1440 monitor at a scale of 1, which kymo knows nothing more of.
+    let viewport = harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default();
+    viewport.monitor_size = Some(egui::vec2(2560.0, 1440.0));
+    viewport.native_pixels_per_point = Some(1.0);
+    ready(&mut harness);
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(2);
+    let width = |h: &Harness<'_, KymoApp>| {
+        h.get_by_role_and_label(Role::SpinButton, "Screen")
+            .value()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    // 2560 pixels at 96 pixels per inch.
+    assert_eq!(width(&harness), 677.0);
+    harness.get_by_label_contains("a guess (96 pixels per inch)");
+    let reset_enabled = |h: &Harness<'_, KymoApp>| {
+        !h.get_by_role_and_label(Role::Button, "Screen")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(!reset_enabled(&harness));
+
+    // Typed: calibrated, and Paper Scale's millimeters with it.
+    set_field(&mut harness, "Screen", 600.0);
+    assert_eq!(width(&harness), 600.0);
+    harness.get_by_label_contains("as calibrated");
+    assert!(reset_enabled(&harness));
+    choose(&mut harness, "View", "Paper Scale");
+    harness.run_steps(2);
+    let paper = viewer(&harness).status().paper.clone();
+    assert!(!paper.starts_with('≈'), "{paper}");
+    harness
+        .get_by_role_and_label(Role::Button, "Screen")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(width(&harness), 677.0);
+    assert!(viewer(&harness).status().paper.starts_with('≈'));
+
+    // Dragging the ruler's 10 to 400 points from its 0: 4 points per millimeter.
+    let label = harness
+        .get_by_label_contains("a guess (96 pixels per inch)")
+        .rect();
+    let left = harness
+        .get_by_role_and_label(Role::Label, "Screen")
+        .rect()
+        .left() as f32;
+    let per_mm = 96.0 / 25.4;
+    let zero = left.round() + 0.5 + 3.0 * per_mm;
+    let y = label.bottom() as f32 + 6.0 + 6.0 * per_mm;
+    drag(
+        &mut harness,
+        egui::pos2(zero + 100.0 * per_mm, y),
+        egui::pos2(zero + 400.0, y),
+    );
+    harness.run_steps(2);
+    assert!(
+        (width(&harness) - 640.0).abs() <= 1.0,
+        "{}",
+        width(&harness)
+    );
+    harness.get_by_label_contains("as calibrated");
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on

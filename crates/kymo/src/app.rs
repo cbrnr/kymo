@@ -39,7 +39,8 @@ use crate::ui::gpu::Gpu;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
 use crate::ui::push_button::PushButton;
-use crate::ui::settings::settings_window;
+use crate::ui::screen::Screen;
+use crate::ui::settings::{DiskCacheRow, settings_window};
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
@@ -998,14 +999,27 @@ impl KymoApp {
         let mut settings = self.options.settings.clone();
         let mut clear_cache = false;
         let overview = self.settings_open.then(|| self.overview_bytes()).flatten();
+        let native_pixels_per_point = ctx.input(|i| i.viewport().native_pixels_per_point);
+        let screen = self
+            .monitor
+            .as_ref()
+            .and_then(|(_, m)| m.as_ref())
+            .map(|monitor| Screen {
+                monitor,
+                calibrations: &mut self.options.calibrations,
+                native_pixels_per_point: native_pixels_per_point.unwrap_or(1.0),
+            });
         if settings_window(
             &ctx,
             &mut self.settings_open,
             &mut settings,
             &mut self.channel_types_open,
-            &self.disk_cache,
-            overview,
-            &mut clear_cache,
+            DiskCacheRow {
+                cache: &self.disk_cache,
+                overview,
+                clear: &mut clear_cache,
+            },
+            screen,
         ) {
             self.set_settings(settings);
             self.apply_theme(&ctx);

@@ -17,6 +17,7 @@ pub mod minimap;
 pub mod palette;
 pub mod push_button;
 pub mod readout;
+pub mod screen;
 pub mod scrollbar;
 pub mod settings;
 pub mod start;

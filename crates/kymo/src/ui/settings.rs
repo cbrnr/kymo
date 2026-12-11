@@ -10,6 +10,7 @@ use crate::settings::{
 use crate::ui::focus::{self, Ring};
 use crate::ui::minimap;
 use crate::ui::push_button::PushButton;
+use crate::ui::screen::{self, Screen};
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
 use crate::ui::{Overlay, OverlayWindow, window_title};
@@ -20,20 +21,34 @@ pub const EDIT_TYPES: &str = "Edit\u{2026}";
 /// What the Disk Cache row's button is labeled.
 pub const CLEAR_CACHE: &str = "Clear";
 
+/// The disk cache, for Settings' Disk Cache row.
+pub struct DiskCacheRow<'a> {
+    pub cache: &'a DiskCache,
+    /// The bytes the open recording's overviews take, if one is open.
+    pub overview: Option<u64>,
+    /// Set when its Clear button is clicked.
+    pub clear: &'a mut bool,
+}
+
 /// The Settings window, while `open`. Its Channel Types row's button opens the Channel
 /// Types window (`channel_types`); its Disk Cache row, where there is a cache, sets its
-/// limit, shows `cache` and sets `clear_cache` when its button is clicked, and with the
-/// cache off warns of the memory overviews take: `overview` bytes for the open recording,
-/// if there is one. Returns whether a setting changed; the caller applies it at once.
+/// limit, shows the cache and sets `disk.clear` when its button is clicked, and with the
+/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Screen row and the ruler below calibrate the monitor the window is
+/// on, where it is known (`screen`). Returns whether a setting changed; the caller applies
+/// it at once.
 pub fn settings_window(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     channel_types: &mut bool,
-    cache: &DiskCache,
-    overview: Option<u64>,
-    clear_cache: &mut bool,
+    disk: DiskCacheRow,
+    mut screen: Option<Screen>,
 ) -> bool {
+    let DiskCacheRow {
+        cache,
+        overview,
+        clear: clear_cache,
+    } = disk;
     let before = settings.clone();
     let defaults = Settings::default();
     Overlay::Settings.center_on_open(ctx, *open);
@@ -192,7 +207,13 @@ pub fn settings_window(
                             });
                             ui.end_row();
                             hint(ui, "Look for a newer version on GitHub once a day.");
+                            if let Some(screen) = &mut screen {
+                                screen::screen_row(ui, screen);
+                            }
                         });
+                    if let Some(screen) = &mut screen {
+                        screen::ruler(ui, screen);
+                    }
                 });
             ui.add_space(6.0);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {
@@ -203,6 +224,7 @@ pub fn settings_window(
                     scale_bars: settings.scale_bars,
                     minimap: settings.minimap,
                     clock_time: settings.clock_time,
+                    paper_scale: settings.paper_scale,
                     minimap_height: settings.minimap_height,
                     ..Settings::default()
                 };
@@ -216,7 +238,7 @@ pub fn settings_window(
 const GAP: f32 = 12.0;
 
 /// The settings' row labels, in the first column.
-const LABELS: [&str; 11] = [
+const LABELS: [&str; 12] = [
     "Theme",
     "Traces",
     "Channel Types",
@@ -228,6 +250,7 @@ const LABELS: [&str; 11] = [
     "GPU Memory",
     "Disk Cache",
     "Updates",
+    "Screen",
 ];
 
 fn text_width(ctx: &egui::Context, text: &str) -> f32 {
