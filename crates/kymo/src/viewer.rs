@@ -21,6 +21,7 @@ use kymo_core::{annotation_file, channel_file};
 use crate::action::{Action, Gesture};
 use crate::annotations::{self, Legend, Marks};
 use crate::annotations::{AnnotationColor, AnnotationColors};
+use crate::display::{Density, Source};
 use crate::document::{Document, Summary, format_duration};
 use crate::elastic::Elastic;
 use crate::history::{self, Change, History, Mark};
@@ -43,6 +44,7 @@ use crate::ui::header::{
 };
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
+use crate::ui::readout::display_unit;
 use crate::ui::types::channel_menu_items;
 use crate::ui::{elide_middle, readout, scrollbar, status, theme};
 use crate::view::{Area, ScaleGroup, ViewState};
@@ -204,6 +206,8 @@ pub struct StatusLine {
     /// the recording's end: the widest it gets at these decimals, whose width it keeps.
     pub range: String,
     pub widest_range: String,
+    /// The paper scale (see [`status::paper_text`]); empty without one.
+    pub paper: String,
 }
 
 /// Each row's values (see [`crate::row_values`]) at the left edge of `traces`, `height`
@@ -333,6 +337,8 @@ pub struct Viewer {
     status: StatusLine,
     /// Width of the trace area in physical pixels at the last frame.
     width_px: u32,
+    /// The density of the monitor the window is on, if known.
+    density: Option<Density>,
     /// Widest channel name, measured once per font size.
     names_width: Option<(f32, f32)>,
     /// The names column's width as dragged, in points, while the recording is open; `None`
@@ -362,6 +368,9 @@ pub struct Viewer {
     trace_width: f32,
     /// Whether times are times of day, where the recording has a start time.
     clock_time: bool,
+    /// Whether the view is to have a fixed physical scale (see
+    /// [`set_paper_scale`](Self::set_paper_scale)).
+    paper_scale: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     /// Whether the status line is shown below the traces.
@@ -474,6 +483,7 @@ impl Viewer {
             hover: Hover::default(),
             status: StatusLine::default(),
             width_px: 0,
+            density: None,
             names_width: None,
             names_dragged: None,
             name_room: 0.0,
@@ -487,6 +497,7 @@ impl Viewer {
             antialias: true,
             trace_width: TraceWidth::default().points(),
             clock_time: false,
+            paper_scale: false,
             show_scale_bars: true,
             show_status_bar: true,
             scale_bars: Vec::new(),
@@ -809,6 +820,12 @@ impl Viewer {
     }
 
     /// How wide traces are drawn from the next frame on.
+    /// Tells the density of the monitor the window is on (`None` if not known), for a
+    /// scale fixed per millimeter.
+    pub fn set_density(&mut self, density: Option<Density>) {
+        self.density = density.filter(|d| d.pixels_per_mm.is_finite() && d.pixels_per_mm > 0.0);
+    }
+
     pub fn set_trace_width(&mut self, width: TraceWidth) {
         self.trace_width = width.points();
     }
@@ -817,6 +834,12 @@ impl Viewer {
     /// start time.
     pub fn set_clock_time(&mut self, on: bool) {
         self.clock_time = on;
+    }
+
+    /// Whether amplitudes are per millimeter on screen and time a paper speed: from the
+    /// next frame that knows the trace area's size in millimeters on.
+    pub fn set_paper_scale(&mut self, on: bool) {
+        self.paper_scale = on;
     }
 
     /// Whether the recording has a start time, for Show Clock Time.
@@ -898,6 +921,12 @@ impl Viewer {
     /// Seconds [`Action::DefaultWindow`] shows from now on.
     pub fn set_default_span(&mut self, seconds: f64) {
         self.view.set_default_span(seconds);
+    }
+
+    /// Millimeters per second [`Action::DefaultWindow`] and turning on Paper Scale show
+    /// from now on.
+    pub fn set_paper_speed(&mut self, mm_per_second: f64) {
+        self.view.set_paper_speed(mm_per_second);
     }
 
     /// The file the recording's pyramids live in, if they live in one.
@@ -1318,11 +1347,27 @@ impl Viewer {
                 ui.label(&self.status.left);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     go_to = self.range_button(ui, keymap).clicked();
+                    if !self.status.paper.is_empty() {
+                        ui.label(&self.status.paper)
+                            .on_hover_text(self.paper_hint());
+                    }
                     ui.label(&self.status.right);
                 });
             });
         });
         go_to
+    }
+
+    /// What the paper scale's millimeters rest on, for its tooltip.
+    fn paper_hint(&self) -> String {
+        let source = match self.density.map(|d| d.source) {
+            Some(Source::Calibrated) => {
+                return "Paper Scale is calibrated for this screen.".to_owned();
+            }
+            Some(Source::Reported) => "uses the size the system reports for this screen",
+            _ => "assumes 96 pixels per inch because the screen's size isn't known",
+        };
+        format!("Paper Scale {source}. Calibrate the screen in Settings for exact millimeters.")
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a
@@ -1460,7 +1505,38 @@ impl Viewer {
             right,
             range: status::range_text(time.start, time.end, decimals, clock),
             widest_range: status::range_text(end, end, decimals, clock),
+            paper: self.paper_text(),
         }
+    }
+
+    /// The paper scale of the types on screen (those that share one, but stim), in the
+    /// order of their first rows; empty without a paper scale.
+    fn paper_text(&self) -> String {
+        let Some(speed) = self.view.speed() else {
+            return String::new();
+        };
+        let rec = &self.document.recording;
+        let mut groups: Vec<ScaleGroup> = Vec::new();
+        let mut sensitivities = Vec::new();
+        for &c in self.view.visible_channels() {
+            let group = self.view.scale_group(c);
+            if !matches!(group, ScaleGroup::Shared(..)) || groups.contains(&group) {
+                continue;
+            }
+            let Some(si) = self.view.group_sensitivity(&group) else {
+                continue;
+            };
+            let kind = self.view.kind_of(c);
+            let (unit, factor) = display_unit(kind, &rec.channel(c).unit);
+            sensitivities.push(status::Sensitivity {
+                name: kind.name().to_owned(),
+                value: si / self.view.to_si(c) * factor,
+                unit,
+            });
+            groups.push(group);
+        }
+        let approximate = self.density.is_none_or(|d| d.approximate());
+        status::paper_text(&sensitivities, speed, approximate)
     }
 
     /// Channel names, traces, the time axis, both scrollbars or the row scrollbar and the
@@ -1643,6 +1719,17 @@ impl Viewer {
             None => String::new(),
         };
 
+        self.view.set_area_mm(
+            self.density
+                .map(|d| d.points_per_mm(ui.ctx().pixels_per_point()))
+                .map(|per_mm| [traces.width(), traces.height()].map(|x| f64::from(x) / per_mm)),
+        );
+        // Animated but as the recording opens.
+        if self.view.physical() != self.paper_scale {
+            let animate = self.first_frame.is_some();
+            self.view.set_physical(self.paper_scale, animate);
+        }
+
         // Tiles: ask for what's missing, draw what's cached.
         self.width_px = size_px[0];
         let rec = &self.document.recording;
@@ -1806,6 +1893,10 @@ impl Viewer {
         drawn.channels = slots.iter().map(|&(c, _)| c).collect();
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
+        // With Paper Scale a recording opens at the types' sensitivities, not fitted.
+        if self.opening_fit && self.view.physical() {
+            self.auto_scale = false;
+        }
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
             let fit = scale::fit(rec, &self.view, &query, size_px[0]);
             self.view.set_amplitudes(fit, !self.opening_fit);

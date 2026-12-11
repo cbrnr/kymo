@@ -82,6 +82,56 @@ fn format_number(value: f64, digits: i32) -> String {
     }
 }
 
+/// A type's sensitivity with a paper scale, for [`paper_text`]: its name, and its value
+/// per millimeter in `unit`, a unit of its readings ("µV", "fT/cm").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sensitivity {
+    pub name: String,
+    pub value: f64,
+    pub unit: String,
+}
+
+/// The paper scale in the status line: each type's sensitivity per millimeter, in the
+/// prefix that suits it ("7 µV/mm", "500 nV/mm", "20 fT/cm per mm", "2 per mm" without a
+/// unit), named when there are
+/// several, then the paper speed; "≈" first while the screen's size isn't calibrated.
+pub fn paper_text(sensitivities: &[Sensitivity], speed: f64, approximate: bool) -> String {
+    let named = sensitivities.len() > 1;
+    let parts = sensitivities.iter().map(|s| {
+        let (value, unit) = crate::scale_bar::fitted(s.value, &s.unit);
+        let per_mm = if unit.is_empty() || unit.contains('/') {
+            format!("{unit} per mm").trim_start().to_owned()
+        } else {
+            format!("{unit}/mm")
+        };
+        let text = format!("{} {per_mm}", crate::ui::types::format_sensitivity(value));
+        if named {
+            format!("{} {text}", s.name)
+        } else {
+            text
+        }
+    });
+    let text = parts
+        .chain([format!("{} mm/s", round_number(speed))])
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if approximate {
+        format!("≈ {text}")
+    } else {
+        text
+    }
+}
+
+/// `value` with 2 significant digits and no trailing zeros: "7", "1.5", "0.15", "150".
+fn round_number(value: f64) -> String {
+    let text = format_number(value, 2);
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
 /// A reading as text: "−12.34 µV", or "−20.1 … 15.27 µV" for an envelope.
 pub fn reading_text(reading: Reading, unit: &str) -> String {
     match reading {

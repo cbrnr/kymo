@@ -21,12 +21,16 @@ use crate::action::Action;
 use crate::annotations::AnnotationColors;
 use crate::app_mode::AppMode;
 use crate::disk_cache::DiskCache;
+use crate::display::{Calibrations, Density, Monitor, connected_edids, density, match_edid};
 use crate::document::{self, Document, Loading, error_text, file_name, format_duration, plural};
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::opened::Inbox;
 use crate::recent::Recent;
-use crate::settings::{Settings, Theme, load_annotation_colors, save_annotation_colors};
+use crate::settings::{
+    Settings, Theme, load_annotation_colors, load_calibrations, save_annotation_colors,
+    save_calibrations,
+};
 use crate::ui::Overlay;
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
@@ -34,8 +38,9 @@ use crate::ui::go_to::{GoToField, go_to_window};
 use crate::ui::gpu::Gpu;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
+use crate::ui::paper_scale::{Screen, paper_scale_window};
 use crate::ui::push_button::PushButton;
-use crate::ui::settings::settings_window;
+use crate::ui::settings::{DiskCacheRow, settings_window};
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
@@ -46,6 +51,11 @@ use crate::viewer::{TopBar, Viewer};
 use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "Kymo";
+
+/// What the monitor the window is on was looked up for: the monitor's size in points and
+/// the system's scale, and on macOS, where the window's screen is asked for, where the
+/// window is.
+type MonitorQuery = (Option<egui::Vec2>, Option<f32>, Option<egui::Pos2>);
 
 /// The smallest the window gets, in points.
 const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
@@ -102,6 +112,8 @@ pub struct Options {
     pub updates: Option<Source>,
     /// When the startup check last ran and the version skipped, from earlier runs.
     pub update_state: UpdateState,
+    /// The widths of the monitors calibrated, as remembered from earlier runs.
+    pub calibrations: Calibrations,
     /// Whether text is in the system's interface font where Kymo has one (macOS, Windows;
     /// see [`crate::ui::fonts`]), as egui's, Ubuntu Light, is thin and looks foreign there;
     /// off for egui's fonts, which lay text out the same on every platform.
@@ -132,6 +144,7 @@ impl Default for Options {
             },
             settings: Settings::default(),
             annotation_colors: AnnotationColors::new(),
+            calibrations: Calibrations::new(),
             recent: Recent::default(),
             updates: None,
             update_state: UpdateState::default(),
@@ -148,6 +161,9 @@ pub struct KymoApp {
     native_menu: Option<NativeMenu>,
     /// The window's title bar, unified with the header bar egui draws (macOS).
     chrome: Option<Chrome>,
+    /// The monitor the window is on, and what it was looked up for (see
+    /// [`monitor_density`](Self::monitor_density)).
+    monitor: Option<(MonitorQuery, Option<Monitor>)>,
     /// Where the toolbar's menu button was last drawn, for the system's menu to open below
     /// it (Windows).
     menu_button: Option<egui::Rect>,
@@ -166,6 +182,7 @@ pub struct KymoApp {
     info_open: bool,
     /// Whether the Channel Types window is open, and what its filter holds.
     channel_types_open: bool,
+    paper_scale_open: bool,
     channel_types_filter: String,
     /// Go to Time…, and what its field holds.
     go_to_open: bool,
@@ -268,6 +285,7 @@ impl KymoApp {
             native_menu: None,
             menu_button: None,
             chrome: None,
+            monitor: None,
             show_sidebar: true,
             stim_options: EventOptions::default(),
             shortcuts_open: false,
@@ -277,6 +295,7 @@ impl KymoApp {
             trimmed: None,
             info_open: false,
             channel_types_open: false,
+            paper_scale_open: false,
             channel_types_filter: String::new(),
             go_to_open: false,
             go_to: GoToField::default(),
@@ -314,6 +333,44 @@ impl KymoApp {
 
     /// Takes over the window's title bar, made transparent over the window's content: egui
     /// draws the header bar there from now on.
+    /// The density of the monitor the window is on: as calibrated, as the system reports
+    /// it, or nominal (see [`density`]). The monitor is looked up again when its size or the
+    /// system's scale changes, and on macOS when the window moves (to another screen,
+    /// maybe, or as the laptop's lid closes). Nominal while the window's monitor isn't
+    /// known.
+    fn monitor_density(&mut self, ctx: &egui::Context) -> Density {
+        let (size, native, position) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.monitor_size,
+                viewport.native_pixels_per_point,
+                viewport.outer_rect.map(|r| r.min),
+            )
+        });
+        let query = (size, native, position.filter(|_| self.chrome.is_some()));
+        if self
+            .monitor
+            .as_ref()
+            .is_none_or(|(asked, _)| *asked != query)
+        {
+            let monitor = match &self.chrome {
+                Some(chrome) => chrome.monitor(),
+                None => size.map(|size| {
+                    let pixels = (size * ctx.pixels_per_point()).round();
+                    let pixels = [pixels.x as u32, pixels.y as u32];
+                    match_edid(pixels, &connected_edids())
+                        .unwrap_or_else(|| Monitor::unknown(pixels))
+                }),
+            };
+            self.monitor = Some((query, monitor));
+        }
+        let native = native.unwrap_or(1.0);
+        match self.monitor.as_ref().and_then(|(_, m)| m.as_ref()) {
+            Some(monitor) => density(monitor, &self.options.calibrations, native),
+            None => Density::nominal(native),
+        }
+    }
+
     pub fn set_chrome(&mut self, chrome: Chrome) {
         self.chrome = Some(chrome);
     }
@@ -379,6 +436,10 @@ impl KymoApp {
         self.channel_types_open
     }
 
+    pub fn paper_scale_open(&self) -> bool {
+        self.paper_scale_open
+    }
+
     pub fn settings(&self) -> &Settings {
         &self.options.settings
     }
@@ -398,11 +459,13 @@ impl KymoApp {
         if let State::Ready(viewer) = &mut self.state {
             viewer.cache().set_budget(settings.tile_cache_bytes());
             viewer.set_default_span(settings.default_window_s);
+            viewer.set_paper_speed(settings.paper_speed);
             viewer.set_trace_width(settings.trace_width);
             viewer.set_animations(settings.animations);
             viewer.set_scale_bars(settings.scale_bars);
             viewer.set_status_bar(settings.status_bar);
             viewer.set_clock_time(settings.clock_time);
+            viewer.set_paper_scale(settings.paper_scale);
             viewer.set_minimap(
                 settings.minimap,
                 settings.minimap_height,
@@ -667,6 +730,7 @@ impl KymoApp {
             scale_bars: self.options.settings.scale_bars,
             minimap: self.options.settings.minimap,
             clock_time: self.options.settings.clock_time,
+            paper_scale: self.options.settings.paper_scale,
             start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
             shown: viewer.is_some_and(|v| v.legend().shown_count().0 > 0),
@@ -688,6 +752,7 @@ impl KymoApp {
                 Overlay::GoToTime => self.go_to_open,
                 Overlay::RecordingInfo => self.info_open,
                 Overlay::ChannelTypes => self.channel_types_open,
+                Overlay::PaperScale => self.paper_scale_open,
             })
             .collect()
     }
@@ -717,6 +782,7 @@ impl KymoApp {
             Overlay::GoToTime => &mut self.go_to_open,
             Overlay::RecordingInfo => &mut self.info_open,
             Overlay::ChannelTypes => &mut self.channel_types_open,
+            Overlay::PaperScale => &mut self.paper_scale_open,
         }
     }
 
@@ -942,14 +1008,20 @@ impl KymoApp {
         let mut settings = self.options.settings.clone();
         let mut clear_cache = false;
         let overview = self.settings_open.then(|| self.overview_bytes()).flatten();
+        let native_pixels_per_point = ctx
+            .input(|i| i.viewport().native_pixels_per_point)
+            .unwrap_or(1.0);
         if settings_window(
             &ctx,
             &mut self.settings_open,
             &mut settings,
             &mut self.channel_types_open,
-            &self.disk_cache,
-            overview,
-            &mut clear_cache,
+            DiskCacheRow {
+                cache: &self.disk_cache,
+                overview,
+                clear: &mut clear_cache,
+            },
+            &mut self.paper_scale_open,
         ) {
             self.set_settings(settings);
             self.apply_theme(&ctx);
@@ -963,6 +1035,21 @@ impl KymoApp {
             let repaint = ctx.clone();
             self.disk_cache
                 .clear(keep, move || repaint.request_repaint());
+        }
+        let monitor = self.monitor.as_ref().and_then(|(_, m)| m.as_ref());
+        let mut settings = self.options.settings.clone();
+        if paper_scale_window(
+            &ctx,
+            &mut self.paper_scale_open,
+            &mut settings.paper_speed,
+            &mut self.channel_types_open,
+            monitor.map(|monitor| Screen {
+                monitor,
+                calibrations: &mut self.options.calibrations,
+                native_pixels_per_point,
+            }),
+        ) {
+            self.set_settings(settings);
         }
         let mut settings = self.options.settings.clone();
         let recording_types = self.viewer().map(|v| v.view().kinds()).unwrap_or_default();
@@ -1024,6 +1111,7 @@ impl KymoApp {
                 toolbar_action = title_bar::show(ui, bar, state, platform);
             }
         };
+        let density = self.monitor_density(ui.ctx());
         // Without a sidebar, the whole window is the main area, in its color.
         let central = egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())));
@@ -1033,6 +1121,7 @@ impl KymoApp {
                     height: insets.top,
                     draw: &mut draw_toolbar,
                 });
+                viewer.set_density(Some(density));
                 let shown = viewer.show(
                     ui,
                     &self.gpu,
@@ -1191,6 +1280,10 @@ impl KymoApp {
             }),
             Action::ToggleClockTime => self.set_settings(Settings {
                 clock_time: !self.options.settings.clock_time,
+                ..self.options.settings.clone()
+            }),
+            Action::TogglePaperScale => self.set_settings(Settings {
+                paper_scale: !self.options.settings.paper_scale,
                 ..self.options.settings.clone()
             }),
             // In front too if it was open, behind Channel Types, which opens over it.
@@ -1476,7 +1569,7 @@ impl KymoApp {
             self.notice = Some((
                 "Could Not Load the Channels".to_owned(),
                 format!(
-                    "{} holds channel types. Open a recording first, then drop it on it.",
+                    "{} holds channel types. Open a recording first and then drop the file onto it.",
                     file_name(&path)
                 ),
             ));
@@ -1484,7 +1577,7 @@ impl KymoApp {
             self.notice = Some((
                 "Could Not Load the Annotations".to_owned(),
                 format!(
-                    "{} holds annotations. Open a recording first, then drop them on it.",
+                    "{} holds annotations. Open a recording first and then drop the file onto it.",
                     file_name(&path)
                 ),
             ));
@@ -1884,6 +1977,8 @@ impl KymoApp {
                 viewer.set_scale_bars(self.options.settings.scale_bars);
                 viewer.set_status_bar(self.options.settings.status_bar);
                 viewer.set_clock_time(self.options.settings.clock_time);
+                viewer.set_paper_speed(self.options.settings.paper_speed);
+                viewer.set_paper_scale(self.options.settings.paper_scale);
                 viewer.set_minimap(
                     self.options.settings.minimap,
                     self.options.settings.minimap_height,
@@ -1912,6 +2007,7 @@ impl eframe::App for KymoApp {
         self.options.settings.save(storage);
         self.options.update_state.save(storage);
         save_annotation_colors(&self.options.annotation_colors, storage);
+        save_calibrations(&self.options.calibrations, storage);
         self.options.recent.save(storage);
     }
 
@@ -1973,6 +2069,7 @@ struct AppMenuState {
     scale_bars: bool,
     minimap: bool,
     clock_time: bool,
+    paper_scale: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
     /// Whether the recording has stim channels, whose codes the rule annotates.
@@ -2025,6 +2122,7 @@ impl MenuState for AppMenuState {
             Action::ToggleMinimap => Some(self.minimap),
             // Off where it can't apply.
             Action::ToggleClockTime => Some(self.clock_time && self.start_time),
+            Action::TogglePaperScale => Some(self.paper_scale),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }
@@ -2125,6 +2223,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         let options = Options {
             settings: Settings::load(cc.storage),
             annotation_colors: load_annotation_colors(cc.storage),
+            calibrations: load_calibrations(cc.storage),
             recent: Recent::load(cc.storage),
             updates: Some(Source::github()),
             update_state: UpdateState::load(cc.storage),

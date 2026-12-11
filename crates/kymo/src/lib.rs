@@ -9,6 +9,7 @@ pub mod app;
 pub mod app_mode;
 pub mod cli;
 pub mod disk_cache;
+pub mod display;
 pub mod document;
 pub mod elastic;
 pub mod history;

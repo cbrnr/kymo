@@ -17,6 +17,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::menus::check_item;
 use crate::ui::palette::type_color;
 use crate::ui::push_button::PushButton;
+use crate::ui::readout::sensitivity_unit;
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// The window's title, and the button that opens it.
@@ -444,8 +445,104 @@ pub fn channel_menu_items(
 const REMOVE_DRIFT: &str = "Remove Drift";
 const OWN_SCALE: &str = "Scale Each Channel";
 
+/// The sensitivity column's header.
+const PAPER_SCALE: &str = "Paper Scale";
+
+/// What a type's Paper Scale field is named, for screen readers.
+pub fn sensitivity_label(kind: &ChannelKind) -> String {
+    format!("Paper Scale of {}", kind.name())
+}
+
+/// The Paper Scale field's width, in ems.
+const SENSITIVITY_EMS: f32 = 4.0;
+
+/// The widest unit a Paper Scale field has after it.
+const WIDEST_UNIT: &str = "fT/cm per mm";
+
+/// A type's Paper Scale sensitivity as a field, in the unit [`sensitivity_unit`] gives,
+/// which follows it. What is typed applies when the field loses the focus (Return or a click
+/// elsewhere): a positive number sets it, nothing returns it to the type's standard, and
+/// anything else (or Esc) leaves it as it was.
+fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) {
+    let (unit, per_si) = sensitivity_unit(kind);
+    let shown = types
+        .sensitivity(kind)
+        .map(|s| format_sensitivity(s * per_si))
+        .unwrap_or_default();
+    let id = ui.make_persistent_id(("paper scale", kind.key()));
+    let typed = ui.data_mut(|d| d.get_temp::<String>(id));
+    let mut text = typed.clone().unwrap_or_else(|| shown.clone());
+    let em = egui::TextStyle::Body.resolve(ui.style()).size;
+    // Plain text in the table, a field while pointed at or edited (as last drawn).
+    let edit_id = id.with("field");
+    let framed = ui.ctx().read_response(edit_id).is_some_and(|r| r.hovered())
+        || ui.memory(|m| m.has_focus(edit_id));
+    let response = focus::control(ui, Ring::Edge, |ui| {
+        if !framed {
+            // The frame's fill and stroke clear, its size kept, so the text stays put.
+            let visuals = ui.visuals_mut();
+            visuals.extreme_bg_color = egui::Color32::TRANSPARENT;
+            visuals.text_edit_bg_color = Some(egui::Color32::TRANSPARENT);
+            for widget in [
+                &mut visuals.widgets.noninteractive,
+                &mut visuals.widgets.inactive,
+            ] {
+                widget.bg_stroke.color = egui::Color32::TRANSPARENT;
+            }
+        }
+        ui.add(
+            TextEdit::singleline(&mut text)
+                .id(edit_id)
+                .desired_width(em * SENSITIVITY_EMS)
+                .align(egui::Align2::RIGHT_CENTER),
+        )
+    });
+    label_for(ui, &response, sensitivity_label(kind));
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else {
+        if response.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            let text = text.trim().replace(',', ".");
+            if text.is_empty() {
+                types.set_sensitivity(kind, None);
+            } else if let Ok(value) = text.parse::<f64>()
+                && value.is_finite()
+                && value > 0.0
+            {
+                types.set_sensitivity(kind, Some(value / per_si));
+            }
+        }
+        if typed.is_some() {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+    }
+    ui.label(RichText::new(unit).weak());
+}
+
+/// A sensitivity as its field shows it: three significant digits without trailing zeros
+/// (7, 0.0015, 150), and with an exponent below 0.001 (1e-5), as a field can take it back.
+pub fn format_sensitivity(value: f64) -> String {
+    let trim = |text: &str| {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    if !(value.is_finite() && value > 0.0) {
+        return trim(&format!("{value:.3}"));
+    }
+    if value < 1e-3 {
+        let text = format!("{value:.2e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        return format!("{}e{exponent}", trim(mantissa));
+    }
+    let decimals = (2 - value.log10().floor() as i32).max(0) as usize;
+    trim(&format!("{value:.decimals$}"))
+}
+
 /// What the window marks types kymo knows and the others with.
-const BUILT_IN: &str = "Built in";
+/// What the window marks types kymo doesn't know with, after their names.
 const CUSTOM: &str = "Custom";
 
 /// Names a widget for screen readers (and tests), whatever its text says.
@@ -476,18 +573,14 @@ pub fn listed_types(types: &TypeSettings, recording: &[ChannelKind]) -> Vec<Chan
 }
 
 /// Whether `kind` matches the window's filter: its name or another of its spellings
-/// contains `filter`, or "Built in" or "Custom" does, as the window marks it; ignoring case
-/// and surrounding spaces. Everything matches an empty filter.
+/// contains `filter`, or "Custom" does for a type kymo doesn't know, as the window marks
+/// it; ignoring case and surrounding spaces. Everything matches an empty filter.
 pub fn matches(kind: &ChannelKind, filter: &str) -> bool {
     let filter = filter.trim().to_lowercase();
     if filter.is_empty() {
         return true;
     }
-    let origin = if kind.known().is_some() {
-        BUILT_IN
-    } else {
-        CUSTOM
-    };
+    let origin = if kind.known().is_some() { "" } else { CUSTOM };
     let aliases = kind.known().map_or(&[][..], |k| k.aliases);
     [kind.name(), kind.key(), origin]
         .into_iter()
@@ -522,13 +615,19 @@ pub fn channel_types_window(
     } else {
         Columns::default()
     };
+    // Room beside the table for the scroll bar, which floats over it rather than over the
+    // last column.
+    let width = columns.total() + egui::style::ScrollStyle::solid().allocated_width();
+    if !shown {
+        ctx.data_mut(|d| d.remove_temp::<Vec<String>>(first_types_id()));
+    }
     Overlay::ChannelTypes.center_on_open(ctx, *open);
     egui::Window::new(window_title(ctx, Overlay::ChannelTypes, CHANNEL_TYPES))
         .resizable(false)
         // The window's width counts its frame too; set from the first frame, which egui
         // would lay out narrower, widening the window a frame later.
         .min_width(
-            columns.total()
+            width
                 + egui::Frame::window(&ctx.global_style())
                     .total_margin()
                     .sum()
@@ -539,34 +638,72 @@ pub fn channel_types_window(
                 ui.add(
                     TextEdit::singleline(filter)
                         .hint_text("Filter")
-                        .desired_width(columns.total()),
+                        .desired_width(width),
                 )
             });
             label_for(ui, &field, "Filter Channel Types".to_owned());
             ui.add_space(6.0);
             let shown: Vec<&ChannelKind> = listed.iter().filter(|k| matches(k, filter)).collect();
+            // The recording's types and custom ones first, as the window opened, so that
+            // rows don't move while they change; the others folded, open while filtering.
+            let first_id = first_types_id();
+            let first: Vec<String> = ui.data_mut(|d| {
+                d.get_temp_mut_or_insert_with(first_id, || {
+                    listed
+                        .iter()
+                        .filter(|k| k.known().is_none() || recording.contains(k))
+                        .map(|k| k.key().to_owned())
+                        .collect::<Vec<String>>()
+                })
+                .clone()
+            });
+            let (top, others): (Vec<&ChannelKind>, Vec<&ChannelKind>) = shown
+                .iter()
+                .partition(|k| first.iter().any(|key| key == k.key()));
+            let filtering = !filter.trim().is_empty();
             let max_height = ui.ctx().content_rect().height() * 0.6;
+            // At its full height from the first frame when it scrolls, rather than growing
+            // into it over several, so the window opens centered.
             egui::ScrollArea::vertical()
                 .max_height(max_height)
+                .min_scrolled_height(max_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     if shown.is_empty() {
                         ui.label(RichText::new("No channel types match.").weak());
                         return;
                     }
-                    type_grid(ui, &shown, types, &columns);
+                    header_grid(ui, &columns);
+                    if top.is_empty() || (others.is_empty() && !filtering) {
+                        type_grid(ui, "channel types", &shown, types, &columns);
+                        return;
+                    }
+                    type_grid(ui, "channel types", &top, types, &columns);
+                    if !others.is_empty() {
+                        egui::CollapsingHeader::new(OTHER_TYPES)
+                            .id_salt("other channel types")
+                            .default_open(false)
+                            .open(filtering.then_some(true))
+                            .show_unindented(ui, |ui| {
+                                type_grid(ui, "other channel types", &others, types, &columns);
+                            });
+                    }
                 });
-            ui.add_space(6.0);
-            ui.add(super::hint(
-                "Remove Drift centers a type's traces on their mean over the window and reads \
-                 their values from it, so offsets and slow drifts are gone; otherwise traces \
-                 are centered on their mean over the whole recording, stay still and read as \
-                 they are. Scale Each Channel scales each of its channels on its own, rather than all alike. A type's color \
-                 in the sidebar sets them too.",
-            ));
         });
     *types != before
 }
+
+/// Where the window keeps which types it lists first while it is open.
+fn first_types_id() -> egui::Id {
+    egui::Id::unique("kymo channel types listed first")
+}
+
+/// What the column headers explain when pointed at.
+const REMOVE_DRIFT_TIP: &str = "Centers traces on their mean over the window and reads values \
+     from it. Without it the mean is over the whole recording.";
+const OWN_SCALE_TIP: &str = "Scales each channel on its own rather than all alike.";
+const PAPER_SCALE_TIP: &str = "The sensitivity with Paper Scale on. Empty returns to the standard.";
+const TYPE_TIP: &str = "Click a color to change it.";
 
 /// Space between the window's columns.
 const GAP: f32 = 12.0;
@@ -583,7 +720,7 @@ struct Columns {
     name: f32,
     remove_drift: f32,
     own_scale: f32,
-    origin: f32,
+    paper: f32,
     button: f32,
 }
 
@@ -599,52 +736,95 @@ impl Columns {
             })
         };
         let row = ctx.fonts_mut(|f| f.row_height(&font));
-        let names = listed.iter().map(|k| width(k.name())).fold(0.0, f32::max);
+        // Custom types' names have the mark after them.
+        let custom = SWATCH_GAP + width(CUSTOM);
+        let names = listed
+            .iter()
+            .map(|k| width(k.name()) + if k.known().is_none() { custom } else { 0.0 })
+            .fold(0.0, f32::max);
         let padding = 2.0 * style.spacing.button_padding.x;
         Columns {
             row,
             name: row + SWATCH_GAP + names,
             remove_drift: width(REMOVE_DRIFT),
             own_scale: width(OWN_SCALE),
-            origin: width(BUILT_IN).max(width(CUSTOM)),
+            paper: width(PAPER_SCALE).max(
+                font.size * SENSITIVITY_EMS + style.spacing.item_spacing.x + width(WIDEST_UNIT),
+            ),
             button: width("Reset").max(width("Forget")) + padding,
         }
     }
 
     fn total(&self) -> f32 {
-        self.name + self.remove_drift + self.own_scale + self.origin + self.button + 4.0 * GAP
+        self.name + self.remove_drift + self.own_scale + self.paper + self.button + 4.0 * GAP
     }
 }
 
-/// The window's rows of `shown` under a row of column headers (see
-/// [`channel_types_window`]).
-fn type_grid(ui: &mut Ui, shown: &[&ChannelKind], types: &mut TypeSettings, columns: &Columns) {
-    let fixed = |ui: &mut Ui, width: f32, align: Align, add: &mut dyn FnMut(&mut Ui)| {
-        let layout = Layout::left_to_right(Align::Center).with_main_align(align);
-        ui.allocate_ui_with_layout(egui::vec2(width, columns.row), layout, |ui| {
-            ui.set_min_width(width);
-            add(ui);
-        });
+/// A cell `width` wide and a row high, its contents aligned so.
+fn fixed(ui: &mut Ui, columns: &Columns, width: f32, align: Align, add: &mut dyn FnMut(&mut Ui)) {
+    // Centered as a column across the cell: a row's main alignment only applies when it
+    // justifies.
+    let layout = if align == Align::Center {
+        Layout::top_down(Align::Center)
+    } else {
+        Layout::left_to_right(Align::Center).with_main_align(align)
     };
-    egui::Grid::new("channel types")
+    ui.allocate_ui_with_layout(egui::vec2(width, columns.row), layout, |ui| {
+        ui.set_min_width(width);
+        add(ui);
+    });
+}
+
+/// The window's column headers, each explaining its column when pointed at.
+fn header_grid(ui: &mut Ui, columns: &Columns) {
+    let header = |text: &str| RichText::new(text).weak();
+    egui::Grid::new("channel type headers")
+        .num_columns(5)
+        .spacing([GAP, 4.0])
+        .min_col_width(0.0)
+        .show(ui, |ui| {
+            fixed(ui, columns, columns.name, Align::Min, &mut |ui| {
+                ui.label(header("Type")).on_hover_text(TYPE_TIP);
+            });
+            fixed(
+                ui,
+                columns,
+                columns.remove_drift,
+                Align::Center,
+                &mut |ui| {
+                    ui.label(header(REMOVE_DRIFT))
+                        .on_hover_text(REMOVE_DRIFT_TIP);
+                },
+            );
+            fixed(ui, columns, columns.own_scale, Align::Center, &mut |ui| {
+                ui.label(header(OWN_SCALE)).on_hover_text(OWN_SCALE_TIP);
+            });
+            fixed(ui, columns, columns.paper, Align::Min, &mut |ui| {
+                ui.label(header(PAPER_SCALE)).on_hover_text(PAPER_SCALE_TIP);
+            });
+            ui.label("");
+            ui.end_row();
+        });
+}
+
+/// The window's rows of `shown`, in columns as wide as [`header_grid`]'s (see
+/// [`channel_types_window`]).
+fn type_grid(
+    ui: &mut Ui,
+    id: &str,
+    shown: &[&ChannelKind],
+    types: &mut TypeSettings,
+    columns: &Columns,
+) {
+    let fixed = |ui: &mut Ui, width: f32, align: Align, add: &mut dyn FnMut(&mut Ui)| {
+        fixed(ui, columns, width, align, add);
+    };
+    egui::Grid::new(id)
         .num_columns(5)
         .spacing([GAP, 4.0])
         .min_col_width(0.0)
         .striped(true)
         .show(ui, |ui| {
-            let header = |text: &str| RichText::new(text).weak();
-            fixed(ui, columns.name, Align::Min, &mut |ui| {
-                ui.label(header("Type"));
-            });
-            fixed(ui, columns.remove_drift, Align::Center, &mut |ui| {
-                ui.label(header(REMOVE_DRIFT));
-            });
-            fixed(ui, columns.own_scale, Align::Center, &mut |ui| {
-                ui.label(header(OWN_SCALE));
-            });
-            ui.label("");
-            ui.label("");
-            ui.end_row();
             for &kind in shown {
                 type_row(ui, kind, types, columns, &fixed);
                 ui.end_row();
@@ -677,8 +857,12 @@ fn type_row(
                 }
             });
         ui.label(name);
+        if kind.known().is_none() {
+            ui.label(RichText::new(CUSTOM).weak());
+        }
     });
     if kind.is_stim() {
+        ui.label("");
         ui.label("");
         ui.label("");
     } else {
@@ -706,9 +890,11 @@ fn type_row(
         if own_scale != types.own_scale(kind) {
             types.set_own_scale(kind, own_scale);
         }
+        fixed(ui, columns.paper, Align::Min, &mut |ui| {
+            sensitivity_field(ui, kind, types);
+        });
     }
     let known = kind.known().is_some();
-    ui.label(RichText::new(if known { BUILT_IN } else { CUSTOM }).weak());
     fixed(ui, columns.button, Align::Min, &mut |ui| {
         if known && types.changed(kind) {
             let reset = ui.add(PushButton::new("Reset"));

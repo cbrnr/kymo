@@ -15,6 +15,7 @@ pub mod info;
 pub mod menus;
 pub mod minimap;
 pub mod palette;
+pub mod paper_scale;
 pub mod push_button;
 pub mod readout;
 pub mod scrollbar;
@@ -262,16 +263,18 @@ pub enum Overlay {
     GoToTime,
     RecordingInfo,
     ChannelTypes,
+    PaperScale,
 }
 
 impl Overlay {
-    pub const ALL: [Overlay; 6] = [
+    pub const ALL: [Overlay; 7] = [
         Overlay::Settings,
         Overlay::Shortcuts,
         Overlay::About,
         Overlay::GoToTime,
         Overlay::RecordingInfo,
         Overlay::ChannelTypes,
+        Overlay::PaperScale,
     ];
 
     /// The window's id, which also names its layer, so the one in front can be found.

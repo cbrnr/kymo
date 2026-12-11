@@ -9,6 +9,7 @@ use crate::settings::{
 };
 use crate::ui::focus::{self, Ring};
 use crate::ui::minimap;
+use crate::ui::paper_scale::PAPER_SCALE;
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
@@ -20,20 +21,34 @@ pub const EDIT_TYPES: &str = "Edit\u{2026}";
 /// What the Disk Cache row's button is labeled.
 pub const CLEAR_CACHE: &str = "Clear";
 
+/// The disk cache, for Settings' Disk Cache row.
+pub struct DiskCacheRow<'a> {
+    pub cache: &'a DiskCache,
+    /// The bytes the open recording's overviews take, if one is open.
+    pub overview: Option<u64>,
+    /// Set when its Clear button is clicked.
+    pub clear: &'a mut bool,
+}
+
 /// The Settings window, while `open`. Its Channel Types row's button opens the Channel
 /// Types window (`channel_types`); its Disk Cache row, where there is a cache, sets its
-/// limit, shows `cache` and sets `clear_cache` when its button is clicked, and with the
-/// cache off warns of the memory overviews take: `overview` bytes for the open recording,
-/// if there is one. Returns whether a setting changed; the caller applies it at once.
+/// limit, shows the cache and sets `disk.clear` when its button is clicked, and with the
+/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Paper Scale row's
+/// button opens the Paper Scale window (`paper_scale`). Returns whether a setting changed;
+/// the caller applies it at once.
 pub fn settings_window(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     channel_types: &mut bool,
-    cache: &DiskCache,
-    overview: Option<u64>,
-    clear_cache: &mut bool,
+    disk: DiskCacheRow,
+    paper_scale: &mut bool,
 ) -> bool {
+    let DiskCacheRow {
+        cache,
+        overview,
+        clear: clear_cache,
+    } = disk;
     let before = settings.clone();
     let defaults = Settings::default();
     Overlay::Settings.center_on_open(ctx, *open);
@@ -104,33 +119,46 @@ pub fn settings_window(
                             }
                             ui.end_row();
                             hint(ui, "Color, centering, and scaling of each channel type.");
-                            let label = ui.label("Default Window");
-                            stepper(
-                                ui,
-                                &mut settings.default_window_s,
-                                DEFAULT_WINDOW_S,
-                                1.0,
-                                "s",
-                                "Default Window",
-                            )
-                            .labelled_by(label.id);
+                            let label = ui.label(PAPER_SCALE);
+                            if ui
+                                .add(PushButton::new(EDIT_TYPES))
+                                .labelled_by(label.id)
+                                .clicked()
+                            {
+                                *paper_scale = true;
+                            }
                             ui.end_row();
-                            hint(ui, "Seconds shown when a recording opens.");
-                            let label = ui.label("Default Channels");
-                            // Whole rows: a typed fraction rounds.
-                            let mut rows = settings.default_channels as f64;
-                            stepper(
-                                ui,
-                                &mut rows,
-                                *DEFAULT_CHANNELS.start() as f64..=*DEFAULT_CHANNELS.end() as f64,
-                                1.0,
-                                "",
-                                "Default Channels",
-                            )
-                            .labelled_by(label.id);
-                            settings.default_channels = rows.round() as usize;
+                            hint(ui, "Paper speed and screen size for Paper Scale.");
+                            ui.label(OPENS_WITH);
+                            // Each field named for itself; whole rows (a typed fraction
+                            // rounds).
+                            ui.horizontal(|ui| {
+                                stepper(
+                                    ui,
+                                    &mut settings.default_window_s,
+                                    DEFAULT_WINDOW_S,
+                                    1.0,
+                                    "s",
+                                    "Default Window",
+                                );
+                                ui.label("and");
+                                let mut rows = settings.default_channels as f64;
+                                stepper(
+                                    ui,
+                                    &mut rows,
+                                    *DEFAULT_CHANNELS.start() as f64
+                                        ..=*DEFAULT_CHANNELS.end() as f64,
+                                    1.0,
+                                    "channels",
+                                    "Default Channels",
+                                );
+                                settings.default_channels = rows.round() as usize;
+                            });
                             ui.end_row();
-                            hint(ui, "Channels shown when a recording opens.");
+                            hint(
+                                ui,
+                                "Paper Scale shows its paper speed instead of the seconds.",
+                            );
                             ui.label("Minimap");
                             focus::control(ui, Ring::Checkbox, |ui| {
                                 ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS)
@@ -203,6 +231,7 @@ pub fn settings_window(
                     scale_bars: settings.scale_bars,
                     minimap: settings.minimap,
                     clock_time: settings.clock_time,
+                    paper_scale: settings.paper_scale,
                     minimap_height: settings.minimap_height,
                     ..Settings::default()
                 };
@@ -219,16 +248,19 @@ const GAP: f32 = 12.0;
 const LABELS: [&str; 11] = [
     "Theme",
     "Traces",
+    "Animations",
     "Channel Types",
-    "Default Window",
-    "Default Channels",
-    "Scale",
+    PAPER_SCALE,
+    OPENS_WITH,
     "Minimap",
     "Tile Cache",
     "GPU Memory",
     "Disk Cache",
     "Updates",
 ];
+
+/// The label of the row with the seconds and channels a recording opens with.
+pub const OPENS_WITH: &str = "Opens With";
 
 fn text_width(ctx: &egui::Context, text: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(&ctx.global_style());
@@ -259,7 +291,7 @@ const VALUES_WIDTH: f32 = 360.0;
 pub const DISK_CACHE_HINT: &str = "Overviews that make recordings open faster.";
 /// What the Disk Cache row's hint says for the session only.
 pub const DISK_CACHE_SESSION_HINT: &str =
-    "Overviews that make recordings open faster, removed when Kymo quits.";
+    "Overviews that make recordings open faster. Kymo removes them when it quits.";
 
 /// What the Disk Cache row warns of with the cache off: the memory the open recording's
 /// overviews take (`overview` bytes), or about how much they take without one.

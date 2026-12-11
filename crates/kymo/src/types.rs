@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 use eframe::egui::Color32;
 use kymo_core::{ChannelKind, KNOWN_KINDS, Quantity};
 
+use crate::view::{Snap, snap_sensitivity};
+
 /// What a type starts with, before anything is set for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Start {
@@ -80,6 +82,25 @@ pub fn start(kind: &ChannelKind) -> Start {
     }
 }
 
+/// The sensitivity `kind`'s channels show at with Paper Scale unless one is set for it, per
+/// millimeter in SI units of its quantity (V/mm for EEG) or in its channels' own units:
+/// 7 µV/mm for EEG and 100 µV/mm for ECG, as on clinical paper, and for other types its
+/// starting amplitude over a 10 mm row rounded to a step of [`SENSITIVITIES`]. `None` for
+/// stim channels, which keep their row.
+///
+/// [`SENSITIVITIES`]: crate::view::SENSITIVITIES
+pub fn standard_sensitivity(kind: &ChannelKind) -> Option<f64> {
+    match kind.key() {
+        _ if kind.is_stim() => None,
+        "eeg" => Some(7e-6),
+        "ecg" => Some(1e-4),
+        _ => Some(snap_sensitivity(
+            start(kind).amplitude / 10.0,
+            Snap::Nearest,
+        )),
+    }
+}
+
 /// Where `kind`'s channels come within a stream: the known types in their order (EEG, MEG,
 /// EOG, ECG, then the others), then the types kymo doesn't know (among themselves in the
 /// order `first_seen` gives, their first channel's place in the file), then misc and stim.
@@ -101,6 +122,17 @@ pub struct TypeSet {
     pub color: Option<Color32>,
     pub remove_drift: Option<bool>,
     pub own_scale: Option<bool>,
+    /// The sensitivity its channels start at with Paper Scale, per millimeter: SI units in
+    /// the type's quantity (V/mm for EEG), or the channels' own units for a type without
+    /// one; `None` keeps its [`standard_sensitivity`].
+    pub sensitivity: Option<f64>,
+}
+
+impl TypeSet {
+    /// Whether anything but the color was set.
+    fn options_set(&self) -> bool {
+        self.remove_drift.is_some() || self.own_scale.is_some() || self.sensitivity.is_some()
+    }
 }
 
 /// What was set per type, by the type's key. A known type's entry holds only what differs
@@ -131,6 +163,30 @@ impl TypeSettings {
                 .unwrap_or_else(|| start(kind).own_scale)
     }
 
+    /// The sensitivity `kind`'s channels show at with Paper Scale (see
+    /// [`TypeSet::sensitivity`]): as set, or its [`standard_sensitivity`]; never for stim
+    /// channels.
+    pub fn sensitivity(&self, kind: &ChannelKind) -> Option<f64> {
+        let standard = standard_sensitivity(kind)?;
+        Some(
+            self.get(kind)
+                .and_then(|s| s.sensitivity)
+                .unwrap_or(standard),
+        )
+    }
+
+    /// Sets the sensitivity `kind`'s channels show at with Paper Scale; `None`, a value
+    /// that isn't positive and finite, or the standard one returns it to the standard.
+    pub fn set_sensitivity(&mut self, kind: &ChannelKind, sensitivity: Option<f64>) {
+        let standard = standard_sensitivity(kind);
+        let sensitivity = sensitivity.filter(|s| {
+            s.is_finite()
+                && *s > 0.0
+                && standard.is_some_and(|standard| (s / standard - 1.0).abs() > 1e-9)
+        });
+        self.update(kind, |s| s.sensitivity = sensitivity);
+    }
+
     /// The color picked for `kind`, if one was.
     pub fn color(&self, kind: &ChannelKind) -> Option<Color32> {
         self.get(kind).and_then(|s| s.color)
@@ -151,18 +207,17 @@ impl TypeSettings {
         self.update(kind, |s| s.color = color);
     }
 
-    /// Whether anything set for `kind` differs from its start (its color, Remove Drift or
-    /// scaling).
+    /// Whether anything set for `kind` differs from its start (its color, Remove Drift,
+    /// scaling or Paper Scale sensitivity).
     pub fn changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind)
-            .is_some_and(|s| s.color.is_some() || s.remove_drift.is_some() || s.own_scale.is_some())
+            .is_some_and(|s| s.color.is_some() || s.options_set())
     }
 
-    /// Whether `kind`'s Remove Drift or scaling differs from its start (not its color, which
-    /// its swatch shows).
+    /// Whether `kind`'s Remove Drift, scaling or Paper Scale sensitivity differs from its
+    /// start (not its color, which its swatch shows).
     pub fn options_changed(&self, kind: &ChannelKind) -> bool {
-        self.get(kind)
-            .is_some_and(|s| s.remove_drift.is_some() || s.own_scale.is_some())
+        self.get(kind).is_some_and(TypeSet::options_set)
     }
 
     /// Whether `kind` has an entry: a known type that something differs for, or a type kymo
@@ -178,6 +233,7 @@ impl TypeSettings {
             s.color = None;
             s.remove_drift = None;
             s.own_scale = None;
+            s.sensitivity = None;
         });
     }
 
@@ -210,7 +266,7 @@ impl TypeSettings {
                 ..TypeSet::default()
             });
         change(set);
-        let empty = set.color.is_none() && set.remove_drift.is_none() && set.own_scale.is_none();
+        let empty = set.color.is_none() && !set.options_set();
         if empty && kind.known().is_some() {
             self.set.remove(kind.key());
         }

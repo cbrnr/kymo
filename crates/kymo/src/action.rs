@@ -88,6 +88,9 @@ pub enum Action {
     /// Writes times as times of day from the recording's start time instead of from the
     /// start (a setting, off by default); grayed out for recordings without a start time.
     ToggleClockTime,
+    /// Fixes amplitudes per millimeter on screen and time as a paper speed in mm/s, as on
+    /// paper (a setting, off by default; see [`crate::view::ViewState::set_physical`]).
+    TogglePaperScale,
     /// Stim events at every change to a non-zero code (see [`EventRule`]).
     StimEveryChange,
     /// Stim annotations only at changes from 0.
@@ -117,7 +120,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 60] = [
+    pub const ALL: [Action; 61] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -165,6 +168,7 @@ impl Action {
         Action::ToggleScaleBars,
         Action::ToggleMinimap,
         Action::ToggleClockTime,
+        Action::TogglePaperScale,
         Action::StimEveryChange,
         Action::StimFromZero,
         Action::StimIncreasing,
@@ -231,6 +235,7 @@ impl Action {
             Action::ToggleScaleBars => "Show Scale Bars",
             Action::ToggleMinimap => "Show Minimap",
             Action::ToggleClockTime => "Show Clock Time",
+            Action::TogglePaperScale => "Paper Scale",
             Action::StimEveryChange => "Every Change",
             Action::StimFromZero => "From Zero",
             Action::StimIncreasing => "Increasing",
@@ -257,6 +262,7 @@ impl Action {
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
                 | Action::ToggleClockTime
+                | Action::TogglePaperScale
                 | Action::StimEveryChange
                 | Action::StimFromZero
                 | Action::StimIncreasing
@@ -323,6 +329,7 @@ impl Action {
                 | Action::ToggleScaleBars
                 | Action::ToggleMinimap
                 | Action::ToggleClockTime
+                | Action::TogglePaperScale
         )
     }
 

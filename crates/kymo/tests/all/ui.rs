@@ -58,6 +58,7 @@ fn options() -> Options {
             ..settings()
         },
         annotation_colors: Default::default(),
+        calibrations: Default::default(),
         recent: Default::default(),
         updates: None,
         update_state: Default::default(),
@@ -1093,12 +1094,18 @@ fn outside_toolbar<'h>(
     node
 }
 
-/// The open menu's item `item`: items with a shortcut carry it in their label.
+/// The open menu's item `item`: items with a shortcut carry it in their label, after the
+/// item's name (other text naming the item, such as a hint in Settings, doesn't count).
 fn item_of_open_menu<'h>(
     harness: &'h Harness<'_, KymoApp>,
     item: &'h str,
 ) -> egui_kittest::Node<'h> {
-    outside_toolbar(harness.get_all_by_label_contains(item), item)
+    let items = harness.get_all_by_label_contains(item).filter(|n| {
+        n.accesskit_node()
+            .label()
+            .is_some_and(|l| l.starts_with(item))
+    });
+    outside_toolbar(items, item)
 }
 
 /// Clicks `item` in the egui menu `menu`.
@@ -7278,20 +7285,28 @@ fn every_channel_type_has_a_row_a_color_and_a_swatch() {
         assert!(colored > 10, "{kind:?}: {colored} pixels of {color:?}");
     }
 
-    // The Channel Types window lists every type kymo knows, alphabetically, each with its
-    // swatch.
+    // The Channel Types window lists the recording's types first, then every other type
+    // kymo knows under Other Types, folded until clicked; each part alphabetically, each
+    // type with its swatch.
     open_channel_types(&mut harness);
-    let mut names: Vec<&str> = kymo_core::KNOWN_KINDS.iter().map(|k| k.name).collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    let tops: Vec<f32> = names
+    assert!(harness.query_by_label("Color of Bio").is_none());
+    harness.get_by_label("Other Types").click();
+    harness.run_steps(4);
+    let top = |name: &str| {
+        harness
+            .get_by_label(&format!("Color of {name}"))
+            .rect()
+            .top()
+    };
+    let mut first: Vec<&str> = present.to_vec();
+    first.sort_by_key(|n| n.to_lowercase());
+    let mut others: Vec<&str> = kymo_core::KNOWN_KINDS
         .iter()
-        .map(|name| {
-            harness
-                .get_by_label(&format!("Color of {name}"))
-                .rect()
-                .top()
-        })
+        .map(|k| k.name)
+        .filter(|n| !present.contains(n))
         .collect();
+    others.sort_by_key(|n| n.to_lowercase());
+    let tops: Vec<f32> = first.iter().chain(&others).map(|n| top(n)).collect();
     assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
     for kind in &KINDS {
         harness.get_by_label(&format!("Color of {}", kind.name()));
@@ -7310,8 +7325,8 @@ fn settings_put_appearance_first_and_memory_last() {
     let tops: Vec<f32> = [
         "Theme",
         "Channel Types",
-        "Default Window",
-        "Default Channels",
+        "Paper Scale",
+        "Opens With",
         "Minimap",
         "Tile Cache",
         "GPU Memory",
@@ -8086,6 +8101,225 @@ fn show_clock_time_writes_and_reads_times_of_day() {
     harness.get_by_role_and_label(Role::Button, "0:00.0 to 0:20.0");
 }
 
+/// View → Paper Scale fixes amplitudes per millimeter and time as a paper speed, at the
+/// standards, and is remembered; without a known monitor, at 96 pixels per inch.
+#[test]
+fn paper_scale_fixes_millimeters() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    assert!(!checked(&mut harness, "View", "Paper Scale"));
+    assert_eq!(viewer(&harness).view().speed(), None);
+
+    choose(&mut harness, "View", "Paper Scale");
+    harness.run_steps(2);
+    assert!(harness.state().settings().paper_scale);
+    assert!(checked(&mut harness, "View", "Paper Scale"));
+    let view = viewer(&harness).view();
+    assert!(view.physical());
+    assert!((view.speed().unwrap() - 30.0).abs() < 1e-9);
+    let eeg = view.scale_group(kymo_core::ChannelId(0));
+    assert!((view.group_sensitivity(&eeg).unwrap() - 7e-6).abs() < 1e-15);
+    // A row's amplitude is its sensitivity times its height at 96 pixels per inch.
+    let row_mm = view.row_mm().unwrap();
+    let amplitude = view.group_amplitude(&eeg);
+    assert!((amplitude / view.group_sensitivity(&eeg).unwrap() - row_mm).abs() < 1e-9);
+    // The status line says so, approximate without a calibration.
+    let paper = &viewer(&harness).status().paper;
+    assert!(
+        paper.starts_with("≈ ") && paper.ends_with(" mm/s"),
+        "{paper}"
+    );
+    harness.get_by_label(paper);
+
+    choose(&mut harness, "View", "Paper Scale");
+    harness.run_steps(2);
+    assert!(!harness.state().settings().paper_scale);
+    assert!(!viewer(&harness).view().physical());
+    assert_eq!(viewer(&harness).status().paper, "");
+}
+
+/// A recording opens with Paper Scale at the standards, not fitted: EEG at 7 µV/mm and
+/// 30 mm/s. The Channel Types window sets a type's sensitivity as typed, in its unit.
+#[test]
+fn paper_scale_per_type() {
+    use egui::accesskit::Role;
+    let file = TempFile::preset("bdf+c-small");
+    let settings = Settings {
+        paper_scale: true,
+        ..Settings::default()
+    };
+    let mut harness = window_with(file.path(), settings);
+    ready(&mut harness);
+    harness.run_steps(2);
+    let eeg = ChannelKind::EEG;
+    let group = viewer(&harness).view().scale_group(kymo_core::ChannelId(0));
+    let shown = |h: &Harness<'_, KymoApp>| viewer(h).view().group_sensitivity(&group).unwrap();
+    let sensitivity = |h: &Harness<'_, KymoApp>| h.state().settings().types.sensitivity(&eeg);
+    assert!((shown(&harness) - 7e-6).abs() < 1e-15);
+    assert!((viewer(&harness).view().speed().unwrap() - 30.0).abs() < 1e-9);
+    assert_eq!(sensitivity(&harness), Some(7e-6));
+
+    // Typed in Channel Types: 10 µV/mm, the traces there at once; empty for the standard.
+    open_channel_types(&mut harness);
+    let field = "Paper Scale of EEG";
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("7")
+    );
+    let type_in = |h: &mut Harness<'_, KymoApp>, text: &str| {
+        h.get_by_role_and_label(Role::TextInput, field).focus();
+        h.run_steps(2);
+        press(h, command(), Key::A);
+        if !text.is_empty() {
+            h.get_by_role_and_label(Role::TextInput, field)
+                .type_text(text);
+        } else {
+            press(h, Modifiers::NONE, Key::Backspace);
+        }
+        h.run_steps(2);
+        press(h, Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+    };
+    type_in(&mut harness, "10");
+    assert_eq!(sensitivity(&harness), Some(1e-5));
+    assert!(
+        (shown(&harness) - 1e-5).abs() < 1e-15,
+        "{}",
+        shown(&harness)
+    );
+    type_in(&mut harness, "0,5");
+    assert_eq!(sensitivity(&harness), Some(5e-7));
+    type_in(&mut harness, "nonsense");
+    assert_eq!(sensitivity(&harness), Some(5e-7));
+    type_in(&mut harness, "");
+    assert_eq!(sensitivity(&harness), Some(7e-6));
+    assert!(!harness.state().settings().types.changed(&eeg));
+}
+
+/// Puts the window on a 2560 × 1440 monitor at a scale of 1, which kymo knows nothing more
+/// of (the harness has none).
+fn on_monitor(harness: &mut Harness<'_, KymoApp>) {
+    let viewport = harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default();
+    viewport.monitor_size = Some(egui::vec2(2560.0, 1440.0));
+    viewport.native_pixels_per_point = Some(1.0);
+}
+
+/// The Paper Scale window, from Settings, sets the paper speed, opens Channel Types for the
+/// sensitivities, and shows the width of the monitor the window is on, a guess without a
+/// calibration; typing a width or dragging the ruler's end calibrates it, and Reset drops
+/// the calibration.
+#[test]
+fn paper_scale_window_sets_speed_and_calibrates() {
+    use egui::accesskit::Role;
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
+    on_monitor(&mut harness);
+    ready(&mut harness);
+    choose(&mut harness, "Edit", "Settings");
+    harness.run_steps(2);
+    harness
+        .get_by_role_and_label(Role::Button, "Paper Scale")
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().paper_scale_open());
+
+    // The paper speed, applied at once.
+    set_field(&mut harness, "Paper Speed", 15.0);
+    assert_eq!(harness.state().settings().paper_speed, 15.0);
+
+    let width = |h: &Harness<'_, KymoApp>| {
+        h.get_by_role_and_label(Role::SpinButton, "Screen Width")
+            .value()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap()
+    };
+    // 2560 pixels at 96 pixels per inch.
+    assert_eq!(width(&harness), 677.0);
+    harness.get_by_label_contains("a guess (96 pixels per inch)");
+    let reset_enabled = |h: &Harness<'_, KymoApp>| {
+        !h.get_by_role_and_label(Role::Button, "Reset")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(!reset_enabled(&harness));
+
+    // Typed: calibrated, and Paper Scale's millimeters with it.
+    set_field(&mut harness, "Screen Width", 600.0);
+    assert_eq!(width(&harness), 600.0);
+    harness.get_by_label_contains("is calibrated");
+    assert!(reset_enabled(&harness));
+    // From the menu's action: Settings and this window name rows after it too.
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::TogglePaperScale);
+    harness.run_steps(2);
+    let paper = viewer(&harness).status().paper.clone();
+    assert!(!paper.starts_with('≈'), "{paper}");
+    harness.get_by_role_and_label(Role::Button, "Reset").click();
+    harness.run_steps(2);
+    assert_eq!(width(&harness), 677.0);
+    assert!(viewer(&harness).status().paper.starts_with('≈'));
+
+    // Dragging the ruler's 10 to 400 points from its 0, a margin in from the left edge:
+    // 4 points per millimeter.
+    let hint = harness.get_by_label_contains("Hold a real ruler").rect();
+    let per_mm = 96.0 / 25.4;
+    let zero = (hint.left() as f32).round() + 0.5 + 3.0 * per_mm;
+    let y = hint.bottom() as f32 + 8.0 + 6.0 * per_mm;
+    drag(
+        &mut harness,
+        egui::pos2(zero + 100.0 * per_mm, y),
+        egui::pos2(zero + 400.0, y),
+    );
+    harness.run_steps(2);
+    assert!(
+        (width(&harness) - 640.0).abs() <= 1.0,
+        "{}",
+        width(&harness)
+    );
+    harness.get_by_label_contains("is calibrated");
+    // At 4 points per millimeter now, grabbing the card 50 mm in from its left edge and
+    // dragging that to 150 points from it: 3 points per millimeter, 2560 / 3 mm.
+    let edge = (hint.left() as f32).round() + 0.5;
+    let card_y = hint.bottom() as f32 + 8.0 + (12.0 + 6.0 + 20.0) * 4.0;
+    drag(
+        &mut harness,
+        egui::pos2(edge + 200.0, card_y),
+        egui::pos2(edge + 150.0, card_y),
+    );
+    harness.run_steps(2);
+    assert!(
+        (width(&harness) - 2560.0 / 3.0).abs() <= 1.0,
+        "{}",
+        width(&harness)
+    );
+
+    // Tab goes round the window's controls, all above the drawing, never to it.
+    let drawing_top = hint.bottom() as f32;
+    for _ in 0..8 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+        let focused = harness.ctx.memory(|m| m.focused()).unwrap();
+        let rect = harness.ctx.read_response(focused).unwrap().rect;
+        assert!(rect.bottom() < drawing_top, "focus on {rect:?}");
+    }
+
+    // Its Channel Types… button opens Channel Types, for the sensitivities.
+    harness
+        .get_by_role_and_label(Role::Button, "Sensitivity")
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().channel_types_open());
+}
+
 /// Each label in Settings sits level with its setting's first line, rather than centered on
 /// all of them.
 #[test]
@@ -8510,9 +8744,9 @@ fn a_types_menu_sets_it_and_opens_all_types() {
     assert!(harness.query_by_label(ALL_TYPES).is_none());
 }
 
-/// The Channel Types window lists every type kymo knows, the recording's own and those set
-/// before, marked "Built in" or "Custom"; its filter narrows them by name, other spelling
-/// or mark; a box acts at once; Forget drops what was set for a custom type, which stays
+/// The Channel Types window lists the recording's types and custom ones first, those set
+/// before too, custom ones marked "Custom", the other types kymo knows folded under Other
+/// Types; its filter narrows them all by name, other spelling or mark; a box acts at once; Forget drops what was set for a custom type, which stays
 /// listed while the recording has it and otherwise leaves the list; Esc closes it.
 #[test]
 fn the_channel_types_window_lists_filters_and_forgets() {
@@ -8529,25 +8763,24 @@ fn the_channel_types_window_lists_filters_and_forgets() {
     type_options(&mut harness, "EEG channels in Amp");
     harness.get_by_label(ALL_TYPES).click();
     harness.run_steps(10);
-    let mark = |h: &Harness<'_, KymoApp>, name: &str| {
+    let custom = |h: &Harness<'_, KymoApp>, name: &str| {
         let row = h
             .get_by_label(&format!("Color of {name}"))
             .rect()
             .center()
             .y;
-        ["Built in", "Custom"]
-            .into_iter()
-            .find(|m| {
-                h.query_all_by_role_and_label(Role::Label, m)
-                    .any(|n| (n.rect().center().y - row).abs() < 1.0)
-            })
-            .unwrap_or_else(|| panic!("no mark in {name}'s row"))
+        h.query_all_by_role_and_label(Role::Label, "Custom")
+            .any(|n| (n.rect().center().y - row).abs() < 1.0)
     };
-    assert_eq!(mark(&harness, "Temperature"), "Built in");
-    assert_eq!(mark(&harness, "EEG"), "Built in");
-    assert_eq!(mark(&harness, "AUX"), "Custom");
-    assert_eq!(mark(&harness, "Gaze"), "Custom");
-    assert_eq!(mark(&harness, "Joystick"), "Custom");
+    assert!(!custom(&harness, "EEG"));
+    assert!(custom(&harness, "AUX"));
+    assert!(custom(&harness, "Gaze"));
+    assert!(custom(&harness, "Joystick"));
+    // The other types folded.
+    assert!(harness.query_by_label("Color of Temperature").is_none());
+    harness.get_by_label("Other Types").click();
+    harness.run_steps(4);
+    assert!(!custom(&harness, "Temperature"));
     assert!(harness.query_by_label("Reset Temperature").is_none());
     harness.get_by_label("Forget Joystick");
     assert!(harness.query_by_label("Forget AUX").is_none());
@@ -10510,7 +10743,10 @@ fn check_for_updates_reports_every_answer() {
 fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
     use kymo::ui::Overlay;
     let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
+    // Tall enough for Settings to show its Calibrate… button without scrolling.
+    let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
+    // A monitor, for Calibrate Screen.
+    on_monitor(&mut harness);
     ready(&mut harness);
     let rect = |h: &Harness<'_, KymoApp>, overlay: Overlay| {
         h.ctx.memory(|m| m.area_rect(overlay.id())).unwrap()
@@ -10536,13 +10772,14 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
             Overlay::GoToTime => app.go_to_open(),
             Overlay::RecordingInfo => app.info_open(),
             Overlay::ChannelTypes => app.channel_types_open(),
+            Overlay::PaperScale => app.paper_scale_open(),
         }
     };
     // Channel Types opens from Settings, over it.
     let open = |h: &mut Harness<'_, KymoApp>, overlay: Overlay| {
         let ctx = h.ctx.clone();
         let action = match overlay {
-            Overlay::Settings | Overlay::ChannelTypes => Action::Settings,
+            Overlay::Settings | Overlay::ChannelTypes | Overlay::PaperScale => Action::Settings,
             Overlay::Shortcuts => Action::Shortcuts,
             Overlay::About => Action::About,
             Overlay::GoToTime => Action::GoToTime,
@@ -10552,6 +10789,11 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
         h.run_steps(4);
         if overlay == Overlay::ChannelTypes {
             h.get_by_role_and_label(egui::accesskit::Role::Button, "Channel Types")
+                .click();
+            h.run_steps(2);
+        }
+        if overlay == Overlay::PaperScale {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Paper Scale")
                 .click();
             h.run_steps(2);
         }
@@ -11539,6 +11781,7 @@ fn toolbar_buttons_perform_their_actions() {
         ("Scale Down", Action::ScaleDown),
         ("Scale Up", Action::ScaleUp),
         ("Auto Scale", Action::AutoScale),
+        ("Paper Scale", Action::TogglePaperScale),
         ("Edit Annotations", Action::ToggleEditing),
         ("Minimap", Action::ToggleMinimap),
         ("Recording Info", Action::RecordingInfo),
@@ -11565,7 +11808,11 @@ fn toolbar_buttons_perform_their_actions() {
             recording: true,
             tools: ToolState {
                 disabled: vec![Action::AutoScale],
-                on: vec![Action::ToggleMinimap, Action::ToggleSidebar],
+                on: vec![
+                    Action::ToggleMinimap,
+                    Action::ToggleSidebar,
+                    Action::TogglePaperScale,
+                ],
             },
             clicked: Vec::new(),
         },
@@ -11577,8 +11824,11 @@ fn toolbar_buttons_perform_their_actions() {
         let rect = node.rect();
         assert!(rect.left() > last, "{name} is left of the one before it");
         last = rect.left();
-        let toggle = matches!(action, Action::ToggleEditing | Action::ToggleMinimap);
-        let on = toggle.then_some(action == Action::ToggleMinimap);
+        let toggle = matches!(
+            action,
+            Action::ToggleEditing | Action::ToggleMinimap | Action::TogglePaperScale
+        );
+        let on = toggle.then_some(action != Action::ToggleEditing);
         assert_eq!(
             node.accesskit_node()
                 .toggled()
@@ -11847,12 +12097,13 @@ fn the_menu_button_is_on_the_start_screen() {
 #[test]
 fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     use kymo::ui::toolbar::{GROUP_GAP, MenuButton};
+    const WIDTH: f32 = 360.0;
     let tools = ToolState {
         disabled: Vec::new(),
         on: Vec::new(),
     };
     let mut harness = builder()
-        .with_size(egui::vec2(320.0, 200.0))
+        .with_size(egui::vec2(WIDTH, 200.0))
         .build_ui(|ui| {
             let menu = Some(MenuButton::Egui(Platform::Linux));
             kymo::ui::toolbar::panel(ui, true, menu, &tools, Platform::Linux);
@@ -11864,8 +12115,8 @@ fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     assert_eq!(sidebar.left(), menu.right() + GROUP_GAP);
     assert_eq!(zoom_out.left(), sidebar.right() + GROUP_GAP);
     // No closer to the right edge than the menu button to the left one.
-    let last = harness.get_by_label("Auto Scale").rect();
-    assert!(320.0 - last.right() >= menu.left(), "{last:?}");
+    let last = harness.get_by_label("Paper Scale").rect();
+    assert!(WIDTH - last.right() >= menu.left(), "{last:?}");
     for name in ["Edit Annotations", "Minimap", "Recording Info"] {
         assert!(harness.query_by_label(name).is_none(), "{name}");
     }

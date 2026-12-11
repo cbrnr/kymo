@@ -5,11 +5,14 @@ use std::collections::HashMap;
 use eframe::Storage;
 use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
+use kymo::display::Calibrations;
 use kymo::settings::{
-    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
-    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
+    Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
 };
-use kymo::settings::{load_annotation_colors, save_annotation_colors};
+use kymo::settings::{
+    load_annotation_colors, load_calibrations, save_annotation_colors, save_calibrations,
+};
 use kymo::types::TypeSettings;
 use kymo::ui::settings::{disk_cache_off_warning, disk_cache_text, megabytes_text};
 use kymo::update::UpdateState;
@@ -50,6 +53,8 @@ fn defaults_without_storage_or_values() {
     // Its menus under the toolbar's menu button (Windows, Linux).
     assert!(!defaults.menu_bar);
     assert!(!defaults.clock_time);
+    assert!(!defaults.paper_scale);
+    assert_eq!(defaults.paper_speed, 30.0);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
     assert_eq!(Settings::load(None), defaults);
@@ -84,6 +89,7 @@ fn saved_settings_read_back() {
         gpu_memory_mb: 512,
         disk_cache_mb: 0,
         default_window_s: 7.5,
+        paper_speed: 60.0,
         default_channels: 32,
         trace_width: TraceWidth::Thick,
         status_bar: false,
@@ -93,6 +99,7 @@ fn saved_settings_read_back() {
         minimap_height: 80.5,
         minimap_signals: false,
         clock_time: true,
+        paper_scale: true,
         types: types(
             &[
                 ChannelKind::EEG,
@@ -166,6 +173,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         gpu_memory_mb: 128,
         disk_cache_mb: 1024,
         default_window_s: 5.0,
+        paper_speed: 15.0,
         default_channels: 64,
         trace_width: TraceWidth::Thick,
         status_bar: false,
@@ -175,6 +183,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         minimap_height: 80.5,
         minimap_signals: false,
         clock_time: true,
+        paper_scale: true,
         types: types(
             &[ChannelKind::EEG],
             &[ChannelKind::MISC],
@@ -211,6 +220,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.default_window_s",
             Settings {
                 default_window_s: defaults.default_window_s,
+                ..saved.clone()
+            },
+        ),
+        (
+            "kymo.paper_speed_mm_s",
+            Settings {
+                paper_speed: defaults.paper_speed,
                 ..saved.clone()
             },
         ),
@@ -271,6 +287,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
+            "kymo.paper_scale",
+            Settings {
+                paper_scale: defaults.paper_scale,
+                ..saved.clone()
+            },
+        ),
+        (
             "kymo.channel_types",
             Settings {
                 types: TypeSettings::default(),
@@ -319,6 +342,7 @@ fn values_out_of_range_are_clamped() {
         gpu_memory_mb: u32::MAX,
         disk_cache_mb: u32::MAX,
         default_window_s: 1e9,
+        paper_speed: 1e9,
         default_channels: 1 << 20,
         trace_width: TraceWidth::Thin,
         status_bar: true,
@@ -328,6 +352,7 @@ fn values_out_of_range_are_clamped() {
         minimap_height: 1.0,
         minimap_signals: true,
         clock_time: false,
+        paper_scale: false,
         types: TypeSettings::default(),
         theme: Theme::System,
         animations: false,
@@ -339,6 +364,7 @@ fn values_out_of_range_are_clamped() {
     assert_eq!(loaded.gpu_memory_mb, *GPU_MEMORY_MB.last().unwrap());
     assert_eq!(loaded.disk_cache_mb, UNLIMITED);
     assert_eq!(loaded.default_window_s, *DEFAULT_WINDOW_S.end());
+    assert_eq!(loaded.paper_speed, *PAPER_SPEED.end());
     assert_eq!(loaded.default_channels, *DEFAULT_CHANNELS.end());
     assert_eq!(loaded.minimap_height, kymo::ui::minimap::MIN_HEIGHT);
     storage.set_string("kymo.default_window_s", "-3".into());
@@ -752,4 +778,73 @@ fn update_checks_are_remembered() {
     UpdateState::default().save(&mut storage);
     assert!(!storage.0.contains_key("kymo.update_checked"));
     assert!(!storage.0.contains_key("kymo.update_skipped"));
+}
+
+proptest! {
+    /// Any monitor keys (line breaks, tabs, backslashes, non-ASCII) and widths read back
+    /// exactly.
+    #[test]
+    fn calibrations_read_back(
+        widths in proptest::collection::btree_map(any::<String>(), 1.0..5000.0f64, 0..6),
+    ) {
+        let mut calibrations = Calibrations::new();
+        for (key, &width) in &widths {
+            calibrations.set(key, width);
+        }
+        let mut storage = Memory::default();
+        save_calibrations(&calibrations, &mut storage);
+        let back = load_calibrations(Some(&storage));
+        prop_assert_eq!(&back, &calibrations);
+        for (key, &width) in &widths {
+            prop_assert_eq!(back.width_mm(key), Some(width));
+        }
+    }
+}
+
+#[test]
+fn calibrations_skip_unreadable_lines() {
+    assert_eq!(load_calibrations(None), Calibrations::new());
+    let mut storage = Memory::default();
+    storage.set_string(
+        "kymo.monitor_widths_mm",
+        "garbage\n344.5\tmac:610:a050:0\nwide\tbad width\n-3\tnegative\n600\tbad \\x escape\n"
+            .into(),
+    );
+    let back = load_calibrations(Some(&storage));
+    assert_eq!(back.width_mm("mac:610:a050:0"), Some(344.5));
+    let mut want = Calibrations::new();
+    want.set("mac:610:a050:0", 344.5);
+    assert_eq!(back, want);
+}
+
+/// Paper Scale sensitivities read back, known and custom types alike, kept apart from the
+/// other type settings, whose lines stay as earlier versions read them.
+#[test]
+fn type_sensitivities_read_back_apart() {
+    let mut types = TypeSettings::default();
+    types.set_sensitivity(&ChannelKind::EEG, Some(5e-6));
+    types.set_sensitivity(&ChannelKind::named("Gaze\ttab"), Some(2.5));
+    types.set_color(&ChannelKind::EOG, Some(Color32::from_rgb(1, 2, 3)));
+    let saved = Settings {
+        types,
+        ..Settings::default()
+    };
+    let mut storage = Memory::default();
+    saved.save(&mut storage);
+    let loaded = Settings::load(Some(&storage));
+    assert_eq!(loaded.types, saved.types);
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(5e-6));
+    // EEG has nothing else set: no line of its own in the type settings.
+    let lines = storage.get_string("kymo.channel_types").unwrap();
+    assert!(!lines.contains("EEG"), "{lines}");
+    // Unreadable lines are skipped.
+    storage.set_string(
+        "kymo.channel_type_sensitivities",
+        "garbage\n-1\tEEG\nx\tEOG\n0.001\tECG\n".into(),
+    );
+    let loaded = Settings::load(Some(&storage));
+    // Types without a readable value have their standard.
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(7e-6));
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EOG), Some(1.5e-5));
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::ECG), Some(0.001));
 }

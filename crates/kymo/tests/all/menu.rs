@@ -282,6 +282,7 @@ fn only_command_shortcuts_are_attached() {
                             | Action::ToggleScaleBars
                             | Action::ToggleMinimap
                             | Action::ToggleClockTime
+                            | Action::TogglePaperScale
                             | Action::StimEveryChange
                             | Action::StimFromZero
                             | Action::StimIncreasing
@@ -312,6 +313,7 @@ fn grays_out_what_needs_a_recording() {
             Action::ToggleScaleBars,
             Action::ToggleMinimap,
             Action::ToggleClockTime,
+            Action::TogglePaperScale,
         ]
         .into();
         if platform != Platform::Mac {

@@ -56,6 +56,8 @@ pub enum Icon {
     /// A two-headed vertical arrow between two lines, as `arrow.up.and.down` fitted to a
     /// height.
     AutoScale,
+    /// `ruler`
+    PaperScale,
     /// `pencil`
     Pencil,
     /// `rectangle.bottomthird.inset.filled`, with the view in the strip.
@@ -120,6 +122,12 @@ pub const GROUPS: [&[Tool]; 4] = [
         tool(Action::ScaleDown, Icon::ScaleDown, "Scale Down", false),
         tool(Action::ScaleUp, Icon::ScaleUp, "Scale Up", false),
         tool(Action::AutoScale, Icon::AutoScale, "Auto Scale", false),
+        tool(
+            Action::TogglePaperScale,
+            Icon::PaperScale,
+            "Paper Scale",
+            true,
+        ),
     ],
     &[
         tool(
@@ -445,6 +453,16 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
                     ],
                     stroke,
                 ));
+            }
+        }
+        Icon::PaperScale => {
+            // A ruler, its ticks hanging from its top edge: longer every second one.
+            let ruler = crisp_frame(pixels_per_point, c, vec2(18.0, 10.0));
+            painter.rect_stroke(ruler, 1.5, stroke, StrokeKind::Middle);
+            for i in 1..6 {
+                let x = pixel_center(pixels_per_point, ruler.left() + 3.0 * i as f32);
+                let length = if i % 2 == 0 { 5.0 } else { 3.0 };
+                painter.vline(x, Rangef::new(ruler.top(), ruler.top() + length), stroke);
             }
         }
         Icon::Pencil => {
