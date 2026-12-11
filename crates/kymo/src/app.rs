@@ -38,8 +38,8 @@ use crate::ui::go_to::{GoToField, go_to_window};
 use crate::ui::gpu::Gpu;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
+use crate::ui::paper_scale::{Screen, paper_scale_window};
 use crate::ui::push_button::PushButton;
-use crate::ui::screen::{Screen, calibrate_window};
 use crate::ui::settings::{DiskCacheRow, settings_window};
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
@@ -182,7 +182,7 @@ pub struct KymoApp {
     info_open: bool,
     /// Whether the Channel Types window is open, and what its filter holds.
     channel_types_open: bool,
-    calibrate_open: bool,
+    paper_scale_open: bool,
     channel_types_filter: String,
     /// Go to Time…, and what its field holds.
     go_to_open: bool,
@@ -295,7 +295,7 @@ impl KymoApp {
             trimmed: None,
             info_open: false,
             channel_types_open: false,
-            calibrate_open: false,
+            paper_scale_open: false,
             channel_types_filter: String::new(),
             go_to_open: false,
             go_to: GoToField::default(),
@@ -436,8 +436,8 @@ impl KymoApp {
         self.channel_types_open
     }
 
-    pub fn calibrate_open(&self) -> bool {
-        self.calibrate_open
+    pub fn paper_scale_open(&self) -> bool {
+        self.paper_scale_open
     }
 
     pub fn settings(&self) -> &Settings {
@@ -752,7 +752,7 @@ impl KymoApp {
                 Overlay::GoToTime => self.go_to_open,
                 Overlay::RecordingInfo => self.info_open,
                 Overlay::ChannelTypes => self.channel_types_open,
-                Overlay::CalibrateScreen => self.calibrate_open,
+                Overlay::PaperScale => self.paper_scale_open,
             })
             .collect()
     }
@@ -782,7 +782,7 @@ impl KymoApp {
             Overlay::GoToTime => &mut self.go_to_open,
             Overlay::RecordingInfo => &mut self.info_open,
             Overlay::ChannelTypes => &mut self.channel_types_open,
-            Overlay::CalibrateScreen => &mut self.calibrate_open,
+            Overlay::PaperScale => &mut self.paper_scale_open,
         }
     }
 
@@ -1011,17 +1011,6 @@ impl KymoApp {
         let native_pixels_per_point = ctx
             .input(|i| i.viewport().native_pixels_per_point)
             .unwrap_or(1.0);
-        let monitor = self.monitor.as_ref().and_then(|(_, m)| m.as_ref());
-        let screen = monitor.map(|monitor| {
-            (
-                Screen {
-                    monitor,
-                    calibrations: &mut self.options.calibrations,
-                    native_pixels_per_point,
-                },
-                &mut self.calibrate_open,
-            )
-        });
         if settings_window(
             &ctx,
             &mut self.settings_open,
@@ -1032,7 +1021,7 @@ impl KymoApp {
                 overview,
                 clear: &mut clear_cache,
             },
-            screen,
+            &mut self.paper_scale_open,
         ) {
             self.set_settings(settings);
             self.apply_theme(&ctx);
@@ -1048,15 +1037,20 @@ impl KymoApp {
                 .clear(keep, move || repaint.request_repaint());
         }
         let monitor = self.monitor.as_ref().and_then(|(_, m)| m.as_ref());
-        calibrate_window(
+        let mut settings = self.options.settings.clone();
+        if paper_scale_window(
             &ctx,
-            &mut self.calibrate_open,
+            &mut self.paper_scale_open,
+            &mut settings.paper_speed,
+            &mut self.channel_types_open,
             monitor.map(|monitor| Screen {
                 monitor,
                 calibrations: &mut self.options.calibrations,
                 native_pixels_per_point,
             }),
-        );
+        ) {
+            self.set_settings(settings);
+        }
         let mut settings = self.options.settings.clone();
         let recording_types = self.viewer().map(|v| v.view().kinds()).unwrap_or_default();
         if channel_types_window(

@@ -188,6 +188,15 @@ struct Transition {
     began: Option<f64>,
 }
 
+/// The span and scales a view had, kept while a fixed physical scale replaces them.
+#[derive(Clone, Debug)]
+struct Scales {
+    span: f64,
+    fitted: HashMap<ScaleGroup, f64>,
+    scale: f64,
+    alone: BTreeSet<ChannelId>,
+}
+
 /// The value a fraction `t` of the way from `from` to `to` on a log scale, where steps are
 /// factors; `to` unless both are positive and finite.
 fn log_mix(from: f64, to: f64, t: f64) -> f64 {
@@ -281,6 +290,9 @@ pub struct ViewState {
     /// size isn't known); `None` with amplitudes per row. With one, `fitted` and `scale`
     /// give amplitudes per millimeter and the span follows the trace area's width.
     physical: Option<f64>,
+    /// The window's span and the scales from before a fixed physical scale was turned on,
+    /// which turning it off returns to.
+    before_physical: Option<Scales>,
     /// The channels scaled on their own by hand (see [`scale_channels`](Self::scale_channels)),
     /// each a scale group of its own whatever its type's setting.
     alone: BTreeSet<ChannelId>,
@@ -361,6 +373,7 @@ impl ViewState {
             scale: 1.0,
             area_mm: None,
             physical: None,
+            before_physical: None,
             alone: BTreeSet::new(),
             rows_residual: 1.0,
             types: TypeSettings::default(),
@@ -731,8 +744,9 @@ impl ViewState {
     /// Fixes amplitudes per millimeter on screen (`on`), or per row again. Turned on, every
     /// scale group goes to its type's sensitivity (see
     /// [`set_sensitivity`](Self::set_sensitivity)) and the window to the paper speed (see
-    /// [`set_paper_speed`](Self::set_paper_speed)) from the same start. Turned off, traces
-    /// and the window stay as they are drawn. Either way the change animates like a view
+    /// [`set_paper_speed`](Self::set_paper_speed)) from the same start. Turned off, the
+    /// window's span and the scales return to what they were before it was turned on (what
+    /// was changed meanwhile is dropped), from the same start. Either way the change animates like a view
     /// action if `animate` (not as a recording opens). Turning it on needs the trace area's
     /// size ([`set_area_mm`](Self::set_area_mm)); returns whether the mode is as asked.
     pub fn set_physical(&mut self, on: bool, animate: bool) -> bool {
@@ -743,6 +757,23 @@ impl ViewState {
             return !on;
         };
         let change = |view: &mut Self| {
+            if !on && let Some(before) = view.before_physical.take() {
+                view.physical = None;
+                view.span = before.span;
+                view.fitted = before.fitted;
+                view.scale = before.scale;
+                view.alone = before.alone;
+                view.clamp();
+                return;
+            }
+            if on {
+                view.before_physical = Some(Scales {
+                    span: view.span,
+                    fitted: view.fitted.clone(),
+                    scale: view.scale,
+                    alone: view.alone.clone(),
+                });
+            }
             let groups = view.all_groups();
             let amplitudes: Vec<f64> = groups.iter().map(|g| view.group_amplitude(g)).collect();
             view.physical = on.then_some(row_mm);

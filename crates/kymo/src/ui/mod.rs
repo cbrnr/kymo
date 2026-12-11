@@ -15,9 +15,9 @@ pub mod info;
 pub mod menus;
 pub mod minimap;
 pub mod palette;
+pub mod paper_scale;
 pub mod push_button;
 pub mod readout;
-pub mod screen;
 pub mod scrollbar;
 pub mod settings;
 pub mod start;
@@ -263,7 +263,7 @@ pub enum Overlay {
     GoToTime,
     RecordingInfo,
     ChannelTypes,
-    CalibrateScreen,
+    PaperScale,
 }
 
 impl Overlay {
@@ -274,7 +274,7 @@ impl Overlay {
         Overlay::GoToTime,
         Overlay::RecordingInfo,
         Overlay::ChannelTypes,
-        Overlay::CalibrateScreen,
+        Overlay::PaperScale,
     ];
 
     /// The window's id, which also names its layer, so the one in front can be found.

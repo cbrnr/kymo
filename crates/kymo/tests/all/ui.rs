@@ -7317,8 +7317,8 @@ fn settings_put_appearance_first_and_memory_last() {
     let tops: Vec<f32> = [
         "Theme",
         "Channel Types",
-        "Default Window",
-        "Default Channels",
+        "Paper Scale",
+        "Opens With",
         "Minimap",
         "Tile Cache",
         "GPU Memory",
@@ -8205,11 +8205,12 @@ fn on_monitor(harness: &mut Harness<'_, KymoApp>) {
     viewport.native_pixels_per_point = Some(1.0);
 }
 
-/// Settings' Screen row shows the width of the monitor the window is on, a guess without
-/// a calibration; typing a width or dragging the ruler's end calibrates it, and Reset
-/// drops the calibration.
+/// The Paper Scale window, from Settings, sets the paper speed, opens Channel Types for the
+/// sensitivities, and shows the width of the monitor the window is on, a guess without a
+/// calibration; typing a width or dragging the ruler's end calibrates it, and Reset drops
+/// the calibration.
 #[test]
-fn settings_calibrate_the_screen() {
+fn paper_scale_window_sets_speed_and_calibrates() {
     use egui::accesskit::Role;
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
@@ -8217,8 +8218,18 @@ fn settings_calibrate_the_screen() {
     ready(&mut harness);
     choose(&mut harness, "Edit", "Settings");
     harness.run_steps(2);
+    harness
+        .get_by_role_and_label(Role::Button, "Paper Scale")
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().paper_scale_open());
+
+    // The paper speed, applied at once.
+    set_field(&mut harness, "Paper Speed", 15.0);
+    assert_eq!(harness.state().settings().paper_speed, 15.0);
+
     let width = |h: &Harness<'_, KymoApp>| {
-        h.get_by_role_and_label(Role::SpinButton, "Screen")
+        h.get_by_role_and_label(Role::SpinButton, "Screen Width")
             .value()
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap()
@@ -8234,11 +8245,13 @@ fn settings_calibrate_the_screen() {
     assert!(!reset_enabled(&harness));
 
     // Typed: calibrated, and Paper Scale's millimeters with it.
-    set_field(&mut harness, "Screen", 600.0);
+    set_field(&mut harness, "Screen Width", 600.0);
     assert_eq!(width(&harness), 600.0);
     harness.get_by_label_contains("is calibrated");
     assert!(reset_enabled(&harness));
-    choose(&mut harness, "View", "Paper Scale");
+    // From the menu's action: Settings and this window name rows after it too.
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::TogglePaperScale);
     harness.run_steps(2);
     let paper = viewer(&harness).status().paper.clone();
     assert!(!paper.starts_with('≈'), "{paper}");
@@ -8247,26 +8260,12 @@ fn settings_calibrate_the_screen() {
     assert_eq!(width(&harness), 677.0);
     assert!(viewer(&harness).status().paper.starts_with('≈'));
 
-    // Calibrate Screen opens over Settings. Dragging its ruler's 10 to 400 points from its
-    // 0: 4 points per millimeter.
-    harness
-        .get_by_role_and_label(Role::Button, "Calibrate\u{2026}")
-        .click();
-    harness.run_steps(4);
-    assert!(harness.state().calibrate_open());
-    // Its own field for the width, after Settings' one.
-    let dialog_width = |h: &Harness<'_, KymoApp>| {
-        h.get_by_role_and_label(Role::SpinButton, "Screen Width")
-            .value()
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap()
-    };
-    assert_eq!(dialog_width(&harness), 677.0);
-    // The ruler's 0 is at the left edge, under the hint.
-    let hint = harness.get_by_label_contains("Hold a ruler").rect();
+    // Dragging the ruler's 10 to 400 points from its 0, a margin in from the left edge:
+    // 4 points per millimeter.
+    let hint = harness.get_by_label_contains("To calibrate").rect();
     let per_mm = 96.0 / 25.4;
-    let zero = (hint.left() as f32).round() + 0.5;
-    let y = hint.bottom() as f32 + 12.0 + 6.0 * per_mm;
+    let zero = (hint.left() as f32).round() + 0.5 + 3.0 * per_mm;
+    let y = hint.bottom() as f32 + 8.0 + 6.0 * per_mm;
     drag(
         &mut harness,
         egui::pos2(zero + 100.0 * per_mm, y),
@@ -8278,12 +8277,14 @@ fn settings_calibrate_the_screen() {
         "{}",
         width(&harness)
     );
-    assert_eq!(dialog_width(&harness), width(&harness));
-    // Settings' hint and the dialog's.
-    assert_eq!(
-        harness.query_all_by_label_contains("is calibrated").count(),
-        2
-    );
+    harness.get_by_label_contains("is calibrated");
+
+    // Its Channel Types… button opens Channel Types, for the sensitivities.
+    harness
+        .get_by_role_and_label(Role::Button, "Sensitivity")
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().channel_types_open());
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on
@@ -10739,16 +10740,14 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
             Overlay::GoToTime => app.go_to_open(),
             Overlay::RecordingInfo => app.info_open(),
             Overlay::ChannelTypes => app.channel_types_open(),
-            Overlay::CalibrateScreen => app.calibrate_open(),
+            Overlay::PaperScale => app.paper_scale_open(),
         }
     };
     // Channel Types opens from Settings, over it.
     let open = |h: &mut Harness<'_, KymoApp>, overlay: Overlay| {
         let ctx = h.ctx.clone();
         let action = match overlay {
-            Overlay::Settings | Overlay::ChannelTypes | Overlay::CalibrateScreen => {
-                Action::Settings
-            }
+            Overlay::Settings | Overlay::ChannelTypes | Overlay::PaperScale => Action::Settings,
             Overlay::Shortcuts => Action::Shortcuts,
             Overlay::About => Action::About,
             Overlay::GoToTime => Action::GoToTime,
@@ -10761,8 +10760,8 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
                 .click();
             h.run_steps(2);
         }
-        if overlay == Overlay::CalibrateScreen {
-            h.get_by_role_and_label(egui::accesskit::Role::Button, "Calibrate\u{2026}")
+        if overlay == Overlay::PaperScale {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Paper Scale")
                 .click();
             h.run_steps(2);
         }
@@ -12262,7 +12261,7 @@ fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
     harness.run_steps(2);
     harness.key_press(Key::Tab);
     harness.run_steps(2);
-    assert!(harness.get_by_label("Paper Speed").is_focused());
+    assert!(harness.get_by_label("Default Channels").is_focused());
 
     // A click on a checkbox takes the focus, and the ring, away.
     harness.get_by_label("Check at Startup").click();

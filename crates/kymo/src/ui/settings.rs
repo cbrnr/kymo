@@ -4,13 +4,13 @@ use eframe::egui::{self, Ui};
 
 use crate::disk_cache::{DiskCache, format_bytes};
 use crate::settings::{
-    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
-    Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
+    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
 };
 use crate::ui::focus::{self, Ring};
 use crate::ui::minimap;
+use crate::ui::paper_scale::PAPER_SCALE;
 use crate::ui::push_button::PushButton;
-use crate::ui::screen::{self, Screen};
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
 use crate::ui::{Overlay, OverlayWindow, window_title};
@@ -33,17 +33,16 @@ pub struct DiskCacheRow<'a> {
 /// The Settings window, while `open`. Its Channel Types row's button opens the Channel
 /// Types window (`channel_types`); its Disk Cache row, where there is a cache, sets its
 /// limit, shows the cache and sets `disk.clear` when its button is clicked, and with the
-/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Screen row
-/// calibrates the monitor the window is on, where it is known (`screen`), and opens the
-/// Calibrate Screen window (its flag). Returns whether a setting changed; the caller
-/// applies it at once.
+/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Paper Scale row's
+/// button opens the Paper Scale window (`paper_scale`). Returns whether a setting changed;
+/// the caller applies it at once.
 pub fn settings_window(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     channel_types: &mut bool,
     disk: DiskCacheRow,
-    mut screen: Option<(Screen, &mut bool)>,
+    paper_scale: &mut bool,
 ) -> bool {
     let DiskCacheRow {
         cache,
@@ -89,7 +88,6 @@ pub fn settings_window(
                                 }
                             });
                             ui.end_row();
-                            hint(ui, "System follows the system's light or dark mode.");
                             ui.label("Traces");
                             ui.horizontal(|ui| {
                                 for width in TraceWidth::ALL {
@@ -103,13 +101,11 @@ pub fn settings_window(
                                 }
                             });
                             ui.end_row();
-                            hint(ui, "How wide traces are drawn.");
                             ui.label("Animations");
                             focus::control(ui, Ring::Checkbox, |ui| {
                                 ui.checkbox(&mut settings.animations, "Animate Changes")
                             });
                             ui.end_row();
-                            hint(ui, "Show changes to the traces with smooth motion.");
                             let label = ui.label(CHANNEL_TYPES);
                             if ui
                                 .add(PushButton::new(EDIT_TYPES))
@@ -120,48 +116,46 @@ pub fn settings_window(
                             }
                             ui.end_row();
                             hint(ui, "Color, centering, and scaling of each channel type.");
-                            let label = ui.label("Default Window");
-                            stepper(
-                                ui,
-                                &mut settings.default_window_s,
-                                DEFAULT_WINDOW_S,
-                                1.0,
-                                "s",
-                                "Default Window",
-                            )
-                            .labelled_by(label.id);
+                            let label = ui.label(PAPER_SCALE);
+                            if ui
+                                .add(PushButton::new(EDIT_TYPES))
+                                .labelled_by(label.id)
+                                .clicked()
+                            {
+                                *paper_scale = true;
+                            }
+                            ui.end_row();
+                            hint(ui, "Paper speed and screen size for View → Paper Scale.");
+                            ui.label(OPENS_WITH);
+                            // Each field named for itself; whole rows (a typed fraction
+                            // rounds).
+                            ui.horizontal(|ui| {
+                                stepper(
+                                    ui,
+                                    &mut settings.default_window_s,
+                                    DEFAULT_WINDOW_S,
+                                    1.0,
+                                    "s",
+                                    "Default Window",
+                                );
+                                ui.label("and");
+                                let mut rows = settings.default_channels as f64;
+                                stepper(
+                                    ui,
+                                    &mut rows,
+                                    *DEFAULT_CHANNELS.start() as f64
+                                        ..=*DEFAULT_CHANNELS.end() as f64,
+                                    1.0,
+                                    "channels",
+                                    "Default Channels",
+                                );
+                                settings.default_channels = rows.round() as usize;
+                            });
                             ui.end_row();
                             hint(
                                 ui,
-                                "Seconds shown when a recording opens without Paper Scale.",
+                                "Paper Scale shows its paper speed instead of the seconds.",
                             );
-                            let label = ui.label("Paper Speed");
-                            stepper(
-                                ui,
-                                &mut settings.paper_speed,
-                                PAPER_SPEED,
-                                1.0,
-                                "mm/s",
-                                "Paper Speed",
-                            )
-                            .labelled_by(label.id);
-                            ui.end_row();
-                            hint(ui, "Millimeters per second with View → Paper Scale.");
-                            let label = ui.label("Default Channels");
-                            // Whole rows: a typed fraction rounds.
-                            let mut rows = settings.default_channels as f64;
-                            stepper(
-                                ui,
-                                &mut rows,
-                                *DEFAULT_CHANNELS.start() as f64..=*DEFAULT_CHANNELS.end() as f64,
-                                1.0,
-                                "",
-                                "Default Channels",
-                            )
-                            .labelled_by(label.id);
-                            settings.default_channels = rows.round() as usize;
-                            ui.end_row();
-                            hint(ui, "Channels shown when a recording opens.");
                             ui.label("Minimap");
                             focus::control(ui, Ring::Checkbox, |ui| {
                                 ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS)
@@ -223,9 +217,6 @@ pub fn settings_window(
                             });
                             ui.end_row();
                             hint(ui, "Look for a newer version on GitHub once a day.");
-                            if let Some((screen, calibrate)) = &mut screen {
-                                screen::screen_row(ui, screen, calibrate);
-                            }
                         });
                 });
             ui.add_space(6.0);
@@ -251,21 +242,22 @@ pub fn settings_window(
 const GAP: f32 = 12.0;
 
 /// The settings' row labels, in the first column.
-const LABELS: [&str; 13] = [
+const LABELS: [&str; 11] = [
     "Theme",
     "Traces",
+    "Animations",
     "Channel Types",
-    "Default Window",
-    "Paper Speed",
-    "Default Channels",
-    "Scale",
+    PAPER_SCALE,
+    OPENS_WITH,
     "Minimap",
     "Tile Cache",
     "GPU Memory",
     "Disk Cache",
     "Updates",
-    "Screen",
 ];
+
+/// The label of the row with the seconds and channels a recording opens with.
+pub const OPENS_WITH: &str = "Opens With";
 
 fn text_width(ctx: &egui::Context, text: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(&ctx.global_style());

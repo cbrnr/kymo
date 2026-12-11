@@ -1,11 +1,12 @@
-//! Calibrating the screen: its width in millimeters in Settings, and the Calibrate Screen
-//! window, with a ruler and a card's outline drawn at the size it gives, to hold real ones
-//! against.
+//! The Paper Scale window, opened from Settings: the paper speed, and the screen's width
+//! in millimeters with a ruler and a card's outline drawn at the size it gives, to hold
+//! real ones against.
 
 use eframe::egui::{self, Align2, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use eframe::egui::{pos2, vec2};
 
 use crate::display::{Calibrations, Monitor, Source, density};
+use crate::settings::PAPER_SPEED;
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
 use crate::ui::{Overlay, OverlayWindow, window_title};
@@ -17,16 +18,17 @@ pub const RULER_MM: f64 = 100.0;
 pub const CARD_MM: [f64; 2] = [85.6, 53.98];
 const CARD_RADIUS_MM: f64 = 3.18;
 
-/// How far the ruler goes on beyond its 10, in millimeters, for the number (its 0 is at its
-/// left edge, where the card's left edge is too).
+/// How far the ruler goes on beyond its 0 and 10, in millimeters, for their numbers.
 const RULER_MARGIN_MM: f64 = 3.0;
 
-/// What the Screen row's buttons are labeled.
+/// What the Screen Width row's button is labeled.
 pub const RESET: &str = "Reset";
-pub const CALIBRATE: &str = "Calibrate\u{2026}";
 
-/// The Calibrate Screen window's title.
-pub const CALIBRATE_SCREEN: &str = "Calibrate Screen";
+/// The Paper Scale window's title, and the Settings row that opens it.
+pub const PAPER_SCALE: &str = "Paper Scale";
+
+/// What the Sensitivity row's button is labeled.
+pub const CHANNEL_TYPES_BUTTON: &str = "Channel Types\u{2026}";
 
 /// Where an ID-1 card's magnetic stripe lies, from its top edge, in millimeters (ISO/IEC
 /// 7811).
@@ -112,25 +114,6 @@ pub fn width_from_length(
     f64::from(pixels_width) / (points_per_mm * f64::from(pixels_per_point))
 }
 
-/// The Screen row in Settings' grid: the screen's width (calibrating it when changed), a
-/// button that opens the Calibrate Screen window (`calibrate`), one that drops the
-/// calibration, and a hint of where the width comes from.
-pub fn screen_row(ui: &mut Ui, screen: &mut Screen, calibrate: &mut bool) {
-    let label = ui.label("Screen");
-    ui.horizontal(|ui| {
-        width_field(ui, screen, label.id);
-        if ui.add(PushButton::new(CALIBRATE)).clicked() {
-            *calibrate = true;
-        }
-        reset_button(ui, screen);
-    });
-    ui.end_row();
-    let hint = source_hint(screen);
-    ui.label("");
-    ui.add(super::hint(hint));
-    ui.end_row();
-}
-
 /// The screen's width in whole millimeters, as a ruler reads it, as a field named by
 /// `label`; a change calibrates the screen.
 fn width_field(ui: &mut Ui, screen: &mut Screen, label: egui::Id) {
@@ -159,37 +142,82 @@ fn source_hint(screen: &Screen) -> &'static str {
     }
 }
 
-/// The Calibrate Screen window, while `open`: a ruler and a card's outline at the size the
-/// screen's width gives, then that width as a field with a Reset button and where it comes
-/// from; dragging either's right end calibrates the screen. Without a known screen
-/// (`None`), it says so.
-pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Screen>) {
-    Overlay::CalibrateScreen.center_on_open(ctx, *open);
-    egui::Window::new(window_title(
-        ctx,
-        Overlay::CalibrateScreen,
-        CALIBRATE_SCREEN,
-    ))
-    .resizable(false)
-    .show_overlay(ctx, Overlay::CalibrateScreen, open, |ui| {
-        let Some(mut screen) = screen else {
-            ui.label("The screen's size isn't known.");
-            return;
-        };
-        ui.add(super::hint(
-            "Hold a ruler or a credit card against the screen. Then drag the right end \
-             of the one drawn here until it matches.",
-        ));
-        ui.add_space(12.0);
-        ruler(ui, &mut screen);
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            let label = ui.label("Screen Width");
-            width_field(ui, &mut screen, label.id);
-            reset_button(ui, &mut screen);
+/// The Paper Scale window, while `open`, in a grid as Settings: the paper speed, a button
+/// that opens the Channel Types window (`channel_types`), where each type's sensitivity is
+/// set, and the screen's width as a field with a Reset button and where it comes from.
+/// Below them a ruler and a card's outline at the size the width gives; dragging either's
+/// right end calibrates the screen. Without a known screen (`None`), the width row says so.
+/// Returns whether the paper speed changed; the caller applies it at once.
+pub fn paper_scale_window(
+    ctx: &egui::Context,
+    open: &mut bool,
+    paper_speed: &mut f64,
+    channel_types: &mut bool,
+    mut screen: Option<Screen>,
+) -> bool {
+    let before = *paper_speed;
+    Overlay::PaperScale.center_on_open(ctx, *open);
+    egui::Window::new(window_title(ctx, Overlay::PaperScale, PAPER_SCALE))
+        .resizable(false)
+        .show_overlay(ctx, Overlay::PaperScale, open, |ui| {
+            egui::Grid::new("paper scale")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    let label = ui.label("Paper Speed");
+                    stepper(ui, paper_speed, PAPER_SPEED, 1.0, "mm/s", "Paper Speed")
+                        .labelled_by(label.id);
+                    ui.end_row();
+                    hint(
+                        ui,
+                        "Where Paper Scale starts and Default Window returns to.",
+                    );
+                    let label = ui.label("Sensitivity");
+                    if ui
+                        .add(PushButton::new(CHANNEL_TYPES_BUTTON))
+                        .labelled_by(label.id)
+                        .clicked()
+                    {
+                        *channel_types = true;
+                    }
+                    ui.end_row();
+                    hint(ui, "Each channel type has its own. EEG starts at 7 µV/mm.");
+                    let label = ui.label("Screen Width");
+                    match &mut screen {
+                        Some(screen) => {
+                            ui.horizontal(|ui| {
+                                width_field(ui, screen, label.id);
+                                reset_button(ui, screen);
+                            });
+                            ui.end_row();
+                            hint(ui, source_hint(screen));
+                        }
+                        None => {
+                            ui.label("The screen's size isn't known.");
+                            ui.end_row();
+                        }
+                    }
+                });
+            let Some(mut screen) = screen else {
+                return;
+            };
+            ui.add_space(12.0);
+            ui.add(super::hint(
+                "To calibrate the screen hold a ruler or a credit card against it. Then drag \
+                 the right end of the one drawn here until it matches.",
+            ));
+            ui.add_space(8.0);
+            ruler(ui, &mut screen);
         });
-        ui.add(super::hint(source_hint(&screen)));
-    });
+    *paper_speed = paper_speed.clamp(*PAPER_SPEED.start(), *PAPER_SPEED.end());
+    *paper_speed != before
+}
+
+/// A hint below a row of the window's grid, in the value's column.
+fn hint(ui: &mut Ui, text: &str) {
+    ui.label("");
+    ui.add(super::hint(text));
+    ui.end_row();
 }
 
 /// A 10 cm ruler and a card's outline at the size the screen's width gives, from the left
@@ -201,21 +229,23 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
     let mm = |x: f64| x as f32 * per_mm;
     let ruler_height = mm(12.0);
     let gap = mm(6.0);
-    // The ruler goes on a little beyond its 10, for the number.
+    // The ruler goes on as far beyond its 0 as beyond its 10, for their numbers.
     let margin = mm(RULER_MARGIN_MM);
     let size = vec2(
-        mm(RULER_MM) + margin + 1.0,
+        mm(RULER_MM) + 2.0 * margin + 1.0,
         ruler_height + gap + mm(CARD_MM[1]) + 1.0,
     );
     let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
-    // The ruler's 0 and the card's left edge on the left border, on a pixel.
-    let left = rect.left().round() + 0.5;
+    // The ruler's and the card's left edges on the left border, on a pixel; the ruler's 0
+    // a margin in.
+    let edge = rect.left().round() + 0.5;
+    let left = edge + margin;
     let ruler_rect = Rect::from_min_size(
-        pos2(left, rect.top()),
-        vec2(mm(RULER_MM) + margin, ruler_height),
+        pos2(edge, rect.top()),
+        vec2(mm(RULER_MM) + 2.0 * margin, ruler_height),
     );
     let card_rect = Rect::from_min_size(
-        pos2(left, ruler_rect.bottom() + gap),
+        pos2(edge, ruler_rect.bottom() + gap),
         vec2(mm(CARD_MM[0]), mm(CARD_MM[1])),
     );
 
@@ -227,6 +257,8 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
             CARD_MM[0]
         }
     };
+    // Where the one grabbed starts: the ruler's 0, the card's left edge.
+    let grabbed_start = |length: f64| if length == RULER_MM { left } else { edge };
     let near_end = |pos: Pos2| {
         let end = if grabbed(pos) == RULER_MM {
             left + mm(RULER_MM)
@@ -252,7 +284,7 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
     {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         hot = Some(grabbed(origin));
-        let length = f64::from(pos.x - left).max(1.0);
+        let length = f64::from(pos.x - grabbed_start(grabbed(origin))).max(1.0);
         let width = width_from_length(screen.monitor.pixels[0], grabbed(origin), length, ppp);
         screen.calibrate(width);
     }
@@ -283,10 +315,10 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         };
         let y = top + mm(tick.length_mm()) + 1.0;
         if cm == 0 {
-            // The 0 starts at its tick, on the edge, with the unit after it.
+            // The 0 under its tick, as the other numbers, with the unit after it.
             let zero = painter.text(
-                pos2(x + 2.0, y),
-                Align2::LEFT_TOP,
+                pos2(x, y),
+                Align2::CENTER_TOP,
                 "0",
                 font.clone(),
                 visuals.text_color(),

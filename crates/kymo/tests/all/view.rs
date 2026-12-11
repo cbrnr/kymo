@@ -1755,11 +1755,12 @@ fn a_physical_scale_keeps_amplitudes_per_millimeter() {
     view.set_area_mm(Some([300.0, 50.0]));
     assert!(same(view.channel_amplitude(ChannelId(0)), 35.0));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
-    // Back to amplitudes per row, from where they are drawn.
+    // Back to amplitudes per row, as they were: 20 µV whatever the rows' height.
     assert!(view.set_physical(false, false));
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
+    assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
     view.set_area_mm(Some([300.0, 400.0]));
-    assert!(same(view.channel_amplitude(ChannelId(0)), 35.0));
+    assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
 }
 
 #[test]
@@ -1894,11 +1895,12 @@ fn a_physical_scale_keeps_the_paper_speed() {
     // The height doesn't change the time.
     view.set_area_mm(Some([500.0, 100.0]));
     assert_time(&view, 5.0..5.0 + 500.0 / 30.0);
-    // Back to a span of its own: resizing keeps it.
+    // Back to the span from before, from the same start: resizing keeps it.
     assert!(view.set_physical(false, false));
     assert_eq!(view.speed(), None);
+    assert_time(&view, 5.0..25.0);
     view.set_area_mm(Some([250.0, 100.0]));
-    assert_time(&view, 5.0..5.0 + 500.0 / 30.0);
+    assert_time(&view, 5.0..25.0);
 }
 
 #[test]
@@ -1959,8 +1961,8 @@ fn a_types_sensitivity_is_where_it_starts_and_returns() {
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
 }
 
-/// Turning Paper Scale on goes to the standards, whatever was drawn; turning it off keeps
-/// what is drawn.
+/// Turning Paper Scale on goes to the standards, whatever was drawn; turning it off returns
+/// to what was drawn before, dropping what changed meanwhile.
 #[test]
 fn paper_scale_starts_at_the_standards() {
     let (_, mut view) = state();
@@ -1968,14 +1970,15 @@ fn paper_scale_starts_at_the_standards() {
     act(&mut view, Action::ScaleUp);
     act(&mut view, Action::ScaleUp);
     act(&mut view, Action::ZoomIn);
+    let drawn = view.group_amplitude(&eeg_group());
+    let span = view.span();
     assert!(view.set_physical(true, false));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     // 300 mm at 30 mm/s.
     assert!(same(view.span(), 10.0));
     assert!(same(view.speed().unwrap(), 30.0));
     act(&mut view, Action::ZoomOut);
-    let drawn = view.group_amplitude(&eeg_group());
-    let span = view.span();
+    act(&mut view, Action::ScaleDown);
     assert!(view.set_physical(false, false));
     assert!(same(view.group_amplitude(&eeg_group()), drawn));
     assert!(same(view.span(), span));
@@ -2003,9 +2006,13 @@ fn paper_scale_turns_on_and_off_animated() {
     assert!(!view.advance(SECONDS, SECONDS));
     assert_time(&view, 0.0..10.0);
     assert!(close(view.channel_amplitude(ChannelId(0)), 70.0));
-    // Off keeps what is drawn: nothing to animate.
+    // Off animates back to 20 s and 20 µV per row.
     assert!(view.set_physical(false, true));
-    assert!(view.arrived());
+    assert!(view.advance(SECONDS, SECONDS));
+    assert!(!view.arrived());
+    assert!(!view.advance(2.0 * SECONDS, SECONDS));
+    assert_time(&view, 0.0..20.0);
+    assert!(close(view.channel_amplitude(ChannelId(0)), 20.0));
     // At once.
     assert!(view.set_physical(true, false));
     assert!(view.arrived());
