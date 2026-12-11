@@ -206,6 +206,27 @@ fn stepper_fields_read_and_show_numbers() {
     assert_eq!(parse_number("NaN"), None);
 }
 
+/// A type's Paper Scale field shows three significant digits, small ones with an exponent,
+/// and reads what it shows back as the same number.
+#[test]
+fn sensitivities_read_as_typed() {
+    use kymo::ui::types::format_sensitivity;
+    let cases = [
+        (7.0, "7"),
+        (0.1, "0.1"),
+        (0.0015, "0.0015"),
+        (150.0, "150"),
+        (12345.0, "12345"),
+        (1e-5, "1e-5"),
+        (1.5e-11, "1.5e-11"),
+    ];
+    for (value, want) in cases {
+        let text = format_sensitivity(value);
+        assert_eq!(text, want);
+        assert_eq!(text.parse::<f64>().unwrap(), value, "{text}");
+    }
+}
+
 #[test]
 fn paper_scale_text() {
     use kymo::ui::status::{Sensitivity, paper_text};

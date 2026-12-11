@@ -4,8 +4,8 @@ use eframe::egui::{self, Ui};
 
 use crate::disk_cache::{DiskCache, format_bytes};
 use crate::settings::{
-    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
-    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
+    Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
 };
 use crate::ui::focus::{self, Ring};
 use crate::ui::minimap;
@@ -131,7 +131,22 @@ pub fn settings_window(
                             )
                             .labelled_by(label.id);
                             ui.end_row();
-                            hint(ui, "Seconds shown when a recording opens.");
+                            hint(
+                                ui,
+                                "Seconds shown when a recording opens without Paper Scale.",
+                            );
+                            let label = ui.label("Paper Speed");
+                            stepper(
+                                ui,
+                                &mut settings.paper_speed,
+                                PAPER_SPEED,
+                                1.0,
+                                "mm/s",
+                                "Paper Speed",
+                            )
+                            .labelled_by(label.id);
+                            ui.end_row();
+                            hint(ui, "Millimeters per second with View → Paper Scale.");
                             let label = ui.label("Default Channels");
                             // Whole rows: a typed fraction rounds.
                             let mut rows = settings.default_channels as f64;
@@ -236,11 +251,12 @@ pub fn settings_window(
 const GAP: f32 = 12.0;
 
 /// The settings' row labels, in the first column.
-const LABELS: [&str; 12] = [
+const LABELS: [&str; 13] = [
     "Theme",
     "Traces",
     "Channel Types",
     "Default Window",
+    "Paper Speed",
     "Default Channels",
     "Scale",
     "Minimap",
@@ -280,7 +296,7 @@ const VALUES_WIDTH: f32 = 360.0;
 pub const DISK_CACHE_HINT: &str = "Overviews that make recordings open faster.";
 /// What the Disk Cache row's hint says for the session only.
 pub const DISK_CACHE_SESSION_HINT: &str =
-    "Overviews that make recordings open faster, removed when Kymo quits.";
+    "Overviews that make recordings open faster. Kymo removes them when it quits.";
 
 /// What the Disk Cache row warns of with the cache off: the memory the open recording's
 /// overviews take (`overview` bytes), or about how much they take without one.

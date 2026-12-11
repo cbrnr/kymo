@@ -134,8 +134,8 @@ pub fn screen_row(ui: &mut Ui, screen: &mut Screen, calibrate: &mut bool) {
     });
     ui.end_row();
     let hint = match screen.density().source {
-        Source::Calibrated => "This screen's width, as calibrated.",
-        Source::Reported => "This screen's width, as the system reports it.",
+        Source::Calibrated => "This screen's width is calibrated.",
+        Source::Reported => "This screen's width is what the system reports.",
         Source::Nominal => "This screen's width is a guess (96 pixels per inch).",
     };
     ui.label("");
@@ -160,15 +160,15 @@ pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Scr
             return;
         };
         ui.add(super::hint(
-            "Hold a ruler or a credit card against the screen, then drag the right end \
-                 of the one drawn here until it matches.",
+            "Hold a ruler or a credit card against the screen. Then drag the right end \
+             of the one drawn here until it matches.",
         ));
         ui.add_space(8.0);
         ruler(ui, &mut screen);
         ui.add_space(8.0);
         let state = match screen.density().source {
             Source::Calibrated => "calibrated",
-            Source::Reported => "as the system reports it",
+            Source::Reported => "reported by the system",
             Source::Nominal => "a guess",
         };
         ui.label(format!(

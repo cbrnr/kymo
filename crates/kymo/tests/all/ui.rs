@@ -1094,12 +1094,18 @@ fn outside_toolbar<'h>(
     node
 }
 
-/// The open menu's item `item`: items with a shortcut carry it in their label.
+/// The open menu's item `item`: items with a shortcut carry it in their label, after the
+/// item's name (other text naming the item, such as a hint in Settings, doesn't count).
 fn item_of_open_menu<'h>(
     harness: &'h Harness<'_, KymoApp>,
     item: &'h str,
 ) -> egui_kittest::Node<'h> {
-    outside_toolbar(harness.get_all_by_label_contains(item), item)
+    let items = harness.get_all_by_label_contains(item).filter(|n| {
+        n.accesskit_node()
+            .label()
+            .is_some_and(|l| l.starts_with(item))
+    });
+    outside_toolbar(items, item)
 }
 
 /// Clicks `item` in the egui menu `menu`.
@@ -8087,17 +8093,10 @@ fn show_clock_time_writes_and_reads_times_of_day() {
     harness.get_by_role_and_label(Role::Button, "0:00.0 to 0:20.0");
 }
 
-/// View → Paper Scale fixes amplitudes per millimeter and time as a paper speed, at
-/// round values, and is remembered; without a known monitor, at 96 pixels per inch.
+/// View → Paper Scale fixes amplitudes per millimeter and time as a paper speed, at the
+/// standards, and is remembered; without a known monitor, at 96 pixels per inch.
 #[test]
 fn paper_scale_fixes_millimeters() {
-    use kymo::view::{SENSITIVITIES, SPEEDS};
-    let in_series = |series: &[f64], value: f64| {
-        let mantissa = value / 10f64.powf(value.log10().floor());
-        series
-            .iter()
-            .any(|&m| (m - mantissa).abs() < 1e-6 || (m * 10.0 - mantissa).abs() < 1e-6)
-    };
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window(file.path());
     ready(&mut harness);
@@ -8110,12 +8109,9 @@ fn paper_scale_fixes_millimeters() {
     assert!(checked(&mut harness, "View", "Paper Scale"));
     let view = viewer(&harness).view();
     assert!(view.physical());
-    assert!(in_series(&SPEEDS, view.speed().unwrap()));
+    assert!((view.speed().unwrap() - 30.0).abs() < 1e-9);
     let eeg = view.scale_group(kymo_core::ChannelId(0));
-    assert!(in_series(
-        &SENSITIVITIES,
-        view.group_sensitivity(&eeg).unwrap()
-    ));
+    assert!((view.group_sensitivity(&eeg).unwrap() - 7e-6).abs() < 1e-15);
     // A row's amplitude is its sensitivity times its height at 96 pixels per inch.
     let row_mm = view.row_mm().unwrap();
     let amplitude = view.group_amplitude(&eeg);
@@ -8135,46 +8131,38 @@ fn paper_scale_fixes_millimeters() {
     assert_eq!(viewer(&harness).status().paper, "");
 }
 
-/// With Paper Scale on, a type's menu keeps its sensitivity as the one it starts at, and
-/// returns it to Auto; the Channel Types window sets it as typed, in its unit.
+/// A recording opens with Paper Scale at the standards, not fitted: EEG at 7 µV/mm and
+/// 30 mm/s. The Channel Types window sets a type's sensitivity as typed, in its unit.
 #[test]
 fn paper_scale_per_type() {
     use egui::accesskit::Role;
     let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
+    let settings = Settings {
+        paper_scale: true,
+        ..Settings::default()
+    };
+    let mut harness = window_with(file.path(), settings);
     ready(&mut harness);
-    choose(&mut harness, "View", "Paper Scale");
     harness.run_steps(2);
     let eeg = ChannelKind::EEG;
+    let group = viewer(&harness).view().scale_group(kymo_core::ChannelId(0));
+    let shown = |h: &Harness<'_, KymoApp>| viewer(h).view().group_sensitivity(&group).unwrap();
     let sensitivity = |h: &Harness<'_, KymoApp>| h.state().settings().types.sensitivity(&eeg);
-    let current = viewer(&harness).view().kind_sensitivity(&eeg).unwrap();
-    assert_eq!(sensitivity(&harness), None);
+    assert!((shown(&harness) - 7e-6).abs() < 1e-15);
+    assert!((viewer(&harness).view().speed().unwrap() - 30.0).abs() < 1e-9);
+    assert_eq!(sensitivity(&harness), Some(7e-6));
 
-    let menu = |h: &mut Harness<'_, KymoApp>| {
-        h.get_by_label("Options for EEG channels").click();
-        h.run_steps(2);
-    };
-    menu(&mut harness);
-    harness
-        .get_by_label_contains("Keep Paper Scale at ")
-        .click();
-    harness.run_steps(2);
-    assert_eq!(sensitivity(&harness), Some(current));
-    // Kept, the item is grayed out until the scale changes.
-    menu(&mut harness);
-    assert!(
-        harness
-            .get_by_label_contains("Keep Paper Scale at ")
-            .accesskit_node()
-            .is_disabled()
-    );
-    harness.get_by_label("Automatic Paper Scale").click();
-    harness.run_steps(2);
-    assert_eq!(sensitivity(&harness), None);
-
-    // Typed in Channel Types: 10 µV/mm, the traces there at once; empty for Auto.
+    // Typed in Channel Types: 10 µV/mm, the traces there at once; empty for the standard.
     open_channel_types(&mut harness);
     let field = "Paper Scale of EEG";
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("7")
+    );
     let type_in = |h: &mut Harness<'_, KymoApp>, text: &str| {
         h.get_by_role_and_label(Role::TextInput, field).focus();
         h.run_steps(2);
@@ -8191,14 +8179,18 @@ fn paper_scale_per_type() {
     };
     type_in(&mut harness, "10");
     assert_eq!(sensitivity(&harness), Some(1e-5));
-    let now = viewer(&harness).view().kind_sensitivity(&eeg).unwrap();
-    assert!((now - 1e-5).abs() < 1e-15, "{now}");
+    assert!(
+        (shown(&harness) - 1e-5).abs() < 1e-15,
+        "{}",
+        shown(&harness)
+    );
     type_in(&mut harness, "0,5");
     assert_eq!(sensitivity(&harness), Some(5e-7));
     type_in(&mut harness, "nonsense");
     assert_eq!(sensitivity(&harness), Some(5e-7));
     type_in(&mut harness, "");
-    assert_eq!(sensitivity(&harness), None);
+    assert_eq!(sensitivity(&harness), Some(7e-6));
+    assert!(!harness.state().settings().types.changed(&eeg));
 }
 
 /// Puts the window on a 2560 × 1440 monitor at a scale of 1, which kymo knows nothing more
@@ -8244,7 +8236,7 @@ fn settings_calibrate_the_screen() {
     // Typed: calibrated, and Paper Scale's millimeters with it.
     set_field(&mut harness, "Screen", 600.0);
     assert_eq!(width(&harness), 600.0);
-    harness.get_by_label_contains("as calibrated");
+    harness.get_by_label_contains("is calibrated");
     assert!(reset_enabled(&harness));
     choose(&mut harness, "View", "Paper Scale");
     harness.run_steps(2);
@@ -8279,7 +8271,7 @@ fn settings_calibrate_the_screen() {
         width(&harness)
     );
     harness.get_by_label_contains("mm (calibrated)");
-    harness.get_by_label_contains("as calibrated");
+    harness.get_by_label_contains("is calibrated");
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on
@@ -10706,7 +10698,8 @@ fn check_for_updates_reports_every_answer() {
 fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
     use kymo::ui::Overlay;
     let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
+    // Tall enough for Settings to show its Calibrate… button without scrolling.
+    let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
     // A monitor, for Calibrate Screen.
     on_monitor(&mut harness);
     ready(&mut harness);
@@ -12257,7 +12250,7 @@ fn dialog_controls_get_a_focus_ring_from_the_keyboard() {
     harness.run_steps(2);
     harness.key_press(Key::Tab);
     harness.run_steps(2);
-    assert!(harness.get_by_label("Default Channels").is_focused());
+    assert!(harness.get_by_label("Paper Speed").is_focused());
 
     // A click on a checkbox takes the focus, and the ring, away.
     harness.get_by_label("Check at Startup").click();

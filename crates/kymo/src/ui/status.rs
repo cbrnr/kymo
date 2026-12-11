@@ -104,7 +104,7 @@ pub fn paper_text(sensitivities: &[Sensitivity], speed: f64, approximate: bool) 
         } else {
             format!("{unit}/mm")
         };
-        let text = format!("{} {per_mm}", round_number(value));
+        let text = format!("{} {per_mm}", crate::ui::types::format_sensitivity(value));
         if named {
             format!("{} {text}", s.name)
         } else {

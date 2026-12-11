@@ -12,7 +12,7 @@ use crate::display::Calibrations;
 use crate::render::DEFAULT_GPU_BUDGET;
 use crate::types::{TypeSet, TypeSettings};
 use crate::ui::minimap;
-use crate::view::{DEFAULT_ROWS, DEFAULT_SPAN};
+use crate::view::{DEFAULT_PAPER_SPEED, DEFAULT_ROWS, DEFAULT_SPAN};
 
 /// The megabytes the tile cache may take, as Settings offers them.
 pub const TILE_CACHE_MB: [u32; 6] = [128, 256, 512, 1024, 2048, 4096];
@@ -30,6 +30,8 @@ pub const UNLIMITED: u32 = u32::MAX;
 pub const DISK_CACHE_MB: [u32; 7] = [OFF, SESSION, 1024, 2048, 5120, 10240, UNLIMITED];
 /// Seconds the default window may span.
 pub const DEFAULT_WINDOW_S: RangeInclusive<f64> = 1.0..=3600.0;
+/// Millimeters per second the paper speed may be.
+pub const PAPER_SPEED: RangeInclusive<f64> = 1.0..=1000.0;
 /// The channel rows a recording may open with.
 pub const DEFAULT_CHANNELS: RangeInclusive<usize> = 1..=1024;
 
@@ -38,6 +40,7 @@ const GPU_MEMORY_KEY: &str = "kymo.gpu_memory_mb";
 const DISK_CACHE_KEY: &str = "kymo.disk_cache_mb";
 const DEFAULT_WINDOW_KEY: &str = "kymo.default_window_s";
 const DEFAULT_CHANNELS_KEY: &str = "kymo.default_channels";
+const PAPER_SPEED_KEY: &str = "kymo.paper_speed_mm_s";
 /// Where the Anti-Aliasing setting was kept, before traces were always anti-aliased; removed
 /// on save.
 const OLD_ANTIALIAS_KEY: &str = "kymo.antialias";
@@ -192,6 +195,9 @@ pub struct Settings {
     pub disk_cache_mb: u32,
     /// Seconds shown when a recording opens and after Default Window (⌘0).
     pub default_window_s: f64,
+    /// Millimeters per second shown with Paper Scale when it is turned on and after
+    /// Default Window (⌘0).
+    pub paper_speed: f64,
     /// Channel rows shown when a recording opens (all of them if it has fewer).
     pub default_channels: usize,
     /// How wide traces are drawn.
@@ -234,6 +240,7 @@ impl Default for Settings {
             gpu_memory_mb: (DEFAULT_GPU_BUDGET >> 20) as u32,
             disk_cache_mb: 5120,
             default_window_s: DEFAULT_SPAN,
+            paper_speed: DEFAULT_PAPER_SPEED,
             default_channels: DEFAULT_ROWS,
             trace_width: TraceWidth::default(),
             status_bar: true,
@@ -271,6 +278,9 @@ impl Settings {
             default_window_s: get(DEFAULT_WINDOW_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.default_window_s),
+            paper_speed: get(PAPER_SPEED_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.paper_speed),
             default_channels: get(DEFAULT_CHANNELS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.default_channels),
@@ -330,6 +340,7 @@ impl Settings {
         storage.set_string(GPU_MEMORY_KEY, self.gpu_memory_mb.to_string());
         storage.set_string(DISK_CACHE_KEY, self.disk_cache_mb.to_string());
         storage.set_string(DEFAULT_WINDOW_KEY, self.default_window_s.to_string());
+        storage.set_string(PAPER_SPEED_KEY, self.paper_speed.to_string());
         storage.set_string(DEFAULT_CHANNELS_KEY, self.default_channels.to_string());
         storage.remove_string(OLD_ANTIALIAS_KEY);
         storage.set_string(TRACE_WIDTH_KEY, self.trace_width.key().to_owned());
@@ -374,6 +385,12 @@ impl Settings {
                 mb => nearest(mb, &DISK_CACHE_MB[2..DISK_CACHE_MB.len() - 1]),
             },
             default_window_s: seconds.clamp(*DEFAULT_WINDOW_S.start(), *DEFAULT_WINDOW_S.end()),
+            paper_speed: if self.paper_speed.is_nan() {
+                DEFAULT_PAPER_SPEED
+            } else {
+                self.paper_speed
+                    .clamp(*PAPER_SPEED.start(), *PAPER_SPEED.end())
+            },
             default_channels: self
                 .default_channels
                 .clamp(*DEFAULT_CHANNELS.start(), *DEFAULT_CHANNELS.end()),

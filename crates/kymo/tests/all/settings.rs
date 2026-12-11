@@ -7,8 +7,8 @@ use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
 use kymo::display::Calibrations;
 use kymo::settings::{
-    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
-    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
+    Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
 };
 use kymo::settings::{
     load_annotation_colors, load_calibrations, save_annotation_colors, save_calibrations,
@@ -54,6 +54,7 @@ fn defaults_without_storage_or_values() {
     assert!(!defaults.menu_bar);
     assert!(!defaults.clock_time);
     assert!(!defaults.paper_scale);
+    assert_eq!(defaults.paper_speed, 30.0);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
     assert_eq!(Settings::load(None), defaults);
@@ -88,6 +89,7 @@ fn saved_settings_read_back() {
         gpu_memory_mb: 512,
         disk_cache_mb: 0,
         default_window_s: 7.5,
+        paper_speed: 60.0,
         default_channels: 32,
         trace_width: TraceWidth::Thick,
         status_bar: false,
@@ -171,6 +173,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         gpu_memory_mb: 128,
         disk_cache_mb: 1024,
         default_window_s: 5.0,
+        paper_speed: 15.0,
         default_channels: 64,
         trace_width: TraceWidth::Thick,
         status_bar: false,
@@ -217,6 +220,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.default_window_s",
             Settings {
                 default_window_s: defaults.default_window_s,
+                ..saved.clone()
+            },
+        ),
+        (
+            "kymo.paper_speed_mm_s",
+            Settings {
+                paper_speed: defaults.paper_speed,
                 ..saved.clone()
             },
         ),
@@ -332,6 +342,7 @@ fn values_out_of_range_are_clamped() {
         gpu_memory_mb: u32::MAX,
         disk_cache_mb: u32::MAX,
         default_window_s: 1e9,
+        paper_speed: 1e9,
         default_channels: 1 << 20,
         trace_width: TraceWidth::Thin,
         status_bar: true,
@@ -353,6 +364,7 @@ fn values_out_of_range_are_clamped() {
     assert_eq!(loaded.gpu_memory_mb, *GPU_MEMORY_MB.last().unwrap());
     assert_eq!(loaded.disk_cache_mb, UNLIMITED);
     assert_eq!(loaded.default_window_s, *DEFAULT_WINDOW_S.end());
+    assert_eq!(loaded.paper_speed, *PAPER_SPEED.end());
     assert_eq!(loaded.default_channels, *DEFAULT_CHANNELS.end());
     assert_eq!(loaded.minimap_height, kymo::ui::minimap::MIN_HEIGHT);
     storage.set_string("kymo.default_window_s", "-3".into());
@@ -810,7 +822,7 @@ fn calibrations_skip_unreadable_lines() {
 #[test]
 fn type_sensitivities_read_back_apart() {
     let mut types = TypeSettings::default();
-    types.set_sensitivity(&ChannelKind::EEG, Some(7e-6));
+    types.set_sensitivity(&ChannelKind::EEG, Some(5e-6));
     types.set_sensitivity(&ChannelKind::named("Gaze\ttab"), Some(2.5));
     types.set_color(&ChannelKind::EOG, Some(Color32::from_rgb(1, 2, 3)));
     let saved = Settings {
@@ -821,7 +833,7 @@ fn type_sensitivities_read_back_apart() {
     saved.save(&mut storage);
     let loaded = Settings::load(Some(&storage));
     assert_eq!(loaded.types, saved.types);
-    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(7e-6));
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(5e-6));
     // EEG has nothing else set: no line of its own in the type settings.
     let lines = storage.get_string("kymo.channel_types").unwrap();
     assert!(!lines.contains("EEG"), "{lines}");
@@ -831,7 +843,8 @@ fn type_sensitivities_read_back_apart() {
         "garbage\n-1\tEEG\nx\tEOG\n0.001\tECG\n".into(),
     );
     let loaded = Settings::load(Some(&storage));
-    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), None);
-    assert_eq!(loaded.types.sensitivity(&ChannelKind::EOG), None);
+    // Types without a readable value have their standard.
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(7e-6));
+    assert_eq!(loaded.types.sensitivity(&ChannelKind::EOG), Some(1.5e-5));
     assert_eq!(loaded.types.sensitivity(&ChannelKind::ECG), Some(0.001));
 }

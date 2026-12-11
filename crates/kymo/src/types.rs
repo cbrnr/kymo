@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 use eframe::egui::Color32;
 use kymo_core::{ChannelKind, KNOWN_KINDS, Quantity};
 
+use crate::view::{Snap, snap_sensitivity};
+
 /// What a type starts with, before anything is set for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Start {
@@ -80,6 +82,25 @@ pub fn start(kind: &ChannelKind) -> Start {
     }
 }
 
+/// The sensitivity `kind`'s channels show at with Paper Scale unless one is set for it, per
+/// millimeter in SI units of its quantity (V/mm for EEG) or in its channels' own units:
+/// 7 µV/mm for EEG and 100 µV/mm for ECG, as on clinical paper, and for other types its
+/// starting amplitude over a 10 mm row rounded to a step of [`SENSITIVITIES`]. `None` for
+/// stim channels, which keep their row.
+///
+/// [`SENSITIVITIES`]: crate::view::SENSITIVITIES
+pub fn standard_sensitivity(kind: &ChannelKind) -> Option<f64> {
+    match kind.key() {
+        _ if kind.is_stim() => None,
+        "eeg" => Some(7e-6),
+        "ecg" => Some(1e-4),
+        _ => Some(snap_sensitivity(
+            start(kind).amplitude / 10.0,
+            Snap::Nearest,
+        )),
+    }
+}
+
 /// Where `kind`'s channels come within a stream: the known types in their order (EEG, MEG,
 /// EOG, ECG, then the others), then the types kymo doesn't know (among themselves in the
 /// order `first_seen` gives, their first channel's place in the file), then misc and stim.
@@ -103,7 +124,7 @@ pub struct TypeSet {
     pub own_scale: Option<bool>,
     /// The sensitivity its channels start at with Paper Scale, per millimeter: SI units in
     /// the type's quantity (V/mm for EEG), or the channels' own units for a type without
-    /// one; `None` converts the type's default amplitude.
+    /// one; `None` keeps its [`standard_sensitivity`].
     pub sensitivity: Option<f64>,
 }
 
@@ -142,19 +163,27 @@ impl TypeSettings {
                 .unwrap_or_else(|| start(kind).own_scale)
     }
 
-    /// The sensitivity set for `kind`'s channels with Paper Scale (see
-    /// [`TypeSet::sensitivity`]), if one was; never for stim channels.
+    /// The sensitivity `kind`'s channels show at with Paper Scale (see
+    /// [`TypeSet::sensitivity`]): as set, or its [`standard_sensitivity`]; never for stim
+    /// channels.
     pub fn sensitivity(&self, kind: &ChannelKind) -> Option<f64> {
-        if kind.is_stim() {
-            return None;
-        }
-        self.get(kind).and_then(|s| s.sensitivity)
+        let standard = standard_sensitivity(kind)?;
+        Some(
+            self.get(kind)
+                .and_then(|s| s.sensitivity)
+                .unwrap_or(standard),
+        )
     }
 
-    /// Sets the sensitivity `kind`'s channels start at with Paper Scale; `None`, or a value
-    /// that isn't positive and finite, returns it to the converted default.
+    /// Sets the sensitivity `kind`'s channels show at with Paper Scale; `None`, a value
+    /// that isn't positive and finite, or the standard one returns it to the standard.
     pub fn set_sensitivity(&mut self, kind: &ChannelKind, sensitivity: Option<f64>) {
-        let sensitivity = sensitivity.filter(|s| s.is_finite() && *s > 0.0);
+        let standard = standard_sensitivity(kind);
+        let sensitivity = sensitivity.filter(|s| {
+            s.is_finite()
+                && *s > 0.0
+                && standard.is_some_and(|standard| (s / standard - 1.0).abs() > 1e-9)
+        });
         self.update(kind, |s| s.sensitivity = sensitivity);
     }
 

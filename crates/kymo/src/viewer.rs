@@ -923,6 +923,12 @@ impl Viewer {
         self.view.set_default_span(seconds);
     }
 
+    /// Millimeters per second [`Action::DefaultWindow`] and turning on Paper Scale show
+    /// from now on.
+    pub fn set_paper_speed(&mut self, mm_per_second: f64) {
+        self.view.set_paper_speed(mm_per_second);
+    }
+
     /// The file the recording's pyramids live in, if they live in one.
     pub fn sidecar_path(&self) -> Option<std::path::PathBuf> {
         self.service().sidecar_path()
@@ -1356,14 +1362,12 @@ impl Viewer {
     fn paper_hint(&self) -> String {
         let source = match self.density.map(|d| d.source) {
             Some(Source::Calibrated) => {
-                return "Paper scale, calibrated for this screen.".to_owned();
+                return "Paper Scale is calibrated for this screen.".to_owned();
             }
-            Some(Source::Reported) => "the size the system reports for this screen",
-            _ => "96 pixels per inch, as the screen's size isn't known",
+            Some(Source::Reported) => "uses the size the system reports for this screen",
+            _ => "assumes 96 pixels per inch because the screen's size isn't known",
         };
-        format!(
-            "Paper scale, from {source}. Calibrate the screen in Settings for exact millimeters."
-        )
+        format!("Paper Scale {source}. Calibrate the screen in Settings for exact millimeters.")
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a
@@ -1887,12 +1891,12 @@ impl Viewer {
         drawn.channels = slots.iter().map(|&(c, _)| c).collect();
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
+        // With Paper Scale a recording opens at the types' sensitivities, not fitted.
+        if self.opening_fit && self.view.physical() {
+            self.auto_scale = false;
+        }
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
-            let mut fit = scale::fit(rec, &self.view, &query, size_px[0]);
-            // On opening, types with a Paper Scale sensitivity of their own keep it.
-            if self.opening_fit && self.view.physical() {
-                fit.retain(|group, _| self.view.set_sensitivity(group).is_none());
-            }
+            let fit = scale::fit(rec, &self.view, &query, size_px[0]);
             self.view.set_amplitudes(fit, !self.opening_fit);
             self.auto_scale = false;
         }

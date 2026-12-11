@@ -459,6 +459,7 @@ impl KymoApp {
         if let State::Ready(viewer) = &mut self.state {
             viewer.cache().set_budget(settings.tile_cache_bytes());
             viewer.set_default_span(settings.default_window_s);
+            viewer.set_paper_speed(settings.paper_speed);
             viewer.set_trace_width(settings.trace_width);
             viewer.set_animations(settings.animations);
             viewer.set_scale_bars(settings.scale_bars);
@@ -1574,7 +1575,7 @@ impl KymoApp {
             self.notice = Some((
                 "Could Not Load the Channels".to_owned(),
                 format!(
-                    "{} holds channel types. Open a recording first, then drop it on it.",
+                    "{} holds channel types. Open a recording first and then drop it on it.",
                     file_name(&path)
                 ),
             ));
@@ -1582,7 +1583,7 @@ impl KymoApp {
             self.notice = Some((
                 "Could Not Load the Annotations".to_owned(),
                 format!(
-                    "{} holds annotations. Open a recording first, then drop them on it.",
+                    "{} holds annotations. Open a recording first and then drop them on it.",
                     file_name(&path)
                 ),
             ));
@@ -1982,6 +1983,7 @@ impl KymoApp {
                 viewer.set_scale_bars(self.options.settings.scale_bars);
                 viewer.set_status_bar(self.options.settings.status_bar);
                 viewer.set_clock_time(self.options.settings.clock_time);
+                viewer.set_paper_speed(self.options.settings.paper_speed);
                 viewer.set_paper_scale(self.options.settings.paper_scale);
                 viewer.set_minimap(
                     self.options.settings.minimap,

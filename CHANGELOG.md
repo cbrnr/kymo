@@ -2,7 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-11
 ### ✨ Added
-- Add View → Paper Scale, which fixes amplitudes per millimeter and time as a paper speed in mm/s, with a calibration of the screen's size in Settings ([#PR](https://github.com/cbrnr/kymo/pull/PR) by [Clemens Brunner](https://github.com/cbrnr)).
+- Add View → Paper Scale to show amplitudes per millimeter and time as a paper speed, with standards per channel type and a screen calibration in Settings ([#PR](https://github.com/cbrnr/kymo/pull/PR) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ## [0.5.1] · 2026-12-11
 ### 🌀 Changed

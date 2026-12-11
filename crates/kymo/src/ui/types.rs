@@ -323,9 +323,7 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
 /// A "⋯" button `height` high at the end of a type's row, named "Options for {label}" for
 /// screen readers: gray, or in the text color while `kind`'s Remove Drift or scaling
 /// differs from its start. A click opens a menu (no title, as it opens at the type's row):
-/// Remove Drift and Scale Each Channel as checkable items, and with Paper Scale on (`paper`,
-/// the type's sensitivity now) Keep Paper Scale and Automatic Paper Scale (none of them for
-/// stim channels), Select (its
+/// Remove Drift and Scale Each Channel as checkable items (neither for stim channels), Select (its
 /// `channels` channels, in the channel list), Change Type To (see [`change_type_menu`]; its
 /// channels are `targets`), Reset, enabled while anything differs from the type's start (its
 /// color too; a custom type keeps its entry), and All Types…, which asks for the Channel
@@ -335,7 +333,7 @@ pub fn type_menu(
     kind: &ChannelKind,
     label: &str,
     types: &mut TypeSettings,
-    (targets, recording, paper): (&Targets<'_>, &[ChannelKind], Option<f64>),
+    (targets, recording): (&Targets<'_>, &[ChannelKind]),
     channels: usize,
     height: f32,
 ) -> MenuChoice {
@@ -367,9 +365,6 @@ pub fn type_menu(
                 if item.clicked() {
                     types.set_own_scale(kind, !own_scale);
                 }
-                if let Some(current) = paper {
-                    paper_scale_items(ui, kind, types, current);
-                }
                 ui.separator();
             }
             let select = format!("Select {channels} {name} Channel{}", plural(channels));
@@ -390,30 +385,6 @@ pub fn type_menu(
     });
     choice
 }
-
-/// A type's Paper Scale items in its menu, with Paper Scale on: keeping its sensitivity
-/// now (`current`) as the one it starts at, and returning to Auto.
-fn paper_scale_items(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, current: f64) {
-    let (unit, per_si) = sensitivity_unit(kind);
-    let set = types.sensitivity(kind);
-    let same = set.is_some_and(|s| (s - current).abs() <= 1e-9 * current.abs());
-    let keep = format!(
-        "Keep Paper Scale at {} {unit}",
-        format_sensitivity(current * per_si)
-    );
-    if ui.add_enabled(!same, Button::new(keep)).clicked() {
-        types.set_sensitivity(kind, Some(current));
-    }
-    if ui
-        .add_enabled(set.is_some(), Button::new(AUTO_PAPER_SCALE))
-        .clicked()
-    {
-        types.set_sensitivity(kind, None);
-    }
-}
-
-/// What returns a type to its converted default sensitivity, in its menu.
-pub const AUTO_PAPER_SCALE: &str = "Automatic Paper Scale";
 
 /// A "⋯" button `height` high at the end of a channel's row, named "Options for {label}"
 /// for screen readers, its dots drawn as `dots` says: a menu for that channel alone (what
@@ -489,8 +460,8 @@ const SENSITIVITY_EMS: f32 = 4.0;
 const WIDEST_UNIT: &str = "fT/cm per mm";
 
 /// A type's Paper Scale sensitivity as a field, in the unit [`sensitivity_unit`] gives,
-/// which follows it: empty ("Auto") for none. What is typed applies when the field loses
-/// the focus (Return or a click elsewhere): a positive number sets it, nothing removes it,
+/// which follows it. What is typed applies when the field loses the focus (Return or a click
+/// elsewhere): a positive number sets it, nothing returns it to the type's standard, and
 /// anything else (or Esc) leaves it as it was.
 fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) {
     let (unit, per_si) = sensitivity_unit(kind);
@@ -505,7 +476,6 @@ fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) 
     let response = focus::control(ui, Ring::Edge, |ui| {
         ui.add(
             TextEdit::singleline(&mut text)
-                .hint_text("Auto")
                 .desired_width(em * SENSITIVITY_EMS)
                 .align(egui::Align2::RIGHT_CENTER),
         )
@@ -532,10 +502,26 @@ fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) 
     ui.label(RichText::new(unit).weak());
 }
 
-/// A sensitivity as its field shows it: up to three decimals, without trailing zeros.
+/// A sensitivity as its field shows it: three significant digits without trailing zeros
+/// (7, 0.0015, 150), and with an exponent below 0.001 (1e-5), as a field can take it back.
 pub fn format_sensitivity(value: f64) -> String {
-    let text = format!("{value:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    let trim = |text: &str| {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    if !(value.is_finite() && value > 0.0) {
+        return trim(&format!("{value:.3}"));
+    }
+    if value < 1e-3 {
+        let text = format!("{value:.2e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        return format!("{}e{exponent}", trim(mantissa));
+    }
+    let decimals = (2 - value.log10().floor() as i32).max(0) as usize;
+    trim(&format!("{value:.decimals$}"))
 }
 
 /// What the window marks types kymo knows and the others with.
@@ -653,11 +639,11 @@ pub fn channel_types_window(
             ui.add_space(6.0);
             ui.add(super::hint(
                 "Remove Drift centers a type's traces on their mean over the window and reads \
-                 their values from it, so offsets and slow drifts are gone; otherwise traces \
-                 are centered on their mean over the whole recording, stay still and read as \
-                 they are. Scale Each Channel scales each of its channels on its own, rather than all alike. Paper \
-                 Scale is the sensitivity a type starts at with View → Paper Scale; Auto \
-                 converts its default. A type's color in the sidebar sets them too.",
+                 their values from it. This removes offsets and slow drifts. Without it traces \
+                 are centered on their mean over the whole recording and read as they are. \
+                 Scale Each Channel scales each of a type's channels on its own rather than \
+                 all alike. A type's color in the sidebar sets these two too. Paper Scale is \
+                 the sensitivity a type shows at with View → Paper Scale.",
             ));
         });
     *types != before
