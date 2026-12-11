@@ -8,6 +8,7 @@ use kymo_core::ChannelKind;
 use kymo_core::tile::DEFAULT_BUDGET;
 
 use crate::annotations::{AnnotationColors, Rgb};
+use crate::display::Calibrations;
 use crate::render::DEFAULT_GPU_BUDGET;
 use crate::types::{TypeSet, TypeSettings};
 use crate::ui::minimap;
@@ -60,6 +61,7 @@ const THEME_KEY: &str = "kymo.theme";
 const OLD_SYSTEM_FONT_KEY: &str = "kymo.system_font";
 const ANIMATIONS_KEY: &str = "kymo.animations";
 const ANNOTATION_COLORS_KEY: &str = "kymo.annotation_colors";
+const CALIBRATIONS_KEY: &str = "kymo.monitor_widths_mm";
 const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
 
@@ -507,6 +509,18 @@ pub fn save_annotation_colors(colors: &AnnotationColors, storage: &mut dyn Stora
         .map(|(description, &rgb)| format!("{}\t{}\n", format_rgb(rgb), escape(description)))
         .collect();
     storage.set_string(ANNOTATION_COLORS_KEY, text);
+}
+
+/// The monitors calibrated, kept in `storage`; none without one.
+pub fn load_calibrations(storage: Option<&dyn Storage>) -> Calibrations {
+    storage
+        .and_then(|s| s.get_string(CALIBRATIONS_KEY))
+        .map_or_else(Calibrations::new, |text| Calibrations::from_text(&text))
+}
+
+/// Keeps the monitors calibrated in `storage`.
+pub fn save_calibrations(calibrations: &Calibrations, storage: &mut dyn Storage) {
+    storage.set_string(CALIBRATIONS_KEY, calibrations.to_text());
 }
 
 /// `#rrggbb`.

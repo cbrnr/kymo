@@ -11,6 +11,7 @@ mod adapter;
 mod annotations;
 mod app_mode;
 mod axis;
+mod display;
 mod dotted;
 mod elastic;
 mod fonts;

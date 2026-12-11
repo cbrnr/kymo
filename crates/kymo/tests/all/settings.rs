@@ -5,11 +5,14 @@ use std::collections::HashMap;
 use eframe::Storage;
 use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
+use kymo::display::Calibrations;
 use kymo::settings::{
     DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
     TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
 };
-use kymo::settings::{load_annotation_colors, save_annotation_colors};
+use kymo::settings::{
+    load_annotation_colors, load_calibrations, save_annotation_colors, save_calibrations,
+};
 use kymo::types::TypeSettings;
 use kymo::ui::settings::{disk_cache_off_warning, disk_cache_text, megabytes_text};
 use kymo::update::UpdateState;
@@ -752,4 +755,41 @@ fn update_checks_are_remembered() {
     UpdateState::default().save(&mut storage);
     assert!(!storage.0.contains_key("kymo.update_checked"));
     assert!(!storage.0.contains_key("kymo.update_skipped"));
+}
+
+proptest! {
+    /// Any monitor keys (line breaks, tabs, backslashes, non-ASCII) and widths read back
+    /// exactly.
+    #[test]
+    fn calibrations_read_back(
+        widths in proptest::collection::btree_map(any::<String>(), 1.0..5000.0f64, 0..6),
+    ) {
+        let mut calibrations = Calibrations::new();
+        for (key, &width) in &widths {
+            calibrations.set(key, width);
+        }
+        let mut storage = Memory::default();
+        save_calibrations(&calibrations, &mut storage);
+        let back = load_calibrations(Some(&storage));
+        prop_assert_eq!(&back, &calibrations);
+        for (key, &width) in &widths {
+            prop_assert_eq!(back.width_mm(key), Some(width));
+        }
+    }
+}
+
+#[test]
+fn calibrations_skip_unreadable_lines() {
+    assert_eq!(load_calibrations(None), Calibrations::new());
+    let mut storage = Memory::default();
+    storage.set_string(
+        "kymo.monitor_widths_mm",
+        "garbage\n344.5\tmac:610:a050:0\nwide\tbad width\n-3\tnegative\n600\tbad \\x escape\n"
+            .into(),
+    );
+    let back = load_calibrations(Some(&storage));
+    assert_eq!(back.width_mm("mac:610:a050:0"), Some(344.5));
+    let mut want = Calibrations::new();
+    want.set("mac:610:a050:0", 344.5);
+    assert_eq!(back, want);
 }

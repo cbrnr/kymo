@@ -39,10 +39,21 @@ mod mac {
         NSApplication, NSGraphicsContext, NSToolbar, NSWindow, NSWindowButton, NSWindowStyleMask,
         NSWindowToolbarStyle,
     };
-    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo, NSUserDefaults, ns_string};
+    use objc2_core_graphics::{
+        CGDisplayModelNumber, CGDisplayPixelsWide, CGDisplayScreenSize, CGDisplaySerialNumber,
+        CGDisplayVendorNumber,
+    };
+    use objc2_foundation::{
+        NSNumber, NSOperatingSystemVersion, NSProcessInfo, NSUserDefaults, ns_string,
+    };
     use objc2_quartz_core::CAMetalLayer;
 
     use super::Insets;
+    use crate::display::{Monitor, plausible_width};
+
+    /// The density macOS makes a monitor's size up from where its EDID gives none (72
+    /// pixels per inch), in pixels per millimeter.
+    const MADE_UP_PX_PER_MM: f64 = 72.0 / 25.4;
 
     /// The height of the title bar where AppKit tells none: a compact toolbar's.
     const FALLBACK_TOP: f32 = 38.0;
@@ -239,6 +250,36 @@ mod mac {
                 _ => self.window.performZoom(None),
             }
         }
+
+        /// The monitor the window is on, `pixels` in size: keyed by its maker, model and
+        /// serial number, with the width macOS reports for it (from its EDID). macOS makes
+        /// a size up from 72 pixels per inch where the EDID gives none; that one doesn't
+        /// count. `None` if the window is on no screen.
+        pub fn monitor(&self, pixels: [u32; 2]) -> Option<Monitor> {
+            let screen = self.window.screen()?;
+            let number = screen
+                .deviceDescription()
+                .objectForKey(ns_string!("NSScreenNumber"))?
+                .downcast::<NSNumber>()
+                .ok()?
+                .unsignedIntValue();
+            let size = CGDisplayScreenSize(number);
+            let made_up = size.width * MADE_UP_PX_PER_MM;
+            let width_points = CGDisplayPixelsWide(number) as f64;
+            let reported = ((made_up - width_points).abs() > 0.01 * width_points)
+                .then(|| plausible_width(pixels, [size.width, size.height]))
+                .flatten();
+            Some(Monitor {
+                pixels,
+                key: format!(
+                    "mac:{:x}:{:x}:{:x}",
+                    CGDisplayVendorNumber(number),
+                    CGDisplayModelNumber(number),
+                    CGDisplaySerialNumber(number)
+                ),
+                reported_width_mm: reported,
+            })
+        }
     }
 }
 
@@ -273,6 +314,10 @@ impl Chrome {
     }
 
     pub fn double_click(&self) {
+        match self.0 {}
+    }
+
+    pub fn monitor(&self, _: [u32; 2]) -> Option<crate::display::Monitor> {
         match self.0 {}
     }
 }
