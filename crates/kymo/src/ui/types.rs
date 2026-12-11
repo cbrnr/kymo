@@ -702,8 +702,7 @@ fn first_types_id() -> egui::Id {
 const REMOVE_DRIFT_TIP: &str = "Centers traces on their mean over the window and reads values \
      from it. Without it the mean is over the whole recording.";
 const OWN_SCALE_TIP: &str = "Scales each channel on its own rather than all alike.";
-const PAPER_SCALE_TIP: &str = "The sensitivity with View → Paper Scale. Empty returns to the \
-     standard.";
+const PAPER_SCALE_TIP: &str = "The sensitivity with Paper Scale on. Empty returns to the standard.";
 const TYPE_TIP: &str = "Click a color to change it.";
 
 /// Space between the window's columns.

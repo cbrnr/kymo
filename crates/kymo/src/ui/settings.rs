@@ -128,7 +128,7 @@ pub fn settings_window(
                                 *paper_scale = true;
                             }
                             ui.end_row();
-                            hint(ui, "Paper speed and screen size for View → Paper Scale.");
+                            hint(ui, "Paper speed and screen size for Paper Scale.");
                             ui.label(OPENS_WITH);
                             // Each field named for itself; whole rows (a typed fraction
                             // rounds).
