@@ -205,3 +205,33 @@ fn stepper_fields_read_and_show_numbers() {
     assert_eq!(parse_number("inf"), None);
     assert_eq!(parse_number("NaN"), None);
 }
+
+#[test]
+fn paper_scale_text() {
+    use kymo::ui::status::{Sensitivity, paper_text};
+    let s = |name: &str, value: f64, unit: &str| Sensitivity {
+        name: name.into(),
+        value,
+        unit: unit.into(),
+    };
+    assert_eq!(
+        paper_text(&[s("EEG", 7.0, "µV")], 30.0, false),
+        "7 µV/mm · 30 mm/s"
+    );
+    assert_eq!(
+        paper_text(&[s("EEG", 0.7, "µV")], 1.5, true),
+        "≈ 700 nV/mm · 1.5 mm/s"
+    );
+    assert_eq!(
+        paper_text(&[s("EEG", 7.0, "µV"), s("EOG", 1500.0, "µV")], 30.0, false),
+        "EEG 7 µV/mm · EOG 1.5 mV/mm · 30 mm/s"
+    );
+    assert_eq!(
+        paper_text(
+            &[s("grad", 2000.0, "fT/cm"), s("resp", 2.5, "")],
+            0.15,
+            false
+        ),
+        "grad 2 pT/cm per mm · resp 2.5 per mm · 0.15 mm/s"
+    );
+}

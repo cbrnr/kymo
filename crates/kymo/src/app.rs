@@ -1090,7 +1090,7 @@ impl KymoApp {
                     height: insets.top,
                     draw: &mut draw_toolbar,
                 });
-                viewer.set_points_per_mm(Some(density.points_per_mm(ui.ctx().pixels_per_point())));
+                viewer.set_density(Some(density));
                 let shown = viewer.show(
                     ui,
                     &self.gpu,

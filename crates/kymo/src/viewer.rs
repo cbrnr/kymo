@@ -21,6 +21,7 @@ use kymo_core::{annotation_file, channel_file};
 use crate::action::{Action, Gesture};
 use crate::annotations::{self, Legend, Marks};
 use crate::annotations::{AnnotationColor, AnnotationColors};
+use crate::display::{Density, Source};
 use crate::document::{Document, Summary, format_duration};
 use crate::elastic::Elastic;
 use crate::history::{self, Change, History, Mark};
@@ -43,6 +44,7 @@ use crate::ui::header::{
 };
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
+use crate::ui::readout::display_unit;
 use crate::ui::types::channel_menu_items;
 use crate::ui::{elide_middle, readout, scrollbar, status, theme};
 use crate::view::{Area, ScaleGroup, ViewState};
@@ -204,6 +206,8 @@ pub struct StatusLine {
     /// the recording's end: the widest it gets at these decimals, whose width it keeps.
     pub range: String,
     pub widest_range: String,
+    /// The paper scale (see [`status::paper_text`]); empty without one.
+    pub paper: String,
 }
 
 /// Each row's values (see [`crate::row_values`]) at the left edge of `traces`, `height`
@@ -333,8 +337,8 @@ pub struct Viewer {
     status: StatusLine,
     /// Width of the trace area in physical pixels at the last frame.
     width_px: u32,
-    /// egui points per millimeter on the monitor the window is on, if known.
-    points_per_mm: Option<f64>,
+    /// The density of the monitor the window is on, if known.
+    density: Option<Density>,
     /// Widest channel name, measured once per font size.
     names_width: Option<(f32, f32)>,
     /// The names column's width as dragged, in points, while the recording is open; `None`
@@ -479,7 +483,7 @@ impl Viewer {
             hover: Hover::default(),
             status: StatusLine::default(),
             width_px: 0,
-            points_per_mm: None,
+            density: None,
             names_width: None,
             names_dragged: None,
             name_room: 0.0,
@@ -816,10 +820,10 @@ impl Viewer {
     }
 
     /// How wide traces are drawn from the next frame on.
-    /// Tells egui points per millimeter on the monitor the window is on (`None` if not
-    /// known), for a scale fixed per millimeter.
-    pub fn set_points_per_mm(&mut self, points_per_mm: Option<f64>) {
-        self.points_per_mm = points_per_mm.filter(|p| p.is_finite() && *p > 0.0);
+    /// Tells the density of the monitor the window is on (`None` if not known), for a
+    /// scale fixed per millimeter.
+    pub fn set_density(&mut self, density: Option<Density>) {
+        self.density = density.filter(|d| d.pixels_per_mm.is_finite() && d.pixels_per_mm > 0.0);
     }
 
     pub fn set_trace_width(&mut self, width: TraceWidth) {
@@ -1337,11 +1341,29 @@ impl Viewer {
                 ui.label(&self.status.left);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     go_to = self.range_button(ui, keymap).clicked();
+                    if !self.status.paper.is_empty() {
+                        ui.label(&self.status.paper)
+                            .on_hover_text(self.paper_hint());
+                    }
                     ui.label(&self.status.right);
                 });
             });
         });
         go_to
+    }
+
+    /// What the paper scale's millimeters rest on, for its tooltip.
+    fn paper_hint(&self) -> String {
+        let source = match self.density.map(|d| d.source) {
+            Some(Source::Calibrated) => {
+                return "Paper scale, calibrated for this screen.".to_owned();
+            }
+            Some(Source::Reported) => "the size the system reports for this screen",
+            _ => "96 pixels per inch, as the screen's size isn't known",
+        };
+        format!(
+            "Paper scale, from {source}. Calibrate the screen in Settings for exact millimeters."
+        )
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a
@@ -1479,7 +1501,38 @@ impl Viewer {
             right,
             range: status::range_text(time.start, time.end, decimals, clock),
             widest_range: status::range_text(end, end, decimals, clock),
+            paper: self.paper_text(),
         }
+    }
+
+    /// The paper scale of the types on screen (those that share one, but stim), in the
+    /// order of their first rows; empty without a paper scale.
+    fn paper_text(&self) -> String {
+        let Some(speed) = self.view.speed() else {
+            return String::new();
+        };
+        let rec = &self.document.recording;
+        let mut groups: Vec<ScaleGroup> = Vec::new();
+        let mut sensitivities = Vec::new();
+        for &c in self.view.visible_channels() {
+            let group = self.view.scale_group(c);
+            if !matches!(group, ScaleGroup::Shared(..)) || groups.contains(&group) {
+                continue;
+            }
+            let Some(si) = self.view.group_sensitivity(&group) else {
+                continue;
+            };
+            let kind = self.view.kind_of(c);
+            let (unit, factor) = display_unit(kind, &rec.channel(c).unit);
+            sensitivities.push(status::Sensitivity {
+                name: kind.name().to_owned(),
+                value: si / self.view.to_si(c) * factor,
+                unit,
+            });
+            groups.push(group);
+        }
+        let approximate = self.density.is_none_or(|d| d.approximate());
+        status::paper_text(&sensitivities, speed, approximate)
     }
 
     /// Channel names, traces, the time axis, both scrollbars or the row scrollbar and the
@@ -1663,7 +1716,8 @@ impl Viewer {
         };
 
         self.view.set_area_mm(
-            self.points_per_mm
+            self.density
+                .map(|d| d.points_per_mm(ui.ctx().pixels_per_point()))
                 .map(|per_mm| [traces.width(), traces.height()].map(|x| f64::from(x) / per_mm)),
         );
         if self.view.physical() != self.paper_scale {

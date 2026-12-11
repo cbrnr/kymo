@@ -8112,16 +8112,24 @@ fn paper_scale_fixes_millimeters() {
     assert!(view.physical());
     assert!(in_series(&SPEEDS, view.speed().unwrap()));
     let eeg = view.scale_group(kymo_core::ChannelId(0));
-    assert!(in_series(&SENSITIVITIES, view.group_sensitivity(&eeg).unwrap()));
+    assert!(in_series(
+        &SENSITIVITIES,
+        view.group_sensitivity(&eeg).unwrap()
+    ));
     // A row's amplitude is its sensitivity times its height at 96 pixels per inch.
     let row_mm = view.row_mm().unwrap();
     let amplitude = view.group_amplitude(&eeg);
     assert!((amplitude / view.group_sensitivity(&eeg).unwrap() - row_mm).abs() < 1e-9);
+    // The status line says so, approximate without a calibration.
+    let paper = &viewer(&harness).status().paper;
+    assert!(paper.starts_with("≈ ") && paper.ends_with(" mm/s"), "{paper}");
+    harness.get_by_label(paper);
 
     choose(&mut harness, "View", "Paper Scale");
     harness.run_steps(2);
     assert!(!harness.state().settings().paper_scale);
     assert!(!viewer(&harness).view().physical());
+    assert_eq!(viewer(&harness).status().paper, "");
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on
