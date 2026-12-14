@@ -85,6 +85,9 @@ pub fn stepper(
                     TextEdit::singleline(&mut text)
                         .id(id)
                         .desired_width(FIELD_WIDTH)
+                        // As wide wherever it is: egui would narrow it to the room left
+                        // in a full row.
+                        .min_size(vec2(FIELD_WIDTH, 0.0))
                         .align(Align2::RIGHT_CENTER),
                 )
             });

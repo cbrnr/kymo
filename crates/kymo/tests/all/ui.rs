@@ -4199,6 +4199,29 @@ fn settings_apply_at_once() {
     assert_eq!(viewer(&harness).view().time(), 5.0..25.0);
 }
 
+/// A stepper's field keeps its width in a row with too little room left for it, as the
+/// second field of Settings' Opens With row has in a wider font.
+#[test]
+fn stepper_fields_keep_their_width_in_a_full_row() {
+    let (mut first, mut second) = (20.0, 20.0);
+    let harness = Harness::builder()
+        .with_size(egui::vec2(400.0, 100.0))
+        .build_ui(move |ui| {
+            ui.set_max_width(150.0);
+            ui.horizontal(|ui| {
+                kymo::ui::stepper::stepper(ui, &mut first, 1.0..=100.0, 1.0, "s", "First");
+                kymo::ui::stepper::stepper(ui, &mut second, 1.0..=100.0, 1.0, "rows", "Second");
+            });
+        });
+    let width = |label: &str| {
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::SpinButton, label)
+            .rect()
+            .width()
+    };
+    assert_eq!(width("First"), width("Second"));
+}
+
 /// The Default Window's stepper: its arrows step a second, held they repeat, the arrow keys
 /// step while the field has focus, and typed text applies on Return, never past the range.
 #[test]
