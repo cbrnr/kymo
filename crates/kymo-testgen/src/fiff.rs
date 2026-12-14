@@ -535,7 +535,7 @@ fn meas_date(spec: &Spec) -> (i32, i32) {
         .unwrap_or(0);
     let utc = spec
         .start
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .map(|z| z.timestamp())
         .unwrap_or_default();
     let secs = utc.as_second() - i64::from(offset);

@@ -174,11 +174,17 @@ pub fn content_fill(visuals: &Visuals) -> Color32 {
     }
 }
 
+/// The vertical space between widgets: egui's default before 0.38, which made it 4.
+const ITEM_SPACING_Y: f32 = 3.0;
+
 /// Sets the light and the dark look on `ctx`, the selection in `accent` (the system's, or
 /// [`DEFAULT_ACCENT`]).
 pub fn apply(ctx: &egui::Context, accent: Option<Color32>) {
     ctx.data_mut(|d| d.insert_temp(accent_id(), accent.unwrap_or(DEFAULT_ACCENT)));
-    ctx.all_styles_mut(|style| style.spacing.window_margin = WINDOW_MARGIN);
+    ctx.all_styles_mut(|style| {
+        style.spacing.window_margin = WINDOW_MARGIN;
+        style.spacing.item_spacing.y = ITEM_SPACING_Y;
+    });
     ctx.set_visuals_of(egui::Theme::Light, light(accent));
     ctx.set_visuals_of(egui::Theme::Dark, dark(accent));
 }

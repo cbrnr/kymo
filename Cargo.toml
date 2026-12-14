@@ -16,20 +16,20 @@ kymo-testgen = { path = "crates/kymo-testgen" }
 blake3 = "1.8"
 # Already pulled in by egui-wgpu; GPU structs as bytes.
 bytemuck = { version = "1.25", features = ["derive"] }
-criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 # Annotation files: quoting and line breaks in fields.
 csv = "1.4"
 dirs = "7"
 # With persistence: settings and the window's size are kept between runs.
-eframe = { version = "0.37", features = ["persistence"] }
+eframe = { version = "0.38", features = ["persistence"] }
 # Headless UI tests.
-egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
 # The system font fallback eframe installs, for the same glyphs in headless UI tests.
-egui_system_font_provider = "0.37"
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+egui_system_font_provider = "0.38"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 memmap2 = "0.9"
 # Native menu bars on macOS and Windows; default features (GTK) are Linux-only and unused.
-muda = { version = "0.21", default-features = false }
+muda = { version = "0.22", default-features = false }
 # macOS only, already pulled in by objc2-app-kit; adds the method that receives files from
 # Finder to winit's app delegate.
 objc2 = "0.6.5"
@@ -46,13 +46,13 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
 pollster = "1.0"
 proptest = "1"
-rfd = "0.17.2"
+rfd = "0.18"
 # macOS only, already pulled in by eframe (the same version and features): Kymo builds the
 # event loop itself there, to add the open-files method to winit's app delegate before it runs.
 winit = { version = "0.30.13", default-features = false }
 # Already pulled in by eframe (epaint's fonts, the same version and features); gives the
 # system font its tabular digits.
-skrifa = { version = "0.44", default-features = false, features = ["std", "autohint_shaping"] }
+skrifa = { version = "0.49", default-features = false, features = ["std", "autohint_shaping"] }
 # BVRF headers (JSON); already in the lock file through criterion.
 serde_json = "1.0"
 # Check for Updates: version numbers, and the latest release from GitHub's API over rustls
