@@ -1725,22 +1725,22 @@ proptest! {
 }
 
 /// [`state`] in a trace area 200 mm tall: rows of 10 mm.
-fn physical_state() -> (Recording, ViewState) {
+fn paper_state() -> (Recording, ViewState) {
     let (rec, mut view) = state();
-    view.set_area_mm(Some([300.0, 200.0]));
-    assert!(view.set_physical(true, false));
+    view.set_area_mm([300.0, 200.0]);
+    assert!(view.set_paper_scale(true, false));
     (rec, view)
 }
 
 #[test]
-fn a_physical_scale_needs_the_areas_size() {
+fn paper_scale_needs_the_areas_size() {
     let (_, mut view) = state();
-    assert!(!view.set_physical(true, false));
-    assert!(!view.physical());
+    assert!(!view.set_paper_scale(true, false));
+    assert!(!view.paper_scale());
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
-    assert!(view.set_physical(false, false));
-    view.set_area_mm(Some([300.0, f64::NAN]));
-    assert!(!view.set_physical(true, false));
+    assert!(view.set_paper_scale(false, false));
+    view.set_area_mm([300.0, f64::NAN]);
+    assert!(!view.set_paper_scale(true, false));
 }
 
 fn eeg_group() -> ScaleGroup {
@@ -1752,33 +1752,33 @@ fn eog_group() -> ScaleGroup {
 }
 
 #[test]
-fn a_physical_scale_keeps_amplitudes_per_millimeter() {
-    let (_, mut view) = physical_state();
+fn paper_scale_keeps_amplitudes_per_millimeter() {
+    let (_, mut view) = paper_state();
     // 7 µV/mm on rows of 10 mm: 70 µV per row.
-    assert!(view.physical());
+    assert!(view.paper_scale());
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     assert!(same(view.channel_amplitude(ChannelId(0)), 70.0));
     // Half as many rows, twice as tall: twice the amplitude per row.
     view.set_rows(10);
     assert!(same(view.channel_amplitude(ChannelId(0)), 140.0));
     // A smaller window: shorter rows.
-    view.set_area_mm(Some([300.0, 50.0]));
+    view.set_area_mm([300.0, 50.0]);
     assert!(same(view.channel_amplitude(ChannelId(0)), 35.0));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     // Back to amplitudes per row, as they were: 20 µV whatever the rows' height.
-    assert!(view.set_physical(false, false));
+    assert!(view.set_paper_scale(false, false));
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
     assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
-    view.set_area_mm(Some([300.0, 400.0]));
+    view.set_area_mm([300.0, 400.0]);
     assert!(same(view.channel_amplitude(ChannelId(0)), 20.0));
 }
 
 #[test]
-fn turning_a_physical_scale_on_goes_to_the_standards() {
+fn turning_paper_scale_on_goes_to_the_standards() {
     let (_, mut view) = state();
     // Rows of 11.5 mm: EEG at 7 µV/mm, EOG at 15 µV/mm (0.15 mV over 10 mm).
-    view.set_area_mm(Some([300.0, 230.0]));
-    assert!(view.set_physical(true, false));
+    view.set_area_mm([300.0, 230.0]);
+    assert!(view.set_paper_scale(true, false));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 15e-6));
     assert!(same(view.channel_amplitude(ChannelId(0)), 7.0 * 11.5));
@@ -1798,7 +1798,7 @@ fn turning_a_physical_scale_on_goes_to_the_standards() {
 
 #[test]
 fn scaling_steps_through_the_series() {
-    let (_, mut view) = physical_state();
+    let (_, mut view) = paper_state();
     for want in [5e-6, 3e-6, 2e-6] {
         act(&mut view, Action::ScaleUp);
         assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), want));
@@ -1830,7 +1830,7 @@ fn scaling_steps_through_the_series() {
 
 #[test]
 fn selected_channels_step_on_their_own() {
-    let (rec, mut view) = physical_state();
+    let (rec, mut view) = paper_state();
     let before = amplitudes(&rec, &view);
     view.select(ChannelId(3));
     act(&mut view, Action::ScaleSelectedUp);
@@ -1846,8 +1846,8 @@ fn selected_channels_step_on_their_own() {
 }
 
 #[test]
-fn auto_scale_rounds_up_with_a_physical_scale() {
-    let (_, mut view) = physical_state();
+fn auto_scale_rounds_up_with_paper_scale() {
+    let (_, mut view) = paper_state();
     // 25 µV per row of 10 mm fits at 2.5 µV/mm: 3 µV/mm keeps the traces within.
     view.set_amplitudes([(eeg_group(), 25e-6)].into_iter().collect(), true);
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 3e-6));
@@ -1856,14 +1856,14 @@ fn auto_scale_rounds_up_with_a_physical_scale() {
 
 #[test]
 fn default_scale_returns_to_the_standards() {
-    let (_, mut view) = physical_state();
+    let (_, mut view) = paper_state();
     act(&mut view, Action::ScaleUp);
     view.set_rows(10);
     // Rows of 20 mm at 7 µV/mm.
     act(&mut view, Action::DefaultScale);
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     assert!(same(view.channel_amplitude(ChannelId(0)), 140.0));
-    assert!(view.physical());
+    assert!(view.paper_scale());
 }
 
 #[test]
@@ -1884,38 +1884,38 @@ fn speeds_snap_to_paper_speeds() {
 }
 
 fn speed(view: &ViewState) -> f64 {
-    view.speed().expect("a physical scale")
+    view.speed().expect("Paper Scale")
 }
 
 #[test]
-fn a_physical_scale_keeps_the_paper_speed() {
+fn paper_scale_keeps_the_paper_speed() {
     let (_, mut view) = state();
     assert_eq!(view.speed(), None);
     // 30 mm/s on 250 mm, from the same start.
-    view.set_area_mm(Some([250.0, 200.0]));
+    view.set_area_mm([250.0, 200.0]);
     assert_eq!(view.speed(), None);
     act(&mut view, Action::PanRight);
-    assert!(view.set_physical(true, false));
+    assert!(view.set_paper_scale(true, false));
     assert!(same(speed(&view), 30.0));
     assert_time(&view, 5.0..5.0 + 250.0 / 30.0);
     // Twice as wide: twice the seconds, from the same start.
-    view.set_area_mm(Some([500.0, 200.0]));
+    view.set_area_mm([500.0, 200.0]);
     assert!(same(speed(&view), 30.0));
     assert_time(&view, 5.0..5.0 + 500.0 / 30.0);
     // The height doesn't change the time.
-    view.set_area_mm(Some([500.0, 100.0]));
+    view.set_area_mm([500.0, 100.0]);
     assert_time(&view, 5.0..5.0 + 500.0 / 30.0);
     // Back to the span from before, from the same start: resizing keeps it.
-    assert!(view.set_physical(false, false));
+    assert!(view.set_paper_scale(false, false));
     assert_eq!(view.speed(), None);
     assert_time(&view, 5.0..25.0);
-    view.set_area_mm(Some([250.0, 100.0]));
+    view.set_area_mm([250.0, 100.0]);
     assert_time(&view, 5.0..25.0);
 }
 
 #[test]
 fn zooming_steps_through_paper_speeds() {
-    let (_, mut view) = physical_state();
+    let (_, mut view) = paper_state();
     // 10 s on 300 mm.
     assert!(same(speed(&view), 30.0));
     for want in [60.0, 100.0, 150.0] {
@@ -1950,9 +1950,9 @@ fn with_sensitivity(kind: &ChannelKind, value: f64) -> types::TypeSettings {
 fn a_types_sensitivity_is_where_it_starts_and_returns() {
     let (_, mut view) = state();
     view.set_type_settings(with_sensitivity(&ChannelKind::EEG, 1e-5));
-    view.set_area_mm(Some([300.0, 200.0]));
+    view.set_area_mm([300.0, 200.0]);
     // Turned on: EEG at its own, EOG at its standard (0.15 mV over 10 mm).
-    assert!(view.set_physical(true, false));
+    assert!(view.set_paper_scale(true, false));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 1e-5));
     assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 15e-6));
     // Scaled, then back to it.
@@ -1966,7 +1966,7 @@ fn a_types_sensitivity_is_where_it_starts_and_returns() {
     view.set_type_settings(types::TypeSettings::default());
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     // Without Paper Scale, none.
-    assert!(view.set_physical(false, false));
+    assert!(view.set_paper_scale(false, false));
     assert_eq!(view.group_sensitivity(&eeg_group()), None);
 }
 
@@ -1975,25 +1975,25 @@ fn a_types_sensitivity_is_where_it_starts_and_returns() {
 #[test]
 fn paper_scale_starts_at_the_standards() {
     let (_, mut view) = state();
-    view.set_area_mm(Some([300.0, 200.0]));
+    view.set_area_mm([300.0, 200.0]);
     act(&mut view, Action::ScaleUp);
     act(&mut view, Action::ScaleUp);
     act(&mut view, Action::ZoomIn);
     let drawn = view.group_amplitude(&eeg_group());
     let span = view.span();
-    assert!(view.set_physical(true, false));
+    assert!(view.set_paper_scale(true, false));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
     // 300 mm at 30 mm/s.
     assert!(same(view.span(), 10.0));
     assert!(same(view.speed().unwrap(), 30.0));
     act(&mut view, Action::ZoomOut);
     act(&mut view, Action::ScaleDown);
-    assert!(view.set_physical(false, false));
+    assert!(view.set_paper_scale(false, false));
     assert!(same(view.group_amplitude(&eeg_group()), drawn));
     assert!(same(view.span(), span));
     // A paper speed of its own, for turning on and Default Window.
     view.set_paper_speed(15.0);
-    assert!(view.set_physical(true, false));
+    assert!(view.set_paper_scale(true, false));
     assert!(same(view.span(), 20.0));
     act(&mut view, Action::ZoomIn);
     act(&mut view, Action::DefaultWindow);
@@ -2004,9 +2004,9 @@ fn paper_scale_starts_at_the_standards() {
 #[test]
 fn paper_scale_turns_on_and_off_animated() {
     let (_, mut view) = animated();
-    view.set_area_mm(Some([300.0, 200.0]));
+    view.set_area_mm([300.0, 200.0]);
     // 20 s and 20 µV per row to 10 s and 70 µV per row.
-    assert!(view.set_physical(true, true));
+    assert!(view.set_paper_scale(true, true));
     assert!(view.advance(0.0, SECONDS));
     assert!(view.advance(SECONDS / 2.0, SECONDS));
     assert!(between(view.span(), 10.0, 20.0), "{}", view.span());
@@ -2016,14 +2016,14 @@ fn paper_scale_turns_on_and_off_animated() {
     assert_time(&view, 0.0..10.0);
     assert!(close(view.channel_amplitude(ChannelId(0)), 70.0));
     // Off animates back to 20 s and 20 µV per row.
-    assert!(view.set_physical(false, true));
+    assert!(view.set_paper_scale(false, true));
     assert!(view.advance(SECONDS, SECONDS));
     assert!(!view.arrived());
     assert!(!view.advance(2.0 * SECONDS, SECONDS));
     assert_time(&view, 0.0..20.0);
     assert!(close(view.channel_amplitude(ChannelId(0)), 20.0));
     // At once.
-    assert!(view.set_physical(true, false));
+    assert!(view.set_paper_scale(true, false));
     assert!(view.arrived());
 }
 
@@ -2044,8 +2044,8 @@ fn sensitivities_are_in_the_types_quantity_or_the_channels_unit() {
     ]);
     let mut view = ViewState::new(&rec);
     view.set_type_settings(with_sensitivity(&ChannelKind::MISC, 2.0));
-    view.set_area_mm(Some([300.0, 40.0]));
-    assert!(view.set_physical(true, false));
+    view.set_area_mm([300.0, 40.0]);
+    assert!(view.set_paper_scale(true, false));
     // Rows of 10 mm: 7 µV/mm, 0.1 °C/mm, and 2 µV/mm and 2 mV/mm (misc scales each
     // channel on its own), each in its channel's unit.
     let amplitudes: Vec<f64> = (0..4)

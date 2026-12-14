@@ -368,7 +368,7 @@ pub struct Viewer {
     trace_width: f32,
     /// Whether times are times of day, where the recording has a start time.
     clock_time: bool,
-    /// Whether the view is to have a fixed physical scale (see
+    /// Whether the view is to have Paper Scale (see
     /// [`set_paper_scale`](Self::set_paper_scale)).
     paper_scale: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
@@ -823,13 +823,15 @@ impl Viewer {
         self.antialias = on;
     }
 
-    /// How wide traces are drawn from the next frame on.
-    /// Tells the density of the monitor the window is on (`None` if not known), for a
-    /// scale fixed per millimeter.
-    pub fn set_density(&mut self, density: Option<Density>) {
-        self.density = density.filter(|d| d.pixels_per_mm.is_finite() && d.pixels_per_mm > 0.0);
+    /// Tells the density of the monitor the window is on, for Paper Scale; ignored unless
+    /// positive and finite.
+    pub fn set_density(&mut self, density: Density) {
+        if density.pixels_per_mm.is_finite() && density.pixels_per_mm > 0.0 {
+            self.density = Some(density);
+        }
     }
 
+    /// How wide traces are drawn from the next frame on.
     pub fn set_trace_width(&mut self, width: TraceWidth) {
         self.trace_width = width.points();
     }
@@ -1723,16 +1725,16 @@ impl Viewer {
             None => String::new(),
         };
 
-        self.view.set_area_mm(
-            self.density
-                .map(|d| d.points_per_mm(ui.ctx().pixels_per_point()))
-                .map(|per_mm| [traces.width(), traces.height()].map(|x| f64::from(x) / per_mm)),
-        );
+        if let Some(density) = self.density {
+            let per_mm = density.points_per_mm(ui.ctx().pixels_per_point());
+            self.view
+                .set_area_mm([traces.width(), traces.height()].map(|x| f64::from(x) / per_mm));
+        }
         // Animated but as the recording opens.
-        if self.view.physical() != self.paper_scale {
+        if self.view.paper_scale() != self.paper_scale {
             let animate = self.first_frame.is_some();
-            self.view.set_physical(self.paper_scale, animate);
-            if !self.view.physical() && std::mem::take(&mut self.fit_after_paper) {
+            self.view.set_paper_scale(self.paper_scale, animate);
+            if !self.view.paper_scale() && std::mem::take(&mut self.fit_after_paper) {
                 self.auto_scale = true;
             }
         }
@@ -1901,7 +1903,7 @@ impl Viewer {
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
         // With Paper Scale a recording opens at the types' sensitivities, not fitted.
-        if self.opening_fit && self.view.physical() {
+        if self.opening_fit && self.view.paper_scale() {
             self.auto_scale = false;
             self.fit_after_paper = true;
         }

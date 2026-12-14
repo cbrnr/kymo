@@ -89,7 +89,7 @@ pub enum Action {
     /// start (a setting, off by default); grayed out for recordings without a start time.
     ToggleClockTime,
     /// Fixes amplitudes per millimeter on screen and time as a paper speed in mm/s, as on
-    /// paper (a setting, off by default; see [`crate::view::ViewState::set_physical`]).
+    /// paper (a setting, off by default; see [`crate::view::ViewState::set_paper_scale`]).
     TogglePaperScale,
     /// Stim events at every change to a non-zero code (see [`EventRule`]).
     StimEveryChange,

@@ -8117,7 +8117,7 @@ fn paper_scale_fixes_millimeters() {
     assert!(harness.state().settings().paper_scale);
     assert!(checked(&mut harness, "View", "Paper Scale"));
     let view = viewer(&harness).view();
-    assert!(view.physical());
+    assert!(view.paper_scale());
     assert!((view.speed().unwrap() - 30.0).abs() < 1e-9);
     let eeg = view.scale_group(kymo_core::ChannelId(0));
     assert!((view.group_sensitivity(&eeg).unwrap() - 7e-6).abs() < 1e-15);
@@ -8136,7 +8136,7 @@ fn paper_scale_fixes_millimeters() {
     choose(&mut harness, "View", "Paper Scale");
     harness.run_steps(2);
     assert!(!harness.state().settings().paper_scale);
-    assert!(!viewer(&harness).view().physical());
+    assert!(!viewer(&harness).view().paper_scale());
     assert_eq!(viewer(&harness).status().paper, "");
 }
 
@@ -8160,7 +8160,7 @@ fn paper_scale_off_fits_a_recording_opened_with_it() {
     let mut harness = window_with(file.path(), settings);
     ready(&mut harness);
     harness.run_steps(2);
-    assert!(viewer(&harness).view().physical());
+    assert!(viewer(&harness).view().paper_scale());
     choose(&mut harness, "View", "Paper Scale");
     step_until(&mut harness, "the fit", |app| {
         (eeg(app) / fitted - 1.0).abs() < 1e-9
