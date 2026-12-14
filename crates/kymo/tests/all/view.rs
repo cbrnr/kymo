@@ -121,12 +121,22 @@ fn mixed_recording() -> Recording {
 
 /// A channel of each of `kinds`, in that order, without streams.
 fn recording_of(kinds: &[ChannelKind]) -> Recording {
+    let kinds: Vec<(ChannelKind, Unit)> = kinds
+        .iter()
+        .map(|kind| (kind.clone(), Unit::default()))
+        .collect();
+    recording_in(&kinds)
+}
+
+/// A channel of each of `kinds` in its unit, in that order, without streams.
+fn recording_in(kinds: &[(ChannelKind, Unit)]) -> Recording {
     let channels = kinds
         .iter()
         .enumerate()
-        .map(|(i, kind)| {
+        .map(|(i, (kind, unit))| {
             let mut ch = Channel::new(format!("C{i}"), GridId(0));
             ch.kind = kind.clone();
+            ch.unit = unit.clone();
             ch
         })
         .collect();
@@ -1945,7 +1955,6 @@ fn a_types_sensitivity_is_where_it_starts_and_returns() {
     assert!(view.set_physical(true, false));
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 1e-5));
     assert!(same(view.group_sensitivity(&eog_group()).unwrap(), 15e-6));
-    assert_eq!(view.set_sensitivity(&eeg_group()), Some(1e-5));
     // Scaled, then back to it.
     act(&mut view, Action::ScaleUp);
     assert!(same(view.group_sensitivity(&eeg_group()).unwrap(), 7e-6));
@@ -2018,14 +2027,33 @@ fn paper_scale_turns_on_and_off_animated() {
     assert!(view.arrived());
 }
 
+/// A type's sensitivity is in its quantity (V/mm for EEG); for a type without one, such as
+/// misc, in its channels' own unit; channels in another quantity than their type's take
+/// 0.1 of their own unit per millimeter.
 #[test]
-fn a_set_sensitivity_is_only_for_the_types_quantity() {
-    // EEG channels in °C don't take EEG's sensitivity in volts.
-    let celsius = ScaleGroup::Shared(ChannelKind::EEG, UnitKey::Label("°C".into()));
-    let (_, mut view) = state();
-    view.set_type_settings(with_sensitivity(&ChannelKind::EEG, 7e-6));
-    assert_eq!(view.set_sensitivity(&celsius), None);
-    assert_eq!(view.set_sensitivity(&eeg_group()), Some(7e-6));
+fn sensitivities_are_in_the_types_quantity_or_the_channels_unit() {
+    let unit = |label: &str, to_si| Unit {
+        label: label.into(),
+        to_si,
+    };
+    let rec = recording_in(&[
+        (ChannelKind::EEG, unit("uV", Some(1e-6))),
+        (ChannelKind::EEG, unit("degC", None)),
+        (ChannelKind::MISC, unit("uV", Some(1e-6))),
+        (ChannelKind::MISC, unit("mV", Some(1e-3))),
+    ]);
+    let mut view = ViewState::new(&rec);
+    view.set_type_settings(with_sensitivity(&ChannelKind::MISC, 2.0));
+    view.set_area_mm(Some([300.0, 40.0]));
+    assert!(view.set_physical(true, false));
+    // Rows of 10 mm: 7 µV/mm, 0.1 °C/mm, and 2 µV/mm and 2 mV/mm (misc scales each
+    // channel on its own), each in its channel's unit.
+    let amplitudes: Vec<f64> = (0..4)
+        .map(|c| view.channel_amplitude(ChannelId(c)))
+        .collect();
+    for (got, want) in amplitudes.into_iter().zip([70.0, 1.0, 20.0, 20.0]) {
+        assert!(same(got, want), "{got} != {want}");
+    }
     // Stim channels have none.
     let mut types = types::TypeSettings::default();
     types.set_sensitivity(&ChannelKind::STIM, Some(1.0));

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use eframe::egui::Color32;
 use kymo_core::{ChannelKind, KNOWN_KINDS, Quantity};
 
-use crate::view::{Snap, snap_sensitivity};
+use crate::view::{STANDARD_ROW_MM, Snap, snap_sensitivity};
 
 /// What a type starts with, before anything is set for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,7 +95,7 @@ pub fn standard_sensitivity(kind: &ChannelKind) -> Option<f64> {
         "eeg" => Some(7e-6),
         "ecg" => Some(1e-4),
         _ => Some(snap_sensitivity(
-            start(kind).amplitude / 10.0,
+            start(kind).amplitude / STANDARD_ROW_MM,
             Snap::Nearest,
         )),
     }

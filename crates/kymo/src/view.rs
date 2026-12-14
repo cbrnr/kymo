@@ -18,8 +18,8 @@ pub const DEFAULT_SPAN: f64 = 20.0;
 /// Millimeters per second shown with a fixed physical scale at first and after
 /// [`Action::DefaultWindow`], unless set otherwise; as on clinical EEG paper.
 pub const DEFAULT_PAPER_SPEED: f64 = 30.0;
-/// The row height in millimeters a type's starting amplitude is converted at for a
-/// sensitivity where its channels have none (see [`types::standard_sensitivity`]).
+/// The row height in millimeters a starting amplitude is converted at for a sensitivity
+/// where there is no standard (see [`types::standard_sensitivity`]).
 pub const STANDARD_ROW_MM: f64 = 10.0;
 /// Channel rows shown at first, unless set otherwise; as MNE's `n_channels`.
 pub const DEFAULT_ROWS: usize = 20;
@@ -631,33 +631,33 @@ impl ViewState {
     }
 
     /// A scale group's amplitude before `scale`: per row, or per millimeter with a fixed
-    /// physical scale. Where Auto Scale and scaling left none it is the default: the
-    /// type's sensitivity with a fixed physical scale (for channels in another quantity
-    /// their default amplitude over [`STANDARD_ROW_MM`]).
+    /// physical scale. Where Auto Scale and scaling left none it is the default, with a
+    /// fixed physical scale [`paper_default`](Self::paper_default).
     fn group_base(&self, group: &ScaleGroup) -> f64 {
         if let Some(&base) = self.fitted.get(group) {
             return base;
         }
-        let default = match group {
-            ScaleGroup::Shared(kind, unit) => group_default(kind, unit),
-            ScaleGroup::Channel(c) => group_default(self.kind_of(*c), self.unit_of(*c)),
-        };
         if self.fixed(group) {
-            self.set_sensitivity(group)
-                .unwrap_or_else(|| snap_sensitivity(default / STANDARD_ROW_MM, Snap::Nearest))
-        } else {
-            default
+            return self.paper_default(group);
         }
+        let (kind, unit) = self.kind_and_unit(group);
+        group_default(kind, unit)
     }
 
-    /// The Paper Scale sensitivity of a scale group's type (as set, or its standard) where
-    /// it applies: to channels in the type's quantity (or any channels for a type without
-    /// one) as its default amplitude does.
-    pub fn set_sensitivity(&self, group: &ScaleGroup) -> Option<f64> {
+    /// A scale group's sensitivity with a fixed physical scale where Auto Scale and scaling
+    /// left none, in SI units per millimeter: its type's (as set, or its standard), which is
+    /// in the type's quantity, or for a type without one in its channels' own unit. Channels
+    /// in another quantity than their type's take their default amplitude over
+    /// [`STANDARD_ROW_MM`], in their own unit too.
+    fn paper_default(&self, group: &ScaleGroup) -> f64 {
         let (kind, unit) = self.kind_and_unit(group);
-        Self::in_own_quantity(kind, unit)
-            .then(|| self.types.sensitivity(kind))
-            .flatten()
+        match types::start(kind).quantity {
+            Some(own) if *unit == UnitKey::Quantity(own) => {
+                self.types.sensitivity(kind).unwrap_or(1.0)
+            }
+            None => self.types.sensitivity(kind).unwrap_or(1.0) * self.group_to_si(group),
+            Some(_) => group_default(kind, unit) / STANDARD_ROW_MM * self.group_to_si(group),
+        }
     }
 
     fn kind_and_unit<'a>(&'a self, group: &'a ScaleGroup) -> (&'a ChannelKind, &'a UnitKey) {
@@ -667,14 +667,16 @@ impl ViewState {
         }
     }
 
-    /// Whether channels of `kind` in `unit` measure the type's own quantity (any unit, for
-    /// a type without one), which its default amplitude and sensitivity are in.
-    fn in_own_quantity(kind: &ChannelKind, unit: &UnitKey) -> bool {
-        match (types::start(kind).quantity, unit) {
-            (None, _) => true,
-            (Some(own), UnitKey::Quantity(q)) => own == *q,
-            _ => false,
-        }
+    /// The factor from the unit of a scale group's channels to SI: that of its first
+    /// channel, as channels in volts and microvolts may share one.
+    fn group_to_si(&self, group: &ScaleGroup) -> f64 {
+        let channel = match group {
+            ScaleGroup::Channel(c) => Some(*c),
+            ScaleGroup::Shared(kind, unit) => (0..self.kinds.len() as u32)
+                .map(ChannelId)
+                .find(|&c| self.kind_of(c) == kind && self.unit_of(c) == unit),
+        };
+        channel.map_or(1.0, |c| self.to_si(c))
     }
 
     /// Millimeters per row for a scale group whose amplitude is per millimeter (as when
@@ -1158,22 +1160,20 @@ impl ViewState {
     }
 
     /// The per-type settings from now on (the app's settings decide). Amplitudes fitted to
-    /// groups that no longer exist stay, for when they come back.
-    /// Takes the settings per type. With a fixed physical scale, a type whose sensitivity
-    /// was set anew goes to it.
+    /// groups that no longer exist stay, for when they come back. With a fixed physical
+    /// scale, the types whose sensitivity changed go to it.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.at_once(|view| {
-            let groups = view.all_groups();
-            let before: Vec<Option<f64>> = groups.iter().map(|g| view.set_sensitivity(g)).collect();
-            view.types = types;
             if view.physical() {
-                for (group, before) in groups.into_iter().zip(before) {
-                    let now = view.set_sensitivity(&group);
-                    if now != before && matches!(group, ScaleGroup::Shared(..)) {
-                        view.fitted.remove(&group);
+                let before = &view.types;
+                view.fitted.retain(|group, _| match group {
+                    ScaleGroup::Shared(kind, _) => {
+                        before.sensitivity(kind) == types.sensitivity(kind)
                     }
-                }
+                    ScaleGroup::Channel(_) => true,
+                });
             }
+            view.types = types;
         });
     }
 
