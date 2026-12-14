@@ -402,6 +402,9 @@ pub struct Viewer {
     /// Whether that is the fit on opening, which applies at once, the traces not drawn
     /// until then (for [`OPENING_WAIT`] at most), so that they appear fitted.
     opening_fit: bool,
+    /// Whether the recording opened with Paper Scale on, so that the scales turning it off
+    /// returns to were never fitted: Auto Scale fits them then.
+    fit_after_paper: bool,
     /// When the first frame was drawn.
     first_frame: Option<f64>,
     /// What was set per channel type (colors here; the view has the rest).
@@ -514,6 +517,7 @@ impl Viewer {
             // A recording opens fitted.
             auto_scale: true,
             opening_fit: true,
+            fit_after_paper: false,
             first_frame: None,
             types: TypeSettings::default(),
             editing: false,
@@ -1728,6 +1732,9 @@ impl Viewer {
         if self.view.physical() != self.paper_scale {
             let animate = self.first_frame.is_some();
             self.view.set_physical(self.paper_scale, animate);
+            if !self.view.physical() && std::mem::take(&mut self.fit_after_paper) {
+                self.auto_scale = true;
+            }
         }
 
         // Tiles: ask for what's missing, draw what's cached.
@@ -1896,6 +1903,7 @@ impl Viewer {
         // With Paper Scale a recording opens at the types' sensitivities, not fitted.
         if self.opening_fit && self.view.physical() {
             self.auto_scale = false;
+            self.fit_after_paper = true;
         }
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
             let fit = scale::fit(rec, &self.view, &query, size_px[0]);

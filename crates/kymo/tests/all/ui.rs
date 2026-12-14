@@ -8140,6 +8140,33 @@ fn paper_scale_fixes_millimeters() {
     assert_eq!(viewer(&harness).status().paper, "");
 }
 
+/// A recording opened with Paper Scale on is fitted when it is turned off, as one opened
+/// without it is.
+#[test]
+fn paper_scale_off_fits_a_recording_opened_with_it() {
+    let file = TempFile::preset("bdf+c-small");
+    let eeg = |app: &KymoApp| {
+        let view = app.viewer().unwrap().view();
+        view.group_amplitude(&view.scale_group(kymo_core::ChannelId(0)))
+    };
+    let mut plain = window(file.path());
+    ready(&mut plain);
+    let fitted = eeg(plain.state());
+
+    let settings = Settings {
+        paper_scale: true,
+        ..options().settings
+    };
+    let mut harness = window_with(file.path(), settings);
+    ready(&mut harness);
+    harness.run_steps(2);
+    assert!(viewer(&harness).view().physical());
+    choose(&mut harness, "View", "Paper Scale");
+    step_until(&mut harness, "the fit", |app| {
+        (eeg(app) / fitted - 1.0).abs() < 1e-9
+    });
+}
+
 /// A recording opens with Paper Scale at the standards, not fitted: EEG at 7 µV/mm and
 /// 30 mm/s. The Channel Types window sets a type's sensitivity as typed, in its unit.
 #[test]
