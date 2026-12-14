@@ -1520,7 +1520,9 @@ impl Viewer {
         // The overview's build while it runs, or why it stopped; nothing once it is done.
         let right = status::build_text(&service.progress()).unwrap_or_default();
         let time = self.view.time();
-        let decimals = status::range_decimals(self.view.span());
+        // From the span the view is heading to, so the range's width (and with it the
+        // paper scale's place) doesn't change partway through a zoom.
+        let decimals = status::range_decimals(self.view.target_span());
         let clock = self.clock();
         let end = self.view.duration();
         StatusLine {

@@ -1473,6 +1473,8 @@ fn view_actions_take_their_time_when_animated() {
         "{}",
         view.span()
     );
+    // Where it is heading, all the way.
+    assert_eq!(view.target_span(), 40.0);
     for (now, was) in amplitudes(&rec, &view).into_iter().zip(&before) {
         assert!(between(now, *was, was / SCALE_STEP), "{now} {was}");
     }
