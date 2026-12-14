@@ -37,7 +37,7 @@ pub const SENSITIVITIES: [f64; 6] = [1.0, 1.5, 2.0, 3.0, 5.0, 7.0];
 
 /// The paper speeds Paper Scale zooms through: these times powers of ten (10,
 /// 15, 20, 30, 60 mm/s …), in millimeters per second.
-pub const SPEEDS: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
+const SPEEDS: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
 
 /// Which value of a series [`snap_sensitivity`] and [`snap_speed`] take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +58,8 @@ pub fn snap_sensitivity(value: f64, snap: Snap) -> f64 {
     snap_to(&SENSITIVITIES, value, snap)
 }
 
-/// The value of the series [`SPEEDS`] (times powers of ten) `snap` picks for `value`;
-/// `value` itself if it isn't positive and finite.
+/// The paper speed of the series Paper Scale zooms through (10, 15, 20, 30, 60 mm/s …)
+/// `snap` picks for `value`; `value` itself if it isn't positive and finite.
 pub fn snap_speed(value: f64, snap: Snap) -> f64 {
     snap_to(&SPEEDS, value, snap)
 }

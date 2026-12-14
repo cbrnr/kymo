@@ -271,7 +271,7 @@ const LABELS: [&str; 11] = [
 ];
 
 /// The label of the row with the seconds and channels a recording opens with.
-pub const OPENS_WITH: &str = "Opens With";
+const OPENS_WITH: &str = "Opens With";
 
 /// The label of the row with the paper speed.
 const PAPER_SCALE: &str = "Paper Scale";
