@@ -1516,15 +1516,21 @@ impl Viewer {
     }
 
     /// The paper scale of the types on screen (those that share one, but stim), in the
-    /// order of their first rows; empty without a paper scale.
+    /// order of their first rows, named when other types are on screen too; empty without
+    /// Paper Scale.
     fn paper_text(&self) -> String {
         let Some(speed) = self.view.speed() else {
             return String::new();
         };
         let rec = &self.document.recording;
+        let mut kinds: Vec<&ChannelKind> = Vec::new();
         let mut groups: Vec<ScaleGroup> = Vec::new();
         let mut sensitivities = Vec::new();
         for &c in self.view.visible_channels() {
+            let kind = self.view.kind_of(c);
+            if !kind.is_stim() && !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
             let group = self.view.scale_group(c);
             if !matches!(group, ScaleGroup::Shared(..)) || groups.contains(&group) {
                 continue;
@@ -1532,7 +1538,6 @@ impl Viewer {
             let Some(si) = self.view.group_sensitivity(&group) else {
                 continue;
             };
-            let kind = self.view.kind_of(c);
             let (unit, factor) = display_unit(kind, &rec.channel(c).unit);
             sensitivities.push(status::Sensitivity {
                 name: kind.name().to_owned(),
@@ -1542,7 +1547,7 @@ impl Viewer {
             groups.push(group);
         }
         let approximate = self.density.is_none_or(|d| d.approximate());
-        status::paper_text(&sensitivities, speed, approximate)
+        status::paper_text(&sensitivities, kinds.len() > 1, speed, approximate)
     }
 
     /// Channel names, traces, the time axis, both scrollbars or the row scrollbar and the

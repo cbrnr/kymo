@@ -210,7 +210,7 @@ fn stepper_fields_read_and_show_numbers() {
 /// and reads what it shows back as the same number.
 #[test]
 fn sensitivities_read_as_typed() {
-    use kymo::ui::types::format_sensitivity;
+    use kymo::ui::readout::format_sensitivity;
     let cases = [
         (7.0, "7"),
         (0.1, "0.1"),
@@ -236,20 +236,31 @@ fn paper_scale_text() {
         unit: unit.into(),
     };
     assert_eq!(
-        paper_text(&[s("EEG", 7.0, "µV")], 30.0, false),
+        paper_text(&[s("EEG", 7.0, "µV")], false, 30.0, false),
         "7 µV/mm · 30 mm/s"
     );
+    // Named while other types are on screen, even without a scale of their own to show.
     assert_eq!(
-        paper_text(&[s("EEG", 0.7, "µV")], 1.5, true),
+        paper_text(&[s("EEG", 7.0, "µV")], true, 27.3, false),
+        "EEG 7 µV/mm · 27.3 mm/s"
+    );
+    assert_eq!(
+        paper_text(&[s("EEG", 0.7, "µV")], false, 1.5, true),
         "≈ 700 nV/mm · 1.5 mm/s"
     );
     assert_eq!(
-        paper_text(&[s("EEG", 7.0, "µV"), s("EOG", 1500.0, "µV")], 30.0, false),
+        paper_text(
+            &[s("EEG", 7.0, "µV"), s("EOG", 1500.0, "µV")],
+            true,
+            30.0,
+            false
+        ),
         "EEG 7 µV/mm · EOG 1.5 mV/mm · 30 mm/s"
     );
     assert_eq!(
         paper_text(
             &[s("grad", 2000.0, "fT/cm"), s("resp", 2.5, "")],
+            true,
             0.15,
             false
         ),

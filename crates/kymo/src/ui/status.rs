@@ -8,7 +8,7 @@ use eframe::egui::{Button, Color32, Response, RichText, TextStyle, Ui, vec2};
 use kymo_core::service::BuildProgress;
 
 use super::axis::{Clock, decimals, format_time};
-use super::readout::Reading;
+use super::readout::{Reading, format_sensitivity, per_mm};
 
 /// A toggle chip: a pill with a short label, filled in the selection color while `on`,
 /// outlined while off, announced as a toggle to screen readers. As tall as egui's other
@@ -93,18 +93,17 @@ pub struct Sensitivity {
 
 /// The paper scale in the status line: each type's sensitivity per millimeter, in the
 /// prefix that suits it ("7 µV/mm", "500 nV/mm", "20 fT/cm per mm", "2 per mm" without a
-/// unit), named when there are
-/// several, then the paper speed; "≈" first while the screen's size isn't calibrated.
-pub fn paper_text(sensitivities: &[Sensitivity], speed: f64, approximate: bool) -> String {
-    let named = sensitivities.len() > 1;
+/// unit), with the type's name if `named`, then the paper speed; "≈" first while the
+/// screen's size isn't calibrated.
+pub fn paper_text(
+    sensitivities: &[Sensitivity],
+    named: bool,
+    speed: f64,
+    approximate: bool,
+) -> String {
     let parts = sensitivities.iter().map(|s| {
         let (value, unit) = crate::scale_bar::fitted(s.value, &s.unit);
-        let per_mm = if unit.is_empty() || unit.contains('/') {
-            format!("{unit} per mm").trim_start().to_owned()
-        } else {
-            format!("{unit}/mm")
-        };
-        let text = format!("{} {per_mm}", crate::ui::types::format_sensitivity(value));
+        let text = format!("{} {}", format_sensitivity(value), per_mm(&unit));
         if named {
             format!("{} {text}", s.name)
         } else {
@@ -112,21 +111,11 @@ pub fn paper_text(sensitivities: &[Sensitivity], speed: f64, approximate: bool) 
         }
     });
     let text = parts
-        .chain([format!("{} mm/s", round_number(speed))])
+        .chain([format!("{} mm/s", format_sensitivity(speed))])
         .collect::<Vec<_>>()
         .join(" · ");
     if approximate {
         format!("≈ {text}")
-    } else {
-        text
-    }
-}
-
-/// `value` with 2 significant digits and no trailing zeros: "7", "1.5", "0.15", "150".
-fn round_number(value: f64) -> String {
-    let text = format_number(value, 2);
-    if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
     } else {
         text
     }

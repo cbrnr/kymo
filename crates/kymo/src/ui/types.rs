@@ -17,7 +17,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::menus::check_item;
 use crate::ui::palette::type_color;
 use crate::ui::push_button::PushButton;
-use crate::ui::readout::sensitivity_unit;
+use crate::ui::readout::{format_sensitivity, sensitivity_unit};
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// The window's title, and the button that opens it.
@@ -449,7 +449,7 @@ const OWN_SCALE: &str = "Scale Each Channel";
 const PAPER_SCALE: &str = "Paper Scale";
 
 /// What a type's Paper Scale field is named, for screen readers.
-pub fn sensitivity_label(kind: &ChannelKind) -> String {
+fn sensitivity_label(kind: &ChannelKind) -> String {
     format!("Paper Scale of {}", kind.name())
 }
 
@@ -473,26 +473,9 @@ fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) 
     let typed = ui.data_mut(|d| d.get_temp::<String>(id));
     let mut text = typed.clone().unwrap_or_else(|| shown.clone());
     let em = egui::TextStyle::Body.resolve(ui.style()).size;
-    // Plain text in the table, a field while pointed at or edited (as last drawn).
-    let edit_id = id.with("field");
-    let framed = ui.ctx().read_response(edit_id).is_some_and(|r| r.hovered())
-        || ui.memory(|m| m.has_focus(edit_id));
     let response = focus::control(ui, Ring::Edge, |ui| {
-        if !framed {
-            // The frame's fill and stroke clear, its size kept, so the text stays put.
-            let visuals = ui.visuals_mut();
-            visuals.extreme_bg_color = egui::Color32::TRANSPARENT;
-            visuals.text_edit_bg_color = Some(egui::Color32::TRANSPARENT);
-            for widget in [
-                &mut visuals.widgets.noninteractive,
-                &mut visuals.widgets.inactive,
-            ] {
-                widget.bg_stroke.color = egui::Color32::TRANSPARENT;
-            }
-        }
         ui.add(
             TextEdit::singleline(&mut text)
-                .id(edit_id)
                 .desired_width(em * SENSITIVITY_EMS)
                 .align(egui::Align2::RIGHT_CENTER),
         )
@@ -519,29 +502,6 @@ fn sensitivity_field(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings) 
     ui.label(RichText::new(unit).weak());
 }
 
-/// A sensitivity as its field shows it: three significant digits without trailing zeros
-/// (7, 0.0015, 150), and with an exponent below 0.001 (1e-5), as a field can take it back.
-pub fn format_sensitivity(value: f64) -> String {
-    let trim = |text: &str| {
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.').to_owned()
-        } else {
-            text.to_owned()
-        }
-    };
-    if !(value.is_finite() && value > 0.0) {
-        return trim(&format!("{value:.3}"));
-    }
-    if value < 1e-3 {
-        let text = format!("{value:.2e}");
-        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
-        return format!("{}e{exponent}", trim(mantissa));
-    }
-    let decimals = (2 - value.log10().floor() as i32).max(0) as usize;
-    trim(&format!("{value:.decimals$}"))
-}
-
-/// What the window marks types kymo knows and the others with.
 /// What the window marks types kymo doesn't know with, after their names.
 const CUSTOM: &str = "Custom";
 
@@ -702,7 +662,8 @@ fn first_types_id() -> egui::Id {
 const REMOVE_DRIFT_TIP: &str = "Centers traces on their mean over the window and reads values \
      from it. Without it the mean is over the whole recording.";
 const OWN_SCALE_TIP: &str = "Scales each channel on its own rather than all alike.";
-const PAPER_SCALE_TIP: &str = "The sensitivity with Paper Scale on. Empty returns to the standard.";
+const PAPER_SCALE_TIP: &str = "The sensitivity with Paper Scale on. \
+     Values per mm are in the channels' own units. Empty returns to the standard.";
 const TYPE_TIP: &str = "Click a color to change it.";
 
 /// Space between the window's columns.
