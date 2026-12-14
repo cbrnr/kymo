@@ -8171,8 +8171,8 @@ fn paper_scale_fixes_millimeters() {
 }
 
 /// Types without a standard sensitivity (misc in µV here) are fitted, to a value of the
-/// series, as Paper Scale starts: as a recording opens with it, as it is turned on, and
-/// after Default Scale. EEG keeps its standard.
+/// series, as a recording opens with Paper Scale and after Default Scale; turned on, they
+/// keep their traces' height, to the next value of the series. EEG keeps its standard.
 #[test]
 fn paper_scale_fits_types_without_a_standard() {
     let file = TempFile::preset("bdf+c-small");
@@ -8202,24 +8202,42 @@ fn paper_scale_fits_types_without_a_standard() {
     let same = |want: f64| {
         move |app: &KymoApp| (sensitivity(app, ChannelKind::MISC) / want - 1.0).abs() < 1e-9
     };
-    // Off and on again.
+    // Off, then on again: as tall, to the next value of the series.
+    let misc_group = |app: &KymoApp| {
+        let viewer = app.viewer().unwrap();
+        let channel = (0..viewer.document().recording.channels().len() as u32)
+            .map(kymo_core::ChannelId)
+            .find(|&c| *viewer.view().kind_of(c) == ChannelKind::MISC)
+            .unwrap();
+        viewer.view().scale_group(channel)
+    };
     choose(&mut harness, "View", "Paper Scale");
     step_until(&mut harness, "Paper Scale off", |app| {
         !app.viewer().unwrap().view().paper_scale() && app.viewer().unwrap().settled()
     });
+    let group = misc_group(harness.state());
+    let per_row = viewer(&harness).view().group_amplitude(&group);
     choose(&mut harness, "View", "Paper Scale");
-    step_until(&mut harness, "the fit", same(misc));
+    step_until(&mut harness, "Paper Scale on", |app| {
+        app.viewer().unwrap().view().paper_scale() && app.viewer().unwrap().settled()
+    });
+    let row_mm = viewer(&harness).view().row_mm().unwrap();
+    let kept = kymo::view::snap_sensitivity(per_row / row_mm, kymo::view::Snap::Up);
+    assert!(same(kept)(harness.state()));
+    assert!((sensitivity(harness.state(), ChannelKind::EEG) / 7e-6 - 1.0).abs() < 1e-9);
     // Scaled, then Default Scale.
     let ctx = harness.ctx.clone();
-    harness.state_mut().perform(&ctx, Action::ScaleUp);
+    for _ in 0..3 {
+        harness.state_mut().perform(&ctx, Action::ScaleDown);
+    }
     harness.run_steps(2);
     assert!(!same(misc)(harness.state()));
     harness.state_mut().perform(&ctx, Action::DefaultScale);
     step_until(&mut harness, "the fit", same(misc));
 }
 
-/// A recording opened with Paper Scale on is fitted when it is turned off, as one opened
-/// without it is.
+/// A recording opened with Paper Scale on returns to fitted scales when it is turned off,
+/// as one opened without it has (fitted to the window it opened with).
 #[test]
 fn paper_scale_off_fits_a_recording_opened_with_it() {
     let file = TempFile::preset("bdf+c-small");
@@ -8240,9 +8258,11 @@ fn paper_scale_off_fits_a_recording_opened_with_it() {
     harness.run_steps(2);
     assert!(viewer(&harness).view().paper_scale());
     choose(&mut harness, "View", "Paper Scale");
-    step_until(&mut harness, "the fit", |app| {
-        (eeg(app) / fitted - 1.0).abs() < 1e-9
+    step_until(&mut harness, "Paper Scale off", |app| {
+        app.viewer().unwrap().settled()
     });
+    let eeg = eeg(harness.state());
+    assert!((eeg / fitted - 1.0).abs() < 0.25, "{eeg} for {fitted}");
 }
 
 /// A recording opens with Paper Scale at the standards, not fitted: EEG at 7 µV/mm and

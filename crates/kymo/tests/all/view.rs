@@ -2027,6 +2027,45 @@ fn paper_scale_turns_on_and_off_animated() {
     assert!(view.arrived());
 }
 
+/// Turned on, Paper Scale keeps the traces of a group without a standard as tall, to the
+/// next value of the series (no taller), in one motion: misc channels in µV don't pass by
+/// their standard of 0.1 µV/mm on the way.
+#[test]
+fn paper_scale_keeps_the_height_of_groups_without_a_standard() {
+    let microvolts = Unit {
+        label: "uV".into(),
+        to_si: Some(1e-6),
+    };
+    let rec = recording_in(&[
+        (ChannelKind::EEG, microvolts.clone()),
+        (ChannelKind::MISC, microvolts),
+    ]);
+    let mut view = ViewState::new(&rec);
+    assert!(!view.advance(0.0, SECONDS));
+    let misc = view.scale_group(ChannelId(1));
+    view.set_amplitudes(
+        std::collections::HashMap::from([(misc.clone(), 360e-6)]),
+        false,
+    );
+    // Rows of 20 mm: 360 µV is 18 µV/mm, 20 µV/mm the next value of the series.
+    view.set_area_mm([300.0, 40.0]);
+    assert!(view.set_paper_scale(true, true));
+    let mut amplitudes = vec![view.channel_amplitude(ChannelId(1))];
+    let mut now = 0.0;
+    while view.advance(now, SECONDS) {
+        amplitudes.push(view.channel_amplitude(ChannelId(1)));
+        now += SECONDS / 8.0;
+    }
+    amplitudes.push(view.channel_amplitude(ChannelId(1)));
+    assert!(same(amplitudes[0], 360.0));
+    assert!(same(*amplitudes.last().unwrap(), 400.0));
+    assert!(
+        amplitudes.windows(2).all(|w| w[1] >= w[0] - 1e-9),
+        "{amplitudes:?}"
+    );
+    assert!(same(view.group_sensitivity(&misc).unwrap(), 20e-6));
+}
+
 /// Groups without a standard sensitivity are those in another quantity than their type's,
 /// and those of a type without a quantity that no sensitivity was set for; none without
 /// Paper Scale, and never stim channels.

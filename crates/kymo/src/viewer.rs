@@ -402,11 +402,8 @@ pub struct Viewer {
     /// Whether that is the fit on opening, which applies at once, the traces not drawn
     /// until then (for [`OPENING_WAIT`] at most), so that they appear fitted.
     opening_fit: bool,
-    /// Whether the recording opened with Paper Scale on, so that the scales turning it off
-    /// returns to were never fitted: Auto Scale fits them then.
-    fit_after_paper: bool,
     /// Whether the fit waiting fits only the scale groups without a standard sensitivity
-    /// (see [`ViewState::without_standard`]), as Paper Scale starts.
+    /// (see [`ViewState::without_standard`]), after Default Scale with Paper Scale.
     fit_without_standard: bool,
     /// When the first frame was drawn.
     first_frame: Option<f64>,
@@ -520,7 +517,6 @@ impl Viewer {
             // A recording opens fitted.
             auto_scale: true,
             opening_fit: true,
-            fit_after_paper: false,
             fit_without_standard: false,
             first_frame: None,
             types: TypeSettings::default(),
@@ -987,7 +983,7 @@ impl Viewer {
             Action::DefaultScale => {
                 self.auto_scale = self.view.paper_scale();
                 self.opening_fit = false;
-                self.fit_without_standard = true;
+                self.fit_without_standard = self.auto_scale;
             }
             Action::ToggleEditing => {
                 self.finish_drag();
@@ -1746,19 +1742,9 @@ impl Viewer {
                 .set_area_mm([traces.width(), traces.height()].map(|x| f64::from(x) / per_mm));
         }
         // Animated but as the recording opens.
-        let animate = self.first_frame.is_some();
-        if self.view.paper_scale() != self.paper_scale
-            && self.view.set_paper_scale(self.paper_scale, animate)
-        {
-            // On, fitted where there are no standards (as the recording opens, by the fit
-            // it opens with); off, fitted if the scales it returns to never were.
-            if self.view.paper_scale() {
-                self.auto_scale = true;
-                self.fit_without_standard = true;
-            } else {
-                self.auto_scale = std::mem::take(&mut self.fit_after_paper);
-                self.fit_without_standard = false;
-            }
+        if self.view.paper_scale() != self.paper_scale {
+            let animate = self.first_frame.is_some();
+            self.view.set_paper_scale(self.paper_scale, animate);
         }
 
         // Tiles: ask for what's missing, draw what's cached.
@@ -1925,14 +1911,14 @@ impl Viewer {
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
         // With Paper Scale a recording opens at the types' sensitivities, fitted only where
-        // there are none.
-        if self.opening_fit && self.view.paper_scale() {
-            self.fit_without_standard = true;
-            self.fit_after_paper = true;
-        }
+        // there are none; fitted all the same for when Paper Scale is turned off.
+        let paper_opening = self.opening_fit && self.view.paper_scale();
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
             let mut fit = scale::fit(rec, &self.view, &query, size_px[0]);
-            if std::mem::take(&mut self.fit_without_standard) {
+            if paper_opening {
+                self.view.fit_before_paper(&fit);
+            }
+            if std::mem::take(&mut self.fit_without_standard) || paper_opening {
                 fit.retain(|group, _| self.view.without_standard(group));
             }
             self.view.set_amplitudes(fit, !self.opening_fit);

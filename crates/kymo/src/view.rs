@@ -783,16 +783,22 @@ impl ViewState {
                 scale: view.scale,
                 alone: view.alone.clone(),
             });
-            // Stim rows keep their amplitude as `scale` starts over.
+            // The groups with a standard go to it. The others keep their traces' height,
+            // rounded to the next step of the series (no taller), and stim rows their
+            // amplitude, as `scale` starts over.
             let groups = view.all_groups();
             let amplitudes: Vec<f64> = groups.iter().map(|g| view.group_amplitude(g)).collect();
+            let row_mm = view.row_mm().unwrap_or(1.0);
             view.paper_scale = true;
             view.scale = 1.0;
             for (group, amplitude) in groups.into_iter().zip(amplitudes) {
-                if view.per_mm(&group) {
-                    view.fitted.remove(&group);
-                } else {
+                if !view.per_mm(&group) {
                     view.fitted.insert(group, amplitude);
+                } else if view.without_standard(&group) {
+                    let sensitivity = snap_sensitivity(amplitude / row_mm, Snap::Up);
+                    view.fitted.insert(group, sensitivity);
+                } else {
+                    view.fitted.remove(&group);
                 }
             }
             view.paper_span();
@@ -803,6 +809,23 @@ impl ViewState {
             self.at_once(change);
         }
         true
+    }
+
+    /// Fits the scales turning Paper Scale off returns to with `amplitudes` (per row, SI
+    /// units), where none were fitted: a recording that opens with Paper Scale on is fitted
+    /// for when it is turned off too.
+    pub fn fit_before_paper(&mut self, amplitudes: &HashMap<ScaleGroup, f64>) {
+        let Some(before) = &mut self.before_paper else {
+            return;
+        };
+        for (group, &amplitude) in amplitudes {
+            if amplitude.is_finite() && amplitude > 0.0 {
+                before
+                    .fitted
+                    .entry(group.clone())
+                    .or_insert(amplitude / before.scale);
+            }
+        }
     }
 
     /// A scale group's sensitivity with Paper Scale: SI units per millimeter on screen;
@@ -1286,10 +1309,22 @@ impl ViewState {
             Action::DeselectChannels => {
                 self.clear_selection();
             }
+            // With Paper Scale, the groups without a standard stay as they are, for the
+            // viewer to fit them.
             Action::DefaultScale => {
+                let kept: Vec<(ScaleGroup, f64)> = self
+                    .all_groups()
+                    .into_iter()
+                    .filter(|g| self.without_standard(g))
+                    .map(|g| {
+                        let base = self.group_base(&g) * self.scale;
+                        (g, base)
+                    })
+                    .collect();
                 self.fitted.clear();
                 self.alone.clear();
                 self.scale = 1.0;
+                self.fitted.extend(kept);
             }
             Action::Open
             | Action::GoToTime
