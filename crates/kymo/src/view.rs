@@ -445,6 +445,12 @@ impl ViewState {
         }
     }
 
+    /// The length of the window the last changes sent the view to: [`span`](Self::span)
+    /// once they have animated.
+    pub fn target_span(&self) -> f64 {
+        self.span
+    }
+
     /// Moves the window and the amplitudes on toward where the last changes sent them, at
     /// time `now` (seconds): view actions ([`apply`](Self::apply)), fitted amplitudes
     /// ([`set_amplitudes`](Self::set_amplitudes)) and [`go_to`](Self::go_to) take `seconds`
