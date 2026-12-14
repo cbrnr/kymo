@@ -653,6 +653,19 @@ impl ViewState {
         }
     }
 
+    /// Whether a scale group has no standard sensitivity with Paper Scale, so that Auto
+    /// Scale fits it as Paper Scale starts: its channels aren't in their type's quantity,
+    /// or the type has none and no sensitivity was set for it. Never without Paper Scale,
+    /// and never for stim channels.
+    pub fn without_standard(&self, group: &ScaleGroup) -> bool {
+        let (kind, unit) = self.kind_and_unit(group);
+        self.per_mm(group)
+            && match types::start(kind).quantity {
+                Some(own) => *unit != UnitKey::Quantity(own),
+                None => self.types.sensitivity(kind) == types::standard_sensitivity(kind),
+            }
+    }
+
     fn kind_and_unit<'a>(&'a self, group: &'a ScaleGroup) -> (&'a ChannelKind, &'a UnitKey) {
         match group {
             ScaleGroup::Shared(kind, unit) => (kind, unit),

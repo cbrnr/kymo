@@ -8147,6 +8147,54 @@ fn paper_scale_fixes_millimeters() {
     assert_eq!(viewer(&harness).status().paper, "");
 }
 
+/// Types without a standard sensitivity (misc in µV here) are fitted, to a value of the
+/// series, as Paper Scale starts: as a recording opens with it, as it is turned on, and
+/// after Default Scale. EEG keeps its standard.
+#[test]
+fn paper_scale_fits_types_without_a_standard() {
+    let file = TempFile::preset("bdf+c-small");
+    let sensitivity = |app: &KymoApp, kind: ChannelKind| {
+        let viewer = app.viewer().unwrap();
+        let view = viewer.view();
+        let channel = (0..viewer.document().recording.channels().len() as u32)
+            .map(kymo_core::ChannelId)
+            .find(|&c| *view.kind_of(c) == kind)
+            .unwrap();
+        view.group_sensitivity(&view.scale_group(channel)).unwrap()
+    };
+    let settings = Settings {
+        paper_scale: true,
+        ..options().settings
+    };
+    let mut harness = window_with(file.path(), settings);
+    ready(&mut harness);
+    harness.run_steps(2);
+    let misc = sensitivity(harness.state(), ChannelKind::MISC);
+    // Not misc's own standard of 0.1 µV/mm, but in the series.
+    assert!((misc / 1e-7 - 1.0).abs() > 1e-6, "{misc}");
+    let snapped = kymo::view::snap_sensitivity(misc, kymo::view::Snap::Nearest);
+    assert!((misc / snapped - 1.0).abs() < 1e-9, "{misc}");
+    assert!((sensitivity(harness.state(), ChannelKind::EEG) / 7e-6 - 1.0).abs() < 1e-9);
+
+    let same = |want: f64| {
+        move |app: &KymoApp| (sensitivity(app, ChannelKind::MISC) / want - 1.0).abs() < 1e-9
+    };
+    // Off and on again.
+    choose(&mut harness, "View", "Paper Scale");
+    step_until(&mut harness, "Paper Scale off", |app| {
+        !app.viewer().unwrap().view().paper_scale() && app.viewer().unwrap().settled()
+    });
+    choose(&mut harness, "View", "Paper Scale");
+    step_until(&mut harness, "the fit", same(misc));
+    // Scaled, then Default Scale.
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::ScaleUp);
+    harness.run_steps(2);
+    assert!(!same(misc)(harness.state()));
+    harness.state_mut().perform(&ctx, Action::DefaultScale);
+    step_until(&mut harness, "the fit", same(misc));
+}
+
 /// A recording opened with Paper Scale on is fitted when it is turned off, as one opened
 /// without it is.
 #[test]

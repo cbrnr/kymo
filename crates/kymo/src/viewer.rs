@@ -405,6 +405,9 @@ pub struct Viewer {
     /// Whether the recording opened with Paper Scale on, so that the scales turning it off
     /// returns to were never fitted: Auto Scale fits them then.
     fit_after_paper: bool,
+    /// Whether the fit waiting fits only the scale groups without a standard sensitivity
+    /// (see [`ViewState::without_standard`]), as Paper Scale starts.
+    fit_without_standard: bool,
     /// When the first frame was drawn.
     first_frame: Option<f64>,
     /// What was set per channel type (colors here; the view has the rest).
@@ -518,6 +521,7 @@ impl Viewer {
             auto_scale: true,
             opening_fit: true,
             fit_after_paper: false,
+            fit_without_standard: false,
             first_frame: None,
             types: TypeSettings::default(),
             editing: false,
@@ -976,7 +980,14 @@ impl Viewer {
             Action::AutoScale => {
                 self.auto_scale = true;
                 self.opening_fit = false;
+                self.fit_without_standard = false;
                 return true;
+            }
+            // With Paper Scale, back to the standards, and fitted where there are none.
+            Action::DefaultScale => {
+                self.auto_scale = self.view.paper_scale();
+                self.opening_fit = false;
+                self.fit_without_standard = true;
             }
             Action::ToggleEditing => {
                 self.finish_drag();
@@ -1028,8 +1039,7 @@ impl Viewer {
             Action::ScaleUp
             | Action::ScaleDown
             | Action::ScaleSelectedUp
-            | Action::ScaleSelectedDown
-            | Action::DefaultScale => self.auto_scale = false,
+            | Action::ScaleSelectedDown => self.auto_scale = false,
             _ => {}
         }
         self.view.apply(action)
@@ -1736,11 +1746,18 @@ impl Viewer {
                 .set_area_mm([traces.width(), traces.height()].map(|x| f64::from(x) / per_mm));
         }
         // Animated but as the recording opens.
-        if self.view.paper_scale() != self.paper_scale {
-            let animate = self.first_frame.is_some();
-            self.view.set_paper_scale(self.paper_scale, animate);
-            if !self.view.paper_scale() && std::mem::take(&mut self.fit_after_paper) {
+        let animate = self.first_frame.is_some();
+        if self.view.paper_scale() != self.paper_scale
+            && self.view.set_paper_scale(self.paper_scale, animate)
+        {
+            // On, fitted where there are no standards (as the recording opens, by the fit
+            // it opens with); off, fitted if the scales it returns to never were.
+            if self.view.paper_scale() {
                 self.auto_scale = true;
+                self.fit_without_standard = true;
+            } else {
+                self.auto_scale = std::mem::take(&mut self.fit_after_paper);
+                self.fit_without_standard = false;
             }
         }
 
@@ -1907,13 +1924,17 @@ impl Viewer {
         drawn.channels = slots.iter().map(|&(c, _)| c).collect();
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
-        // With Paper Scale a recording opens at the types' sensitivities, not fitted.
+        // With Paper Scale a recording opens at the types' sensitivities, fitted only where
+        // there are none.
         if self.opening_fit && self.view.paper_scale() {
-            self.auto_scale = false;
+            self.fit_without_standard = true;
             self.fit_after_paper = true;
         }
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
-            let fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            let mut fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            if std::mem::take(&mut self.fit_without_standard) {
+                fit.retain(|group, _| self.view.without_standard(group));
+            }
             self.view.set_amplitudes(fit, !self.opening_fit);
             self.auto_scale = false;
         }

@@ -2027,6 +2027,35 @@ fn paper_scale_turns_on_and_off_animated() {
     assert!(view.arrived());
 }
 
+/// Groups without a standard sensitivity are those in another quantity than their type's,
+/// and those of a type without a quantity that no sensitivity was set for; none without
+/// Paper Scale, and never stim channels.
+#[test]
+fn groups_without_a_standard() {
+    let unit = |label: &str, to_si| Unit {
+        label: label.into(),
+        to_si,
+    };
+    let rec = recording_in(&[
+        (ChannelKind::EEG, unit("uV", Some(1e-6))),
+        (ChannelKind::EEG, unit("degC", None)),
+        (ChannelKind::MISC, unit("uV", Some(1e-6))),
+        (ChannelKind::STIM, unit("", None)),
+    ]);
+    let mut view = ViewState::new(&rec);
+    let without = |view: &ViewState| -> Vec<bool> {
+        (0..4)
+            .map(|c| view.without_standard(&view.scale_group(ChannelId(c))))
+            .collect()
+    };
+    view.set_area_mm([300.0, 40.0]);
+    assert_eq!(without(&view), [false; 4]);
+    assert!(view.set_paper_scale(true, false));
+    assert_eq!(without(&view), [false, true, true, false]);
+    view.set_type_settings(with_sensitivity(&ChannelKind::MISC, 2.0));
+    assert_eq!(without(&view), [false, true, false, false]);
+}
+
 /// A type's sensitivity is in its quantity (V/mm for EEG); for a type without one, such as
 /// misc, in its channels' own unit; channels in another quantity than their type's take
 /// 0.1 of their own unit per millimeter.
