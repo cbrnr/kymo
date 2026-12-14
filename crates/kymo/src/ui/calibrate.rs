@@ -1,5 +1,6 @@
 //! The Calibrate Screen window, opened from Settings: the screen's width in millimeters,
-//! with a ruler and a card's outline drawn at the size it gives, to hold real ones against.
+//! with a ruler and a card's outline drawn at the size it gives, to hold real ones against,
+//! kept with OK.
 
 use eframe::egui::{self, Align2, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use eframe::egui::{pos2, vec2};
@@ -7,7 +8,7 @@ use eframe::egui::{pos2, vec2};
 use crate::display::{Calibrations, Density, Monitor, Source, density};
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
-use crate::ui::{Overlay, OverlayWindow, window_title};
+use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
 /// The window's title, and the button in Settings that opens it.
 pub const CALIBRATE_SCREEN: &str = "Calibrate Screen";
@@ -57,12 +58,11 @@ impl Screen<'_> {
         let px = f64::from(self.monitor.pixels[0]);
         (px / 25.0).round()..=(px / 1.5).round()
     }
+}
 
-    fn calibrate(&mut self, width_mm: f64) {
-        let range = self.widths();
-        let width = width_mm.clamp(*range.start(), *range.end());
-        self.calibrations.set(&self.monitor.key, width);
-    }
+/// Where the window keeps the width shown while it is open, until OK keeps it.
+fn draft_id() -> egui::Id {
+    egui::Id::unique("kymo calibration draft")
 }
 
 /// What can be dragged to match a real one.
@@ -110,21 +110,30 @@ fn width_from_length(pixels_width: u32, length_mm: f64, points: f64, pixels_per_
     f64::from(pixels_width) / (points_per_mm * f64::from(pixels_per_point))
 }
 
-/// Where the screen's width comes from, as a hint.
-fn source_hint(screen: &Screen) -> &'static str {
-    match screen.density().source {
+/// What the width shown is, as a hint: where it comes from (`source`), or, `edited`, what
+/// OK does with it.
+fn width_hint(source: Source, edited: bool) -> &'static str {
+    if edited {
+        return "OK calibrates the screen to this width.";
+    }
+    match source {
         Source::Calibrated => "This screen's width is calibrated.",
-        Source::Reported => "This screen's width is what the system reports.",
-        Source::Nominal => "This screen's width is a guess (96 pixels per inch).",
+        Source::Reported => "This screen's width is what the system reports. OK confirms it.",
+        Source::Nominal => "This screen's width is a guess (96 pixels per inch). OK confirms it.",
     }
 }
 
-/// The Calibrate Screen window, while `open`: the screen's width as a field with a Reset
-/// button that drops the calibration, where the width comes from, and below them a ruler
-/// and a card's outline at the size the width gives; typing a width or dragging either
-/// calibrates the screen. Without a known screen (`None`), it says so.
+/// The Calibrate Screen window, while `open`: the screen's width as a field, what that
+/// width is, and below them a ruler and a card's outline at the size it gives; typing a
+/// width or dragging either changes it. OK (Return) calibrates the screen to the width
+/// shown, also an unchanged one; Reset drops the calibration; Cancel (Esc) leaves it as it
+/// was. Without a known screen (`None`), it says so.
 pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Screen>) {
+    if !*open {
+        ctx.data_mut(|d| d.remove_temp::<f64>(draft_id()));
+    }
     Overlay::CalibrateScreen.center_on_open(ctx, *open);
+    let mut close = false;
     egui::Window::new(window_title(
         ctx,
         Overlay::CalibrateScreen,
@@ -132,42 +141,73 @@ pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Scr
     ))
     .resizable(false)
     .show_overlay(ctx, Overlay::CalibrateScreen, open, |ui| {
-        let Some(mut screen) = screen else {
+        let Some(screen) = screen else {
             ui.label("The screen's size isn't known.");
             return;
         };
+        let saved = screen.width_mm();
+        let widths = screen.widths();
+        let mut draft = ui.data(|d| d.get_temp::<f64>(draft_id())).unwrap_or(saved);
         ui.horizontal(|ui| {
             let label = ui.label("Screen Width");
-            let mut width = screen.width_mm().round();
-            let field = stepper(ui, &mut width, screen.widths(), 1.0, "mm", "Screen Width")
+            let mut width = draft.round();
+            let field = stepper(ui, &mut width, widths.clone(), 1.0, "mm", "Screen Width")
                 .labelled_by(label.id);
             if field.changed() {
-                screen.calibrate(width);
-            }
-            let calibrated = screen.density().source == Source::Calibrated;
-            if ui
-                .add_enabled(calibrated, PushButton::new("Reset"))
-                .clicked()
-            {
-                screen.calibrations.set(&screen.monitor.key, f64::NAN);
+                draft = width;
             }
         });
-        ui.add(super::hint(source_hint(&screen)));
+        let source = screen.density().source;
+        ui.add(super::hint(width_hint(source, draft != saved)));
         ui.add_space(12.0);
         ui.add(super::hint(
             "Hold a real ruler or card against the screen and drag the one here to match.",
         ));
         ui.add_space(8.0);
-        ruler(ui, &mut screen);
+        ruler(ui, screen.monitor.pixels[0], &mut draft, widths);
+        ui.add_space(12.0);
+        // From the right: OK, Cancel, then Reset, as macOS orders them.
+        theme::button_row(ui, |ui| {
+            let key = &screen.monitor.key;
+            if ui
+                .add(PushButton::new("OK").default_button().dialog())
+                .clicked()
+            {
+                screen.calibrations.set(key, draft);
+                close = true;
+            }
+            if ui
+                .add(PushButton::new("Cancel").cancel_button().dialog())
+                .clicked()
+            {
+                close = true;
+            }
+            let reset = ui
+                .add_enabled(
+                    source == Source::Calibrated,
+                    PushButton::new("Reset").dialog(),
+                )
+                .on_hover_text("Forget the calibration: the system's size or a guess again.");
+            if reset.clicked() {
+                screen.calibrations.set(key, f64::NAN);
+                close = true;
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(draft_id(), draft));
     });
+    if close {
+        *open = false;
+        ctx.data_mut(|d| d.remove_temp::<f64>(draft_id()));
+    }
 }
 
-/// A 10 cm ruler and a card's outline at the size the screen's width gives, from the left
-/// of the space left in `ui`. Dragging either scales it from its start so that the point
-/// grabbed follows the pointer, calibrating the screen.
-fn ruler(ui: &mut Ui, screen: &mut Screen) {
+/// A 10 cm ruler and a card's outline at the size a screen `pixels_wide` pixels wide gives
+/// if it is `width_mm` wide, from the left of the space left in `ui`. Dragging either scales
+/// it from its start so that the point grabbed follows the pointer, changing `width_mm`
+/// within `widths`.
+fn ruler(ui: &mut Ui, pixels_wide: u32, width_mm: &mut f64, widths: std::ops::RangeInclusive<f64>) {
     let ppp = ui.ctx().pixels_per_point();
-    let per_mm = screen.density().points_per_mm(ppp) as f32;
+    let per_mm = (f64::from(pixels_wide) / *width_mm / f64::from(ppp)) as f32;
     let mm = |x: f64| x as f32 * per_mm;
     let ruler_height = mm(12.0);
     let gap = mm(6.0);
@@ -225,12 +265,8 @@ fn ruler(ui: &mut Ui, screen: &mut Screen) {
         && let Some(pos) = response.interact_pointer_pos()
     {
         let points = f64::from(pos.x - start(gauge)).max(1.0);
-        screen.calibrate(width_from_length(
-            screen.monitor.pixels[0],
-            at_mm,
-            points,
-            ppp,
-        ));
+        *width_mm = width_from_length(pixels_wide, at_mm, points, ppp)
+            .clamp(*widths.start(), *widths.end());
     }
     // The one being dragged, or that would be where the pointer is, in the accent color.
     let hot = grab.map(|(gauge, _)| gauge).or_else(|| {

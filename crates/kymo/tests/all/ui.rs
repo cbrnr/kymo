@@ -8319,10 +8319,11 @@ fn on_monitor(harness: &mut Harness<'_, KymoApp>) {
     viewport.native_pixels_per_point = Some(1.0);
 }
 
-/// Settings' Paper Scale row sets the paper speed, and its Calibrate Screen window shows the
-/// width of the monitor the window is on, a guess without a calibration; typing a width or
-/// dragging the ruler or card calibrates it (not grabbed near their start, where they don't
-/// show that they can be), and Reset drops the calibration.
+/// Settings' Paper Scale row sets the paper speed. Its Calibrate Screen window shows the
+/// width of the monitor the window is on, a guess without a calibration: OK (Return)
+/// calibrates the screen to the width shown, also unchanged, typed, or dragged on the ruler
+/// or card (not grabbed near their start, where they don't show that they can be); Cancel
+/// (Esc) leaves it as it was; Reset drops the calibration.
 #[test]
 fn paper_scale_speed_and_calibration() {
     use egui::accesskit::Role;
@@ -8337,43 +8338,73 @@ fn paper_scale_speed_and_calibration() {
     set_field(&mut harness, "Paper Speed", 15.0);
     assert_eq!(harness.state().settings().paper_speed, 15.0);
 
-    harness
-        .get_by_role_and_label(Role::Button, "Calibrate Screen\u{2026}")
-        .click();
-    harness.run_steps(4);
-    assert!(harness.state().calibrate_open());
-
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::TogglePaperScale);
+    harness.run_steps(2);
+    let approximate = |h: &Harness<'_, KymoApp>| viewer(h).status().paper.starts_with('≈');
+    assert!(approximate(&harness));
+    let open = |h: &mut Harness<'_, KymoApp>| {
+        h.get_by_role_and_label(Role::Button, "Calibrate Screen\u{2026}")
+            .click();
+        h.run_steps(4);
+        assert!(h.state().calibrate_open());
+    };
+    let closed = |h: &mut Harness<'_, KymoApp>| {
+        h.run_steps(4);
+        assert!(!h.state().calibrate_open());
+    };
     let width = |h: &Harness<'_, KymoApp>| {
         h.get_by_role_and_label(Role::SpinButton, "Screen Width")
             .value()
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap()
     };
-    // 2560 pixels at 96 pixels per inch.
-    assert_eq!(width(&harness), 677.0);
-    harness.get_by_label_contains("a guess (96 pixels per inch)");
     let reset_enabled = |h: &Harness<'_, KymoApp>| {
         !h.get_by_role_and_label(Role::Button, "Reset")
             .accesskit_node()
             .is_disabled()
     };
-    assert!(!reset_enabled(&harness));
+    let type_width = |h: &mut Harness<'_, KymoApp>, text: &str| {
+        h.get_by_role_and_label(Role::SpinButton, "Screen Width")
+            .focus();
+        h.step();
+        h.key_press_modifiers(command(), Key::A);
+        h.get_by_role_and_label(Role::SpinButton, "Screen Width")
+            .type_text(text);
+        h.step();
+    };
 
-    // Typed: calibrated, and Paper Scale's millimeters with it.
-    set_field(&mut harness, "Screen Width", 600.0);
-    assert_eq!(width(&harness), 600.0);
+    // 2560 pixels at 96 pixels per inch, confirmed as it is with Return.
+    open(&mut harness);
+    assert_eq!(width(&harness), 677.0);
+    harness.get_by_label_contains("a guess (96 pixels per inch). OK confirms it.");
+    assert!(!reset_enabled(&harness));
+    harness.key_press(Key::Enter);
+    closed(&mut harness);
+    assert!(!approximate(&harness));
+    open(&mut harness);
+    assert_eq!(width(&harness), 677.0);
     harness.get_by_label_contains("is calibrated");
     assert!(reset_enabled(&harness));
-    // From the menu's action, as the Settings window names a row after it too.
-    let ctx = harness.ctx.clone();
-    harness.state_mut().perform(&ctx, Action::TogglePaperScale);
-    harness.run_steps(2);
-    let paper = viewer(&harness).status().paper.clone();
-    assert!(!paper.starts_with('≈'), "{paper}");
-    harness.get_by_role_and_label(Role::Button, "Reset").click();
-    harness.run_steps(2);
+
+    // Typed, then Esc: as it was.
+    type_width(&mut harness, "600");
+    harness.key_press(Key::Escape);
+    closed(&mut harness);
+    open(&mut harness);
     assert_eq!(width(&harness), 677.0);
-    assert!(viewer(&harness).status().paper.starts_with('≈'));
+    // Typed, then Return: calibrated to it.
+    type_width(&mut harness, "600");
+    harness.key_press(Key::Enter);
+    closed(&mut harness);
+    open(&mut harness);
+    assert_eq!(width(&harness), 600.0);
+    // Reset: a guess again.
+    harness.get_by_role_and_label(Role::Button, "Reset").click();
+    closed(&mut harness);
+    assert!(approximate(&harness));
+    open(&mut harness);
+    assert_eq!(width(&harness), 677.0);
 
     // Dragging the ruler's 10 to 400 points from its 0, a margin in from the left edge:
     // 4 points per millimeter.
@@ -8397,7 +8428,7 @@ fn paper_scale_speed_and_calibration() {
         "{}",
         width(&harness)
     );
-    harness.get_by_label_contains("is calibrated");
+    harness.get_by_label_contains("OK calibrates the screen to this width.");
     // At 4 points per millimeter now, grabbing the card 50 mm in from its left edge and
     // dragging that to 150 points from it: 3 points per millimeter, 2560 / 3 mm.
     let edge = (hint.left() as f32).round() + 0.5;
@@ -8414,15 +8445,36 @@ fn paper_scale_speed_and_calibration() {
         width(&harness)
     );
 
-    // Tab goes round the window's controls, all above the drawing, never to it.
-    let drawing_top = hint.bottom() as f32;
+    // Tab goes round the window's controls, never to the drawing between the hint and the
+    // buttons.
+    let drawing = egui::Rangef::new(
+        hint.bottom() as f32,
+        harness
+            .get_by_role_and_label(Role::Button, "OK")
+            .rect()
+            .top() as f32,
+    );
     for _ in 0..8 {
         harness.key_press(Key::Tab);
         harness.run_steps(2);
         let focused = harness.ctx.memory(|m| m.focused()).unwrap();
         let rect = harness.ctx.read_response(focused).unwrap().rect;
-        assert!(rect.bottom() < drawing_top, "focus on {rect:?}");
+        assert!(
+            rect.bottom() < drawing.min || rect.top() >= drawing.max,
+            "focus on {rect:?}"
+        );
     }
+
+    // OK keeps the dragged width.
+    harness.get_by_role_and_label(Role::Button, "OK").click();
+    closed(&mut harness);
+    assert!(!approximate(&harness));
+    open(&mut harness);
+    assert!(
+        (width(&harness) - 2560.0 / 3.0).abs() <= 1.0,
+        "{}",
+        width(&harness)
+    );
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on

@@ -356,7 +356,7 @@ impl Windows {
     }
 
     /// Gives this frame's Return (or Enter) to the default button of the window that has
-    /// the keys, and Esc (and ⌘. on macOS) to its Cancel button, taking them from the
+    /// the keys, taking the focus from a text field, and Esc (and ⌘. on macOS) to its Cancel button, taking them from the
     /// controls. On macOS, Return goes to no focused control but a text field or a list.
     /// Not while a popup or menu is open, which has the keys.
     fn keys_for_buttons(&self, ctx: &Context) {
@@ -376,6 +376,13 @@ impl Windows {
                 Some(&default) if NATIVE_KEYS || !focused_button => {
                     ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
                     pressed = Some(default);
+                    // A field that takes what was typed as it loses the focus takes it before
+                    // the button acts on it.
+                    if ctx.text_edit_focused()
+                        && let Some(field) = focused
+                    {
+                        ctx.memory_mut(|m| m.surrender_focus(field));
+                    }
                 }
                 _ if NATIVE_KEYS && focused.is_some() && !ctx.text_edit_focused() => {
                     ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
