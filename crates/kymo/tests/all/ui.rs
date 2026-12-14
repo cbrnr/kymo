@@ -59,6 +59,7 @@ fn options() -> Options {
         },
         annotation_colors: Default::default(),
         calibrations: Default::default(),
+        edids: false,
         recent: Default::default(),
         updates: None,
         update_state: Default::default(),

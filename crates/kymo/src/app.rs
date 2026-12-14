@@ -114,6 +114,9 @@ pub struct Options {
     pub update_state: UpdateState,
     /// The widths of the monitors calibrated, as remembered from earlier runs.
     pub calibrations: Calibrations,
+    /// Whether a monitor's size is read from its EDID (Linux); off in tests, which mustn't
+    /// depend on the machine's monitors.
+    pub edids: bool,
     /// Whether text is in the system's interface font where Kymo has one (macOS, Windows;
     /// see [`crate::ui::fonts`]), as egui's, Ubuntu Light, is thin and looks foreign there;
     /// off for egui's fonts, which lay text out the same on every platform.
@@ -145,6 +148,7 @@ impl Default for Options {
             settings: Settings::default(),
             annotation_colors: AnnotationColors::new(),
             calibrations: Calibrations::new(),
+            edids: true,
             recent: Recent::default(),
             updates: None,
             update_state: UpdateState::default(),
@@ -358,8 +362,12 @@ impl KymoApp {
                 None => size.map(|size| {
                     let pixels = (size * ctx.pixels_per_point()).round();
                     let pixels = [pixels.x as u32, pixels.y as u32];
-                    match_edid(pixels, &connected_edids())
-                        .unwrap_or_else(|| Monitor::unknown(pixels))
+                    let edids = if self.options.edids {
+                        connected_edids()
+                    } else {
+                        Vec::new()
+                    };
+                    match_edid(pixels, &edids).unwrap_or_else(|| Monitor::unknown(pixels))
                 }),
             };
             self.monitor = Some((query, monitor));
