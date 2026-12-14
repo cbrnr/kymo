@@ -146,7 +146,24 @@ fn single_substitute(subtable: &SingleSubst, glyph: GlyphId) -> Option<GlyphId> 
         }
         SingleSubst::Format2(table) => {
             let index = table.coverage().ok()?.get(glyph)?;
-            let substitute = table.substitute_glyph_ids().get(usize::from(index))?;
+            let substitute = table
+                .substitute_glyph_ids()
+                .get(usize::try_from(index).ok()?)?;
+            Some(substitute.get().into())
+        }
+        // Formats 1 and 2 with 24-bit glyph ids; the delta wraps modulo 2^24.
+        SingleSubst::Format3(table) => {
+            table.coverage().ok()?.get(glyph)?;
+            let id = glyph
+                .to_u32()
+                .wrapping_add_signed(table.delta_glyph_id().to_i32());
+            Some(GlyphId::new(id & 0xFF_FFFF))
+        }
+        SingleSubst::Format4(table) => {
+            let index = table.coverage().ok()?.get(glyph)?;
+            let substitute = table
+                .substitute_glyph_ids()
+                .get(usize::try_from(index).ok()?)?;
             Some(substitute.get().into())
         }
     }

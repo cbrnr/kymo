@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{self, Key as EguiKey};
@@ -121,10 +122,10 @@ impl NativeMenu {
     ) -> muda::Result<NativeMenu> {
         let (tx, events) = mpsc::channel();
         let wake = ctx.clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = tx.send(event.id);
             wake.request_repaint();
-        }));
+        })));
 
         // macOS's panel shows only name, version, copyright and credits, not comments or
         // license, so the credits carry both.
