@@ -227,6 +227,8 @@ fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, edit: bool, measur
                 menus: Menus::Egui(Platform::current()),
                 settings,
                 annotation_colors: Default::default(),
+                calibrations: Default::default(),
+                edids: true,
                 recent: Default::default(),
                 updates: None,
                 update_state: Default::default(),

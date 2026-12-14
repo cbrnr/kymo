@@ -15,6 +15,12 @@ use crate::types::{self, TypeSettings};
 
 /// Seconds shown at first and after [`Action::DefaultWindow`], unless set otherwise.
 pub const DEFAULT_SPAN: f64 = 20.0;
+/// Millimeters per second shown with Paper Scale at first and after
+/// [`Action::DefaultWindow`], unless set otherwise; as on clinical EEG paper.
+pub const DEFAULT_PAPER_SPEED: f64 = 30.0;
+/// The row height in millimeters a starting amplitude is converted at for a sensitivity
+/// where there is no standard (see [`types::standard_sensitivity`]).
+pub const STANDARD_ROW_MM: f64 = 10.0;
 /// Channel rows shown at first, unless set otherwise; as MNE's `n_channels`.
 pub const DEFAULT_ROWS: usize = 20;
 /// The shortest window, in samples of the fastest grid.
@@ -25,6 +31,76 @@ pub const ZOOM_STEP: f64 = 2.0;
 pub const SCALE_STEP: f64 = 1.189_207_115_002_721;
 /// Factor on the number of rows per [`Action::MoreChannels`].
 pub const ROWS_STEP: f64 = 1.25;
+/// The sensitivities Paper Scale steps through: these times powers of ten
+/// (1, 1.5, 2, 3, 5, 7, 10 µV/mm …), in SI units per millimeter.
+pub const SENSITIVITIES: [f64; 6] = [1.0, 1.5, 2.0, 3.0, 5.0, 7.0];
+
+/// The paper speeds Paper Scale zooms through: these times powers of ten (10,
+/// 15, 20, 30, 60 mm/s …), in millimeters per second.
+const SPEEDS: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
+
+/// Which value of a series [`snap_sensitivity`] and [`snap_speed`] take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap {
+    /// The nearest one (on a log scale).
+    Nearest,
+    /// The smallest one at least as large: traces as tall or smaller, so they still fit.
+    Up,
+    /// The next larger one.
+    Next,
+    /// The next smaller one.
+    Previous,
+}
+
+/// The value of the series [`SENSITIVITIES`] (times powers of ten) `snap` picks for
+/// `value`; `value` itself if it isn't positive and finite.
+pub fn snap_sensitivity(value: f64, snap: Snap) -> f64 {
+    snap_to(&SENSITIVITIES, value, snap)
+}
+
+/// The paper speed of the series Paper Scale zooms through (10, 15, 20, 30, 60 mm/s …)
+/// `snap` picks for `value`; `value` itself if it isn't positive and finite.
+pub fn snap_speed(value: f64, snap: Snap) -> f64 {
+    snap_to(&SPEEDS, value, snap)
+}
+
+/// The value of the series `mantissas` (in [1, 10), times powers of ten) `snap` picks for
+/// `value`; `value` itself if it isn't positive and finite.
+fn snap_to(mantissas: &[f64], value: f64, snap: Snap) -> f64 {
+    if !(value.is_finite() && value > 0.0) {
+        return value;
+    }
+    const TOLERANCE: f64 = 1e-9;
+    let exponent = value.log10().floor() as i32;
+    let series = (exponent - 1..=exponent + 1)
+        .flat_map(|e| mantissas.iter().map(move |m| times_power_of_ten(*m, e)));
+    let found = match snap {
+        Snap::Nearest => series.min_by(|a, b| {
+            let distance = |x: &f64| (x / value).ln().abs();
+            distance(a).total_cmp(&distance(b))
+        }),
+        Snap::Up => series
+            .filter(|&x| x >= value * (1.0 - TOLERANCE))
+            .reduce(f64::min),
+        Snap::Next => series
+            .filter(|&x| x > value * (1.0 + TOLERANCE))
+            .reduce(f64::min),
+        Snap::Previous => series
+            .filter(|&x| x < value * (1.0 - TOLERANCE))
+            .reduce(f64::max),
+    };
+    found.unwrap_or(value)
+}
+
+/// `m` × 10^`e`, dividing for negative `e` so that values such as 1.5e-5 come out as the
+/// closest number to them (multiplying by 1e-5 would be off in the last digit).
+fn times_power_of_ten(m: f64, e: i32) -> f64 {
+    if e < 0 {
+        m / 10f64.powi(-e)
+    } else {
+        m * 10f64.powi(e)
+    }
+}
 
 /// Size of the trace area in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,6 +188,15 @@ struct Transition {
     began: Option<f64>,
 }
 
+/// The span and scales a view had, kept while Paper Scale replaces them.
+#[derive(Clone, Debug)]
+struct Scales {
+    span: f64,
+    fitted: HashMap<ScaleGroup, f64>,
+    scale: f64,
+    alone: BTreeSet<ChannelId>,
+}
+
 /// The value a fraction `t` of the way from `from` to `to` on a log scale, where steps are
 /// factors; `to` unless both are positive and finite.
 fn log_mix(from: f64, to: f64, t: f64) -> f64 {
@@ -183,6 +268,8 @@ pub struct ViewState {
     span: f64,
     /// Seconds shown at first and after [`Action::DefaultWindow`].
     default_span: f64,
+    /// Millimeters per second [`Action::DefaultWindow`] and turning on Paper Scale show.
+    paper_speed: f64,
     /// The first row on screen; fractional while scrolling smoothly.
     top: f64,
     /// Rows on screen as last chosen; fewer while fewer channels are shown.
@@ -194,6 +281,16 @@ pub struct ViewState {
     fitted: HashMap<ScaleGroup, f64>,
     /// The factor on every amplitude from scaling up and down.
     scale: f64,
+    /// The trace area's width and height in millimeters on screen, once known (see
+    /// [`set_area_mm`](Self::set_area_mm)).
+    area_mm: Option<[f64; 2]>,
+    /// Whether Paper Scale is on (see [`set_paper_scale`](Self::set_paper_scale)): `fitted`
+    /// and `scale` give amplitudes per millimeter, and the span follows the trace area's
+    /// width.
+    paper_scale: bool,
+    /// The window's span and the scales from before Paper Scale was turned on, which
+    /// turning it off returns to.
+    before_paper: Option<Scales>,
     /// The channels scaled on their own by hand (see [`scale_channels`](Self::scale_channels)),
     /// each a scale group of its own whatever its type's setting.
     alone: BTreeSet<ChannelId>,
@@ -266,11 +363,15 @@ impl ViewState {
             start: 0.0,
             span: DEFAULT_SPAN,
             default_span: DEFAULT_SPAN,
+            paper_speed: DEFAULT_PAPER_SPEED,
             top: 0.0,
             rows: rows.max(1),
             jumps: 0,
             fitted: HashMap::new(),
             scale: 1.0,
+            area_mm: None,
+            paper_scale: false,
+            before_paper: None,
             alone: BTreeSet::new(),
             rows_residual: 1.0,
             types: TypeSettings::default(),
@@ -514,15 +615,273 @@ impl ViewState {
     /// Amplitude per channel spacing for a scale group, in SI units, where the last changes
     /// sent it.
     pub fn group_amplitude(&self, group: &ScaleGroup) -> f64 {
-        let base = self
-            .fitted
-            .get(group)
-            .copied()
-            .unwrap_or_else(|| match group {
-                ScaleGroup::Shared(kind, unit) => group_default(kind, unit),
-                ScaleGroup::Channel(c) => group_default(self.kind_of(*c), self.unit_of(*c)),
+        self.group_base(group) * self.scale * self.per_row(group)
+    }
+
+    /// Whether a scale group's amplitude is per millimeter: with Paper Scale, but for stim
+    /// channels, whose rows hold codes rather than amplitudes.
+    fn per_mm(&self, group: &ScaleGroup) -> bool {
+        self.paper_scale && !self.kind_and_unit(group).0.is_stim()
+    }
+
+    /// A scale group's amplitude before `scale`: per row, or per millimeter with Paper
+    /// Scale. Where Auto Scale and scaling left none it is the default, with Paper Scale
+    /// [`paper_default`](Self::paper_default).
+    fn group_base(&self, group: &ScaleGroup) -> f64 {
+        if let Some(&base) = self.fitted.get(group) {
+            return base;
+        }
+        if self.per_mm(group) {
+            return self.paper_default(group);
+        }
+        let (kind, unit) = self.kind_and_unit(group);
+        group_default(kind, unit)
+    }
+
+    /// A scale group's sensitivity with Paper Scale where Auto Scale and scaling left none, in SI units per millimeter: its type's (as set, or its standard), which is
+    /// in the type's quantity, or for a type without one in its channels' own unit. Channels
+    /// in another quantity than their type's take their default amplitude over
+    /// [`STANDARD_ROW_MM`], in their own unit too.
+    fn paper_default(&self, group: &ScaleGroup) -> f64 {
+        let (kind, unit) = self.kind_and_unit(group);
+        match types::start(kind).quantity {
+            Some(own) if *unit == UnitKey::Quantity(own) => {
+                self.types.sensitivity(kind).unwrap_or(1.0)
+            }
+            None => self.types.sensitivity(kind).unwrap_or(1.0) * self.group_to_si(group),
+            Some(_) => group_default(kind, unit) / STANDARD_ROW_MM * self.group_to_si(group),
+        }
+    }
+
+    /// Whether a scale group has no standard sensitivity with Paper Scale, so that Auto
+    /// Scale fits it as Paper Scale starts: its channels aren't in their type's quantity,
+    /// or the type has none and no sensitivity was set for it. Never without Paper Scale,
+    /// and never for stim channels.
+    pub fn without_standard(&self, group: &ScaleGroup) -> bool {
+        let (kind, unit) = self.kind_and_unit(group);
+        self.per_mm(group)
+            && match types::start(kind).quantity {
+                Some(own) => *unit != UnitKey::Quantity(own),
+                None => self.types.sensitivity(kind) == types::standard_sensitivity(kind),
+            }
+    }
+
+    fn kind_and_unit<'a>(&'a self, group: &'a ScaleGroup) -> (&'a ChannelKind, &'a UnitKey) {
+        match group {
+            ScaleGroup::Shared(kind, unit) => (kind, unit),
+            ScaleGroup::Channel(c) => (self.kind_of(*c), self.unit_of(*c)),
+        }
+    }
+
+    /// The factor from the unit of a scale group's channels to SI: that of its first
+    /// channel, as channels in volts and microvolts may share one.
+    fn group_to_si(&self, group: &ScaleGroup) -> f64 {
+        let channel = match group {
+            ScaleGroup::Channel(c) => Some(*c),
+            ScaleGroup::Shared(kind, unit) => (0..self.kinds.len() as u32)
+                .map(ChannelId)
+                .find(|&c| self.kind_of(c) == kind && self.unit_of(c) == unit),
+        };
+        channel.map_or(1.0, |c| self.to_si(c))
+    }
+
+    /// Millimeters per row for a scale group whose amplitude is per millimeter, 1 for one
+    /// whose amplitude is per row.
+    fn per_row(&self, group: &ScaleGroup) -> f64 {
+        match self.row_mm() {
+            Some(row_mm) if self.per_mm(group) => row_mm,
+            _ => 1.0,
+        }
+    }
+
+    /// The height of a row in millimeters on screen, once the trace area's is known.
+    pub fn row_mm(&self) -> Option<f64> {
+        self.area_mm.map(|[_, height]| height / self.rows() as f64)
+    }
+
+    /// Tells the trace area's width and height in millimeters on screen, which Paper Scale
+    /// keeps amplitudes per millimeter and its paper speed at: a wider area shows more
+    /// seconds, from the same start. Sizes that aren't positive and finite (a minimized
+    /// window's) are ignored.
+    pub fn set_area_mm(&mut self, mm: [f64; 2]) {
+        if !mm.iter().all(|x| x.is_finite() && *x > 0.0) {
+            return;
+        }
+        let before = self.area_mm.replace(mm);
+        if let (true, Some([was, _])) = (self.paper_scale, before)
+            && was != mm[0]
+        {
+            self.at_once(|view| {
+                view.span *= mm[0] / was;
+                view.clamp();
             });
-        base * self.scale
+        }
+    }
+
+    /// The paper speed with Paper Scale: millimeters on screen per second, where the last
+    /// changes sent the window; `None` without it.
+    pub fn speed(&self) -> Option<f64> {
+        let [width, _] = self.area_mm?;
+        self.paper_scale.then(|| width / self.span)
+    }
+
+    /// Makes the span that of the paper speed set (see
+    /// [`set_paper_speed`](Self::set_paper_speed)) from the same start (as far as the
+    /// recording goes).
+    fn paper_span(&mut self) {
+        if let Some([width, _]) = self.area_mm {
+            self.span = width / self.paper_speed;
+            self.clamp();
+        }
+    }
+
+    /// Makes the span that of the speed of [`SPEEDS`] `snap` picks from the one now, from
+    /// the same start (as far as the recording goes); nothing without Paper Scale.
+    fn snap_span(&mut self, snap: Snap) {
+        if let (Some(speed), Some([width, _])) = (self.speed(), self.area_mm) {
+            self.span = width / snap_speed(speed, snap);
+            self.clamp();
+        }
+    }
+
+    /// Whether Paper Scale is on: amplitudes per millimeter on screen rather than per row,
+    /// and time as a paper speed.
+    pub fn paper_scale(&self) -> bool {
+        self.paper_scale
+    }
+
+    /// Turns Paper Scale on or off. Turned on, every scale group goes to its type's
+    /// sensitivity (see [`TypeSettings::sensitivity`]) and the window to the paper speed
+    /// (see [`set_paper_speed`](Self::set_paper_speed)), from the same start. Turned off,
+    /// the window's span and the scales return to what they were before (what changed
+    /// meanwhile is dropped), from the same start. Either way the change animates like a
+    /// view action if `animate` (not as a recording opens). Turning it on needs the trace
+    /// area's size ([`set_area_mm`](Self::set_area_mm)); returns whether Paper Scale is as
+    /// asked.
+    pub fn set_paper_scale(&mut self, on: bool, animate: bool) -> bool {
+        if on == self.paper_scale {
+            return true;
+        }
+        if self.area_mm.is_none() {
+            return !on;
+        }
+        let change = |view: &mut Self| {
+            if !on {
+                view.paper_scale = false;
+                if let Some(before) = view.before_paper.take() {
+                    view.span = before.span;
+                    view.fitted = before.fitted;
+                    view.scale = before.scale;
+                    view.alone = before.alone;
+                }
+                view.clamp();
+                return;
+            }
+            view.before_paper = Some(Scales {
+                span: view.span,
+                fitted: view.fitted.clone(),
+                scale: view.scale,
+                alone: view.alone.clone(),
+            });
+            // The groups with a standard go to it. The others keep their traces' height,
+            // rounded to the next step of the series (no taller), and stim rows their
+            // amplitude, as `scale` starts over.
+            let groups = view.all_groups();
+            let amplitudes: Vec<f64> = groups.iter().map(|g| view.group_amplitude(g)).collect();
+            let row_mm = view.row_mm().unwrap_or(1.0);
+            view.paper_scale = true;
+            view.scale = 1.0;
+            for (group, amplitude) in groups.into_iter().zip(amplitudes) {
+                if !view.per_mm(&group) {
+                    view.fitted.insert(group, amplitude);
+                } else if view.without_standard(&group) {
+                    let sensitivity = snap_sensitivity(amplitude / row_mm, Snap::Up);
+                    view.fitted.insert(group, sensitivity);
+                } else {
+                    view.fitted.remove(&group);
+                }
+            }
+            view.paper_span();
+        };
+        if animate {
+            self.animated(change);
+        } else {
+            self.at_once(change);
+        }
+        true
+    }
+
+    /// Fits the scales turning Paper Scale off returns to with `amplitudes` (per row, SI
+    /// units), where none were fitted: a recording that opens with Paper Scale on is fitted
+    /// for when it is turned off too.
+    pub fn fit_before_paper(&mut self, amplitudes: &HashMap<ScaleGroup, f64>) {
+        let Some(before) = &mut self.before_paper else {
+            return;
+        };
+        for (group, &amplitude) in amplitudes {
+            if amplitude.is_finite() && amplitude > 0.0 {
+                before
+                    .fitted
+                    .entry(group.clone())
+                    .or_insert(amplitude / before.scale);
+            }
+        }
+    }
+
+    /// A scale group's sensitivity with Paper Scale: SI units per millimeter on screen;
+    /// `None` without it, and for stim channels.
+    pub fn group_sensitivity(&self, group: &ScaleGroup) -> Option<f64> {
+        self.per_mm(group)
+            .then(|| self.group_base(group) * self.scale)
+    }
+
+    /// The scale groups of every channel.
+    fn all_groups(&self) -> Vec<ScaleGroup> {
+        let mut groups: Vec<ScaleGroup> = Vec::new();
+        for c in 0..self.kinds.len() as u32 {
+            let group = self.scale_group(ChannelId(c));
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+        groups
+    }
+
+    /// Steps every scale group's sensitivity to the next of [`SENSITIVITIES`]: smaller
+    /// (taller traces) if `up`. Stim channels scale by [`SCALE_STEP`], as without Paper
+    /// Scale.
+    fn step_groups(&mut self, up: bool) {
+        for group in self.all_groups() {
+            let base = self.stepped(&group, up);
+            self.fitted.insert(group, base);
+        }
+    }
+
+    /// A scale group's base after a step (see [`step_groups`](Self::step_groups)).
+    fn stepped(&self, group: &ScaleGroup, up: bool) -> f64 {
+        let base = self.group_base(group);
+        if !self.per_mm(group) {
+            return if up {
+                base / SCALE_STEP
+            } else {
+                base * SCALE_STEP
+            };
+        }
+        let snap = if up { Snap::Previous } else { Snap::Next };
+        snap_sensitivity(base * self.scale, snap) / self.scale
+    }
+
+    /// Steps `channels`' sensitivities each on its own, as
+    /// [`scale_channels`](Self::scale_channels) scales them.
+    fn step_channels(&mut self, channels: &[ChannelId], up: bool) {
+        for &c in channels {
+            if c.0 as usize >= self.kinds.len() {
+                continue;
+            }
+            let base = self.stepped(&self.scale_group(c), up);
+            self.alone.insert(c);
+            self.fitted.insert(ScaleGroup::Channel(c), base);
+        }
     }
 
     /// Amplitude per channel spacing for one channel, in its own physical unit. A unit
@@ -568,7 +927,7 @@ impl ViewState {
                 if c.0 as usize >= view.kinds.len() {
                     continue;
                 }
-                let base = view.group_amplitude(&view.scale_group(c)) / view.scale;
+                let base = view.group_base(&view.scale_group(c));
                 view.alone.insert(c);
                 view.fitted.insert(ScaleGroup::Channel(c), base / factor);
             }
@@ -615,13 +974,20 @@ impl ViewState {
     }
 
     /// Sets the amplitude per channel spacing (SI units) of each scale group given; the
-    /// others, and values that aren't positive and finite, stay as they are. If `animate`,
-    /// the traces take their time to get there (see [`advance`](Self::advance)).
+    /// others, and values that aren't positive and finite, stay as they are. With Paper
+    /// Scale, the sensitivity becomes the one of [`SENSITIVITIES`] that keeps the traces no
+    /// taller. If `animate`, the traces take their time to get there (see
+    /// [`advance`](Self::advance)).
     pub fn set_amplitudes(&mut self, amplitudes: HashMap<ScaleGroup, f64>, animate: bool) {
         let change = |view: &mut Self| {
             for (group, amplitude) in amplitudes {
                 if amplitude.is_finite() && amplitude > 0.0 {
-                    view.fitted.insert(group, amplitude / view.scale);
+                    let base = if view.per_mm(&group) {
+                        snap_sensitivity(amplitude / view.per_row(&group), Snap::Up)
+                    } else {
+                        amplitude
+                    };
+                    view.fitted.insert(group, base / view.scale);
                 }
             }
         };
@@ -823,9 +1189,21 @@ impl ViewState {
     }
 
     /// The per-type settings from now on (the app's settings decide). Amplitudes fitted to
-    /// groups that no longer exist stay, for when they come back.
+    /// groups that no longer exist stay, for when they come back. With Paper Scale, the
+    /// types whose sensitivity changed go to it.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
-        self.at_once(|view| view.types = types);
+        self.at_once(|view| {
+            if view.paper_scale {
+                let before = &view.types;
+                view.fitted.retain(|group, _| match group {
+                    ScaleGroup::Shared(kind, _) => {
+                        before.sensitivity(kind) == types.sensitivity(kind)
+                    }
+                    ScaleGroup::Channel(_) => true,
+                });
+            }
+            view.types = types;
+        });
     }
 
     pub fn is_bad(&self, channel: ChannelId) -> bool {
@@ -886,8 +1264,11 @@ impl ViewState {
             Action::ToEnd => self.pan(self.duration),
             // From the window's start, as Default Window keeps it, so zooming in and out
             // returns to the same window unless the end of the recording moved it.
+            Action::ZoomIn if self.paper_scale => self.snap_span(Snap::Next),
+            Action::ZoomOut if self.paper_scale => self.snap_span(Snap::Previous),
             Action::ZoomIn => self.zoom(ZOOM_STEP, 0.0),
             Action::ZoomOut => self.zoom(1.0 / ZOOM_STEP, 0.0),
+            Action::DefaultWindow if self.paper_scale => self.paper_span(),
             Action::DefaultWindow => {
                 self.span = self.default_span;
                 self.clamp();
@@ -913,6 +1294,12 @@ impl ViewState {
                 let fewer = (rows / ROWS_STEP).round() as usize;
                 self.jump(|view| view.set_rows(fewer.min(view.rows().saturating_sub(1))));
             }
+            Action::ScaleUp | Action::ScaleDown if self.paper_scale => {
+                self.step_groups(action == Action::ScaleUp);
+            }
+            Action::ScaleSelectedUp | Action::ScaleSelectedDown if self.paper_scale => {
+                self.step_channels(&self.selected(), action == Action::ScaleSelectedUp);
+            }
             Action::ScaleUp => self.scale(SCALE_STEP),
             Action::ScaleDown => self.scale(1.0 / SCALE_STEP),
             Action::ScaleSelectedUp => self.scale_channels(&self.selected(), SCALE_STEP),
@@ -922,10 +1309,22 @@ impl ViewState {
             Action::DeselectChannels => {
                 self.clear_selection();
             }
+            // With Paper Scale, the groups without a standard stay as they are, for the
+            // viewer to fit them.
             Action::DefaultScale => {
+                let kept: Vec<(ScaleGroup, f64)> = self
+                    .all_groups()
+                    .into_iter()
+                    .filter(|g| self.without_standard(g))
+                    .map(|g| {
+                        let base = self.group_base(&g) * self.scale;
+                        (g, base)
+                    })
+                    .collect();
                 self.fitted.clear();
                 self.alone.clear();
                 self.scale = 1.0;
+                self.fitted.extend(kept);
             }
             Action::Open
             | Action::GoToTime
@@ -945,6 +1344,7 @@ impl ViewState {
             | Action::ToggleScaleBars
             | Action::ToggleMinimap
             | Action::ToggleClockTime
+            | Action::TogglePaperScale
             | Action::AutoScale
             | Action::StimEveryChange
             | Action::StimFromZero
@@ -1087,6 +1487,19 @@ impl ViewState {
 
     pub fn default_span(&self) -> f64 {
         self.default_span
+    }
+
+    /// Millimeters per second [`Action::DefaultWindow`] and turning on Paper Scale show from
+    /// now on; the window shown now stays. Values that aren't positive and finite
+    /// are ignored.
+    pub fn set_paper_speed(&mut self, mm_per_second: f64) {
+        if mm_per_second.is_finite() && mm_per_second > 0.0 {
+            self.paper_speed = mm_per_second;
+        }
+    }
+
+    pub fn paper_speed(&self) -> f64 {
+        self.paper_speed
     }
 
     /// Marks a channel bad or good.

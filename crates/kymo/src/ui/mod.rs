@@ -4,6 +4,7 @@
 //! inside egui, and which of the windows is in front.
 
 pub mod axis;
+pub mod calibrate;
 pub mod color;
 pub mod dotted;
 pub mod focus;
@@ -262,16 +263,18 @@ pub enum Overlay {
     GoToTime,
     RecordingInfo,
     ChannelTypes,
+    CalibrateScreen,
 }
 
 impl Overlay {
-    pub const ALL: [Overlay; 6] = [
+    pub const ALL: [Overlay; 7] = [
         Overlay::Settings,
         Overlay::Shortcuts,
         Overlay::About,
         Overlay::GoToTime,
         Overlay::RecordingInfo,
         Overlay::ChannelTypes,
+        Overlay::CalibrateScreen,
     ];
 
     /// The window's id, which also names its layer, so the one in front can be found.

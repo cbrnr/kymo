@@ -24,8 +24,8 @@ const VERTEX_STORAGE_BUFFERS: u32 = 4;
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RenderError {
     #[error(
-        "this graphics device can't draw traces: they need storage buffers in vertex shaders \
-         ({needed}, the device has {available}), which Metal, Vulkan and Direct3D 12 provide \
+        "this graphics device can't draw traces: they need {needed} storage buffers in vertex \
+         shaders and the device has {available}; Metal, Vulkan and Direct3D 12 provide them \
          but OpenGL doesn't"
     )]
     NoVertexStorage { needed: u32, available: u32 },

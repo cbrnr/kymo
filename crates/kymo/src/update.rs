@@ -65,7 +65,7 @@ pub fn parse_latest(json: &str) -> Result<Release> {
         .get("tag_name")
         .and_then(|t| t.as_str())
         .ok_or_else(|| anyhow!("the answer names no release"))?;
-    Release::from_tag(tag).ok_or_else(|| anyhow!("the latest release, {tag}, has no version"))
+    Release::from_tag(tag).ok_or_else(|| anyhow!("the latest release {tag} has no version"))
 }
 
 /// Asks GitHub for the latest release; `None` before the first one. Drafts and

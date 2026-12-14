@@ -21,6 +21,7 @@ use kymo_core::{annotation_file, channel_file};
 use crate::action::{Action, Gesture};
 use crate::annotations::{self, Legend, Marks};
 use crate::annotations::{AnnotationColor, AnnotationColors};
+use crate::display::{Density, Source};
 use crate::document::{Document, Summary, format_duration};
 use crate::elastic::Elastic;
 use crate::history::{self, Change, History, Mark};
@@ -35,6 +36,7 @@ use crate::settings::TraceWidth;
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
+use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
@@ -43,6 +45,7 @@ use crate::ui::header::{
 };
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
+use crate::ui::readout::display_unit;
 use crate::ui::types::channel_menu_items;
 use crate::ui::{elide_middle, readout, scrollbar, status, theme};
 use crate::view::{Area, ScaleGroup, ViewState};
@@ -204,6 +207,8 @@ pub struct StatusLine {
     /// the recording's end: the widest it gets at these decimals, whose width it keeps.
     pub range: String,
     pub widest_range: String,
+    /// The paper scale (see [`status::paper_text`]); empty without one.
+    pub paper: String,
 }
 
 /// Each row's values (see [`crate::row_values`]) at the left edge of `traces`, `height`
@@ -311,6 +316,8 @@ pub struct Shown {
     pub action: Option<Action>,
     /// Whether a type's popup asked for the Channel Types window.
     pub channel_types: bool,
+    /// Whether the status line's paper scale asked for the Calibrate Screen window.
+    pub calibrate: bool,
     /// The type settings, if a type's popup changed them (they apply to the viewer at
     /// once; the app keeps them).
     pub types: Option<TypeSettings>,
@@ -333,6 +340,8 @@ pub struct Viewer {
     status: StatusLine,
     /// Width of the trace area in physical pixels at the last frame.
     width_px: u32,
+    /// The density of the monitor the window is on, if known.
+    density: Option<Density>,
     /// Widest channel name, measured once per font size.
     names_width: Option<(f32, f32)>,
     /// The names column's width as dragged, in points, while the recording is open; `None`
@@ -362,6 +371,9 @@ pub struct Viewer {
     trace_width: f32,
     /// Whether times are times of day, where the recording has a start time.
     clock_time: bool,
+    /// Whether the view is to have Paper Scale (see
+    /// [`set_paper_scale`](Self::set_paper_scale)).
+    paper_scale: bool,
     /// Whether scale bars are drawn, and those of the last frame with where they were.
     show_scale_bars: bool,
     /// Whether the status line is shown below the traces.
@@ -393,6 +405,9 @@ pub struct Viewer {
     /// Whether that is the fit on opening, which applies at once, the traces not drawn
     /// until then (for [`OPENING_WAIT`] at most), so that they appear fitted.
     opening_fit: bool,
+    /// Whether the fit waiting fits only the scale groups without a standard sensitivity
+    /// (see [`ViewState::without_standard`]), after Default Scale with Paper Scale.
+    fit_without_standard: bool,
     /// When the first frame was drawn.
     first_frame: Option<f64>,
     /// What was set per channel type (colors here; the view has the rest).
@@ -474,6 +489,7 @@ impl Viewer {
             hover: Hover::default(),
             status: StatusLine::default(),
             width_px: 0,
+            density: None,
             names_width: None,
             names_dragged: None,
             name_room: 0.0,
@@ -487,6 +503,7 @@ impl Viewer {
             antialias: true,
             trace_width: TraceWidth::default().points(),
             clock_time: false,
+            paper_scale: false,
             show_scale_bars: true,
             show_status_bar: true,
             scale_bars: Vec::new(),
@@ -503,6 +520,7 @@ impl Viewer {
             // A recording opens fitted.
             auto_scale: true,
             opening_fit: true,
+            fit_without_standard: false,
             first_frame: None,
             types: TypeSettings::default(),
             editing: false,
@@ -808,6 +826,14 @@ impl Viewer {
         self.antialias = on;
     }
 
+    /// Tells the density of the monitor the window is on, for Paper Scale; ignored unless
+    /// positive and finite.
+    pub fn set_density(&mut self, density: Density) {
+        if density.pixels_per_mm.is_finite() && density.pixels_per_mm > 0.0 {
+            self.density = Some(density);
+        }
+    }
+
     /// How wide traces are drawn from the next frame on.
     pub fn set_trace_width(&mut self, width: TraceWidth) {
         self.trace_width = width.points();
@@ -817,6 +843,12 @@ impl Viewer {
     /// start time.
     pub fn set_clock_time(&mut self, on: bool) {
         self.clock_time = on;
+    }
+
+    /// Whether amplitudes are per millimeter on screen and time a paper speed: from the
+    /// next frame that knows the trace area's size in millimeters on.
+    pub fn set_paper_scale(&mut self, on: bool) {
+        self.paper_scale = on;
     }
 
     /// Whether the recording has a start time, for Show Clock Time.
@@ -900,6 +932,12 @@ impl Viewer {
         self.view.set_default_span(seconds);
     }
 
+    /// Millimeters per second [`Action::DefaultWindow`] and turning on Paper Scale show
+    /// from now on.
+    pub fn set_paper_speed(&mut self, mm_per_second: f64) {
+        self.view.set_paper_speed(mm_per_second);
+    }
+
     /// The file the recording's pyramids live in, if they live in one.
     pub fn sidecar_path(&self) -> Option<std::path::PathBuf> {
         self.service().sidecar_path()
@@ -941,7 +979,14 @@ impl Viewer {
             Action::AutoScale => {
                 self.auto_scale = true;
                 self.opening_fit = false;
+                self.fit_without_standard = false;
                 return true;
+            }
+            // With Paper Scale, back to the standards, and fitted where there are none.
+            Action::DefaultScale => {
+                self.auto_scale = self.view.paper_scale();
+                self.opening_fit = false;
+                self.fit_without_standard = self.auto_scale;
             }
             Action::ToggleEditing => {
                 self.finish_drag();
@@ -993,8 +1038,7 @@ impl Viewer {
             Action::ScaleUp
             | Action::ScaleDown
             | Action::ScaleSelectedUp
-            | Action::ScaleSelectedDown
-            | Action::DefaultScale => self.auto_scale = false,
+            | Action::ScaleSelectedDown => self.auto_scale = false,
             _ => {}
         }
         self.view.apply(action)
@@ -1259,7 +1303,7 @@ impl Viewer {
         if let Some(bar) = &mut top_bar {
             (bar.draw)(ui, 1.0 - shown);
         }
-        let go_to = self.status_line_panel(ui, keymap, content);
+        let (go_to, calibrate) = self.status_line_panel(ui, keymap, content);
         let minimap = egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(content))
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
@@ -1292,6 +1336,7 @@ impl Viewer {
         Shown {
             action,
             channel_types,
+            calibrate,
             types,
             minimap_height: minimap.height,
             minimap_signals: minimap.signals,
@@ -1299,11 +1344,13 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
-    /// hidden; whether its range was clicked, for Go to Time.
-    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> bool {
+    /// hidden; whether its range was clicked, for Go to Time, and whether its paper scale
+    /// was, for Calibrate Screen.
+    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> (bool, bool) {
         let mut go_to = false;
+        let mut calibrate = false;
         if !self.show_status_bar {
-            return go_to;
+            return (go_to, calibrate);
         }
         let panel =
             egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
@@ -1318,11 +1365,33 @@ impl Viewer {
                 ui.label(&self.status.left);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     go_to = self.range_button(ui, keymap).clicked();
+                    if !self.status.paper.is_empty() {
+                        calibrate = ui
+                            .add(crate::ui::text_button(self.status.paper.as_str(), None))
+                            .on_hover_text(self.paper_hint())
+                            .clicked();
+                    }
                     ui.label(&self.status.right);
                 });
             });
         });
-        go_to
+        (go_to, calibrate)
+    }
+
+    /// What the paper scale's millimeters rest on, for its tooltip, which opens Calibrate
+    /// Screen as the button does.
+    fn paper_hint(&self) -> String {
+        let source = match self.density.map(|d| d.source) {
+            Some(Source::Calibrated) => "This screen is calibrated.",
+            Some(Source::Reported) => {
+                "This screen is not calibrated: millimeters follow the size the system reports."
+            }
+            _ => {
+                "This screen is not calibrated: millimeters assume 96 pixels per inch, as its \
+                 size is not known."
+            }
+        };
+        format!("{source} {CALIBRATE_SCREEN}\u{2026}")
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a
@@ -1460,7 +1529,43 @@ impl Viewer {
             right,
             range: status::range_text(time.start, time.end, decimals, clock),
             widest_range: status::range_text(end, end, decimals, clock),
+            paper: self.paper_text(),
         }
+    }
+
+    /// The paper scale of the types on screen (those that share one, but stim), in the
+    /// order of their first rows, named when other types are on screen too; empty without
+    /// Paper Scale.
+    fn paper_text(&self) -> String {
+        let Some(speed) = self.view.speed() else {
+            return String::new();
+        };
+        let rec = &self.document.recording;
+        let mut kinds: Vec<&ChannelKind> = Vec::new();
+        let mut groups: Vec<ScaleGroup> = Vec::new();
+        let mut sensitivities = Vec::new();
+        for &c in self.view.visible_channels() {
+            let kind = self.view.kind_of(c);
+            if !kind.is_stim() && !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+            let group = self.view.scale_group(c);
+            if !matches!(group, ScaleGroup::Shared(..)) || groups.contains(&group) {
+                continue;
+            }
+            let Some(si) = self.view.group_sensitivity(&group) else {
+                continue;
+            };
+            let (unit, factor) = display_unit(kind, &rec.channel(c).unit);
+            sensitivities.push(status::Sensitivity {
+                name: kind.name().to_owned(),
+                value: si / self.view.to_si(c) * factor,
+                unit,
+            });
+            groups.push(group);
+        }
+        let approximate = self.density.is_none_or(|d| d.approximate());
+        status::paper_text(&sensitivities, kinds.len() > 1, speed, approximate)
     }
 
     /// Channel names, traces, the time axis, both scrollbars or the row scrollbar and the
@@ -1643,6 +1748,17 @@ impl Viewer {
             None => String::new(),
         };
 
+        if let Some(density) = self.density {
+            let per_mm = density.points_per_mm(ui.ctx().pixels_per_point());
+            self.view
+                .set_area_mm([traces.width(), traces.height()].map(|x| f64::from(x) / per_mm));
+        }
+        // Animated but as the recording opens.
+        if self.view.paper_scale() != self.paper_scale {
+            let animate = self.first_frame.is_some();
+            self.view.set_paper_scale(self.paper_scale, animate);
+        }
+
         // Tiles: ask for what's missing, draw what's cached.
         self.width_px = size_px[0];
         let rec = &self.document.recording;
@@ -1806,8 +1922,17 @@ impl Viewer {
         drawn.channels = slots.iter().map(|&(c, _)| c).collect();
         let query = query(rec, &drawn, service.cache());
         self.missing = query.missing.len();
+        // With Paper Scale a recording opens at the types' sensitivities, fitted only where
+        // there are none; fitted all the same for when Paper Scale is turned off.
+        let paper_opening = self.opening_fit && self.view.paper_scale();
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
-            let fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            let mut fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            if paper_opening {
+                self.view.fit_before_paper(&fit);
+            }
+            if std::mem::take(&mut self.fit_without_standard) || paper_opening {
+                fit.retain(|group, _| self.view.without_standard(group));
+            }
             self.view.set_amplitudes(fit, !self.opening_fit);
             self.auto_scale = false;
         }

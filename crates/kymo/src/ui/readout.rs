@@ -73,6 +73,59 @@ pub fn display_unit(kind: &ChannelKind, unit: &Unit) -> (String, f64) {
     (target.0.to_owned(), to_si / target.1)
 }
 
+/// The unit a type's Paper Scale sensitivity is shown and set in, per millimeter, and how
+/// many of it the stored value (SI units per millimeter in the type's quantity) is: "µV/mm"
+/// and 1e6 for EEG, "fT/cm per mm" for gradiometers, "per mm" and 1 for a type without a
+/// quantity, whose sensitivity is in its channels' own units.
+pub fn sensitivity_unit(kind: &ChannelKind) -> (String, f64) {
+    let si = match types::start(kind).quantity {
+        Some(Quantity::Voltage) => "V",
+        Some(Quantity::Conductance) => "S",
+        Some(Quantity::MagneticField) => "T",
+        Some(Quantity::FieldGradient) => "T/m",
+        _ => return (per_mm(""), 1.0),
+    };
+    let unit = Unit {
+        label: si.to_owned(),
+        to_si: Some(1.0),
+    };
+    let (shown, factor) = display_unit(kind, &unit);
+    (per_mm(&shown), factor)
+}
+
+/// `unit` per millimeter: "µV/mm", "fT/cm per mm", or "per mm" without a unit.
+pub fn per_mm(unit: &str) -> String {
+    if unit.is_empty() {
+        "per mm".to_owned()
+    } else if unit.contains('/') {
+        format!("{unit} per mm")
+    } else {
+        format!("{unit}/mm")
+    }
+}
+
+/// A sensitivity as its field shows it: three significant digits without trailing zeros
+/// (7, 0.0015, 150), and with an exponent below 0.001 (1e-5), as a field can take it back.
+pub fn format_sensitivity(value: f64) -> String {
+    let trim = |text: &str| {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    if !(value.is_finite() && value > 0.0) {
+        return trim(&format!("{value:.3}"));
+    }
+    if value < 1e-3 {
+        let text = format!("{value:.2e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        return format!("{}e{exponent}", trim(mantissa));
+    }
+    let decimals = (2 - value.log10().floor() as i32).max(0) as usize;
+    trim(&format!("{value:.decimals$}"))
+}
+
 pub fn read(
     recording: &Recording,
     cache: &TileCache,

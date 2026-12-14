@@ -8,7 +8,7 @@ use eframe::egui::{Button, Color32, Response, RichText, TextStyle, Ui, vec2};
 use kymo_core::service::BuildProgress;
 
 use super::axis::{Clock, decimals, format_time};
-use super::readout::Reading;
+use super::readout::{Reading, format_sensitivity, per_mm};
 
 /// A toggle chip: a pill with a short label, filled in the selection color while `on`,
 /// outlined while off, announced as a toggle to screen readers. As tall as egui's other
@@ -77,6 +77,45 @@ fn format_number(value: f64, digits: i32) -> String {
     // A rounded zero has no sign.
     if value < 0.0 && text.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
         format!("−{text}")
+    } else {
+        text
+    }
+}
+
+/// A type's sensitivity with a paper scale, for [`paper_text`]: its name, and its value
+/// per millimeter in `unit`, a unit of its readings ("µV", "fT/cm").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sensitivity {
+    pub name: String,
+    pub value: f64,
+    pub unit: String,
+}
+
+/// The paper scale in the status line: each type's sensitivity per millimeter, in the
+/// prefix that suits it ("7 µV/mm", "500 nV/mm", "20 fT/cm per mm", "2 per mm" without a
+/// unit), with the type's name if `named`, then the paper speed; "(not calibrated)" last
+/// while the screen's size isn't calibrated.
+pub fn paper_text(
+    sensitivities: &[Sensitivity],
+    named: bool,
+    speed: f64,
+    approximate: bool,
+) -> String {
+    let parts = sensitivities.iter().map(|s| {
+        let (value, unit) = crate::scale_bar::fitted(s.value, &s.unit);
+        let text = format!("{} {}", format_sensitivity(value), per_mm(&unit));
+        if named {
+            format!("{} {text}", s.name)
+        } else {
+            text
+        }
+    });
+    let text = parts
+        .chain([format!("{} mm/s", format_sensitivity(speed))])
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if approximate {
+        format!("{text} (not calibrated)")
     } else {
         text
     }

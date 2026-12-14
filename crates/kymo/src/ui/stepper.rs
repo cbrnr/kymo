@@ -74,17 +74,18 @@ pub fn stepper(
                 }
             });
 
-            let mut text = if focused {
-                ui.data(|d| d.get_temp::<String>(id))
-                    .unwrap_or_else(|| format_number(*value))
-            } else {
-                format_number(*value)
-            };
+            // What was typed, also as the field loses the focus, which applies it.
+            let mut text = ui
+                .data(|d| d.get_temp::<String>(id))
+                .unwrap_or_else(|| format_number(*value));
             let field = focus::control(ui, Ring::Edge, |ui| {
                 ui.add(
                     TextEdit::singleline(&mut text)
                         .id(id)
                         .desired_width(FIELD_WIDTH)
+                        // As wide wherever it is: egui would narrow it to the room left
+                        // in a full row.
+                        .min_size(vec2(FIELD_WIDTH, 0.0))
                         .align(Align2::RIGHT_CENTER),
                 )
             });

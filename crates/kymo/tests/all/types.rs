@@ -82,7 +82,7 @@ fn the_filter_matches_names_spellings_and_origins() {
         ("  ", true, true),
         ("TEMP", true, false),
         ("erat", true, false),
-        ("built in", true, false),
+        ("built in", false, false),
         ("Custom", false, true),
         (" gaz ", false, true),
         ("xyz", false, false),

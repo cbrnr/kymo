@@ -206,6 +206,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
                 a(Action::ToggleScaleBars),
                 a(Action::ToggleMinimap),
                 a(Action::ToggleClockTime),
+                a(Action::TogglePaperScale),
                 Item::Separator,
                 a(Action::ZoomIn),
                 a(Action::ZoomOut),

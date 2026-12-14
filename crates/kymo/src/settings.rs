@@ -8,10 +8,11 @@ use kymo_core::ChannelKind;
 use kymo_core::tile::DEFAULT_BUDGET;
 
 use crate::annotations::{AnnotationColors, Rgb};
+use crate::display::Calibrations;
 use crate::render::DEFAULT_GPU_BUDGET;
 use crate::types::{TypeSet, TypeSettings};
 use crate::ui::minimap;
-use crate::view::{DEFAULT_ROWS, DEFAULT_SPAN};
+use crate::view::{DEFAULT_PAPER_SPEED, DEFAULT_ROWS, DEFAULT_SPAN};
 
 /// The megabytes the tile cache may take, as Settings offers them.
 pub const TILE_CACHE_MB: [u32; 6] = [128, 256, 512, 1024, 2048, 4096];
@@ -29,6 +30,8 @@ pub const UNLIMITED: u32 = u32::MAX;
 pub const DISK_CACHE_MB: [u32; 7] = [OFF, SESSION, 1024, 2048, 5120, 10240, UNLIMITED];
 /// Seconds the default window may span.
 pub const DEFAULT_WINDOW_S: RangeInclusive<f64> = 1.0..=3600.0;
+/// Millimeters per second the paper speed may be.
+pub const PAPER_SPEED: RangeInclusive<f64> = 1.0..=1000.0;
 /// The channel rows a recording may open with.
 pub const DEFAULT_CHANNELS: RangeInclusive<usize> = 1..=1024;
 
@@ -37,6 +40,7 @@ const GPU_MEMORY_KEY: &str = "kymo.gpu_memory_mb";
 const DISK_CACHE_KEY: &str = "kymo.disk_cache_mb";
 const DEFAULT_WINDOW_KEY: &str = "kymo.default_window_s";
 const DEFAULT_CHANNELS_KEY: &str = "kymo.default_channels";
+const PAPER_SPEED_KEY: &str = "kymo.paper_speed_mm_s";
 /// Where the Anti-Aliasing setting was kept, before traces were always anti-aliased; removed
 /// on save.
 const OLD_ANTIALIAS_KEY: &str = "kymo.antialias";
@@ -48,6 +52,7 @@ const MENU_BAR_KEY: &str = "kymo.menu_bar";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
 const CLOCK_TIME_KEY: &str = "kymo.clock_time";
+const PAPER_SCALE_KEY: &str = "kymo.paper_scale";
 /// Where the global Remove DC switch was kept, before each type alone decided; removed on
 /// save.
 const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
@@ -60,7 +65,11 @@ const THEME_KEY: &str = "kymo.theme";
 const OLD_SYSTEM_FONT_KEY: &str = "kymo.system_font";
 const ANIMATIONS_KEY: &str = "kymo.animations";
 const ANNOTATION_COLORS_KEY: &str = "kymo.annotation_colors";
+const CALIBRATIONS_KEY: &str = "kymo.monitor_widths_mm";
 const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
+/// The types' Paper Scale sensitivities, a line each (see [`format_sensitivities`]): kept
+/// apart from [`CHANNEL_TYPES_KEY`], whose lines earlier versions read.
+const SENSITIVITIES_KEY: &str = "kymo.channel_type_sensitivities";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
 
 /// The types kymo had before types were names, by MNE's names, whose settings were kept
@@ -186,6 +195,9 @@ pub struct Settings {
     pub disk_cache_mb: u32,
     /// Seconds shown when a recording opens and after Default Window (⌘0).
     pub default_window_s: f64,
+    /// Millimeters per second shown with Paper Scale when it is turned on and after
+    /// Default Window (⌘0).
+    pub paper_speed: f64,
     /// Channel rows shown when a recording opens (all of them if it has fewer).
     pub default_channels: usize,
     /// How wide traces are drawn.
@@ -207,6 +219,8 @@ pub struct Settings {
     /// Whether times are times of day from the recording's start time (where it has one)
     /// rather than from its start.
     pub clock_time: bool,
+    /// Whether amplitudes are per millimeter on screen and time a paper speed, as on paper.
+    pub paper_scale: bool,
     /// Per channel type: its color, Remove Drift, and scaling each channel on its own.
     pub types: TypeSettings,
     pub theme: Theme,
@@ -226,6 +240,7 @@ impl Default for Settings {
             gpu_memory_mb: (DEFAULT_GPU_BUDGET >> 20) as u32,
             disk_cache_mb: 5120,
             default_window_s: DEFAULT_SPAN,
+            paper_speed: DEFAULT_PAPER_SPEED,
             default_channels: DEFAULT_ROWS,
             trace_width: TraceWidth::default(),
             status_bar: true,
@@ -235,6 +250,7 @@ impl Default for Settings {
             minimap_height: minimap::DEFAULT_HEIGHT,
             minimap_signals: true,
             clock_time: false,
+            paper_scale: false,
             types: TypeSettings::default(),
             theme: Theme::System,
             animations: true,
@@ -262,6 +278,9 @@ impl Settings {
             default_window_s: get(DEFAULT_WINDOW_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.default_window_s),
+            paper_speed: get(PAPER_SPEED_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.paper_speed),
             default_channels: get(DEFAULT_CHANNELS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.default_channels),
@@ -289,9 +308,18 @@ impl Settings {
             clock_time: get(CLOCK_TIME_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.clock_time),
-            types: match get(CHANNEL_TYPES_KEY) {
-                Some(text) => parse_types(&text),
-                None => old_types(&get),
+            paper_scale: get(PAPER_SCALE_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.paper_scale),
+            types: {
+                let mut types = match get(CHANNEL_TYPES_KEY) {
+                    Some(text) => parse_types(&text),
+                    None => old_types(&get),
+                };
+                if let Some(text) = get(SENSITIVITIES_KEY) {
+                    parse_sensitivities(&text, &mut types);
+                }
+                types
             },
             theme: get(THEME_KEY)
                 .and_then(|v| Theme::parse(&v))
@@ -312,6 +340,7 @@ impl Settings {
         storage.set_string(GPU_MEMORY_KEY, self.gpu_memory_mb.to_string());
         storage.set_string(DISK_CACHE_KEY, self.disk_cache_mb.to_string());
         storage.set_string(DEFAULT_WINDOW_KEY, self.default_window_s.to_string());
+        storage.set_string(PAPER_SPEED_KEY, self.paper_speed.to_string());
         storage.set_string(DEFAULT_CHANNELS_KEY, self.default_channels.to_string());
         storage.remove_string(OLD_ANTIALIAS_KEY);
         storage.set_string(TRACE_WIDTH_KEY, self.trace_width.key().to_owned());
@@ -322,8 +351,10 @@ impl Settings {
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
         storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
         storage.set_string(CLOCK_TIME_KEY, self.clock_time.to_string());
+        storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
         storage.remove_string(OLD_REMOVE_DC_KEY);
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
+        storage.set_string(SENSITIVITIES_KEY, format_sensitivities(&self.types));
         for name in OLD_TYPES {
             for key in old_type_keys(name) {
                 storage.remove_string(&key);
@@ -354,6 +385,12 @@ impl Settings {
                 mb => nearest(mb, &DISK_CACHE_MB[2..DISK_CACHE_MB.len() - 1]),
             },
             default_window_s: seconds.clamp(*DEFAULT_WINDOW_S.start(), *DEFAULT_WINDOW_S.end()),
+            paper_speed: if self.paper_speed.is_nan() {
+                DEFAULT_PAPER_SPEED
+            } else {
+                self.paper_speed
+                    .clamp(*PAPER_SPEED.start(), *PAPER_SPEED.end())
+            },
             default_channels: self
                 .default_channels
                 .clamp(*DEFAULT_CHANNELS.start(), *DEFAULT_CHANNELS.end()),
@@ -369,6 +406,7 @@ impl Settings {
             },
             minimap_signals: self.minimap_signals,
             clock_time: self.clock_time,
+            paper_scale: self.paper_scale,
             types: self.types,
             theme: self.theme,
             animations: self.animations,
@@ -425,8 +463,15 @@ pub fn nearest(mb: u32, offered: &[u32]) -> u32 {
 /// breaks escaped, separated by tabs.
 fn format_types(types: &TypeSettings) -> String {
     let flag = |v: Option<bool>| v.map_or_else(String::new, |v| v.to_string());
+    // A known type with only a sensitivity has its line in [`format_sensitivities`] alone.
     types
         .entries()
+        .filter(|t| {
+            t.color.is_some()
+                || t.remove_drift.is_some()
+                || t.own_scale.is_some()
+                || ChannelKind::named(&t.name).known().is_none()
+        })
         .map(|t| {
             let color = t
                 .color
@@ -459,9 +504,34 @@ fn parse_types(text: &str) -> TypeSettings {
             color: parse_rgb(color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
             remove_drift: dc.trim().parse().ok(),
             own_scale: own.trim().parse().ok(),
+            sensitivity: None,
         });
     }
     types
+}
+
+/// The types' Paper Scale sensitivities: a line per type with one, the value, a tab and the
+/// type's name (escaped as in [`format_types`]).
+fn format_sensitivities(types: &TypeSettings) -> String {
+    types
+        .entries()
+        .filter_map(|t| Some(format!("{}\t{}\n", t.sensitivity?, escape(&t.name))))
+        .collect()
+}
+
+/// The inverse of [`format_sensitivities`], into `types`; unreadable lines are skipped.
+fn parse_sensitivities(text: &str, types: &mut TypeSettings) {
+    for line in text.lines() {
+        let Some((value, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let (Ok(value), Some(name)) = (value.trim().parse::<f64>(), unescape(name)) else {
+            continue;
+        };
+        if !name.trim().is_empty() {
+            types.set_sensitivity(&ChannelKind::named(&name), Some(value));
+        }
+    }
 }
 
 /// The settings per channel type as kept before types were names, a key per setting and
@@ -507,6 +577,18 @@ pub fn save_annotation_colors(colors: &AnnotationColors, storage: &mut dyn Stora
         .map(|(description, &rgb)| format!("{}\t{}\n", format_rgb(rgb), escape(description)))
         .collect();
     storage.set_string(ANNOTATION_COLORS_KEY, text);
+}
+
+/// The monitors calibrated, kept in `storage`; none without one.
+pub fn load_calibrations(storage: Option<&dyn Storage>) -> Calibrations {
+    storage
+        .and_then(|s| s.get_string(CALIBRATIONS_KEY))
+        .map_or_else(Calibrations::new, |text| Calibrations::from_text(&text))
+}
+
+/// Keeps the monitors calibrated in `storage`.
+pub fn save_calibrations(calibrations: &Calibrations, storage: &mut dyn Storage) {
+    storage.set_string(CALIBRATIONS_KEY, calibrations.to_text());
 }
 
 /// `#rrggbb`.
