@@ -1384,11 +1384,11 @@ impl Viewer {
         let source = match self.density.map(|d| d.source) {
             Some(Source::Calibrated) => "This screen is calibrated.",
             Some(Source::Reported) => {
-                "This screen isn't calibrated: millimeters follow the size the system reports."
+                "This screen is not calibrated: millimeters follow the size the system reports."
             }
             _ => {
-                "This screen isn't calibrated: millimeters assume 96 pixels per inch, as its \
-                 size isn't known."
+                "This screen is not calibrated: millimeters assume 96 pixels per inch, as its \
+                 size is not known."
             }
         };
         format!("{source} {CALIBRATE_SCREEN}\u{2026}")

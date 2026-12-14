@@ -8368,7 +8368,7 @@ fn paper_scale_speed_and_calibration() {
     let approximate =
         |h: &Harness<'_, KymoApp>| viewer(h).status().paper.ends_with("(not calibrated)");
     assert!(approximate(&harness));
-    harness.get_by_label("Paper speed. This screen isn't calibrated.");
+    harness.get_by_label("Paper speed. This screen is not calibrated.");
     let open = |h: &mut Harness<'_, KymoApp>| {
         h.get_by_role_and_label(Role::Button, "Calibrate Screen\u{2026}")
             .click();

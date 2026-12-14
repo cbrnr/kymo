@@ -142,7 +142,7 @@ pub fn calibrate_window(ctx: &egui::Context, open: &mut bool, screen: Option<Scr
     .resizable(false)
     .show_overlay(ctx, Overlay::CalibrateScreen, open, |ui| {
         let Some(screen) = screen else {
-            ui.label("The screen's size isn't known.");
+            ui.label("The screen's size is not known.");
             return;
         };
         let saved = screen.width_mm();

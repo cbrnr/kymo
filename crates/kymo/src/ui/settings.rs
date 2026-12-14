@@ -151,7 +151,7 @@ pub fn settings_window(
                                 if screen.calibrated {
                                     "Paper speed. This screen is calibrated."
                                 } else {
-                                    "Paper speed. This screen isn't calibrated."
+                                    "Paper speed. This screen is not calibrated."
                                 },
                             );
                             ui.label(OPENS_WITH);
