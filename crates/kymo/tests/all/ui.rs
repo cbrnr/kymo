@@ -4209,11 +4209,18 @@ fn default_window_steps_and_takes_typed_values() {
     harness.key_press_modifiers(command(), Key::Comma);
     harness.step();
     let seconds = |harness: &Harness<'_, KymoApp>| harness.state().settings().default_window_s;
-    // The Default Window's arrows: the first stepper's.
+    // The Default Window's arrows: those next to its field.
     fn first<'h>(harness: &'h Harness<'_, KymoApp>, name: &'h str) -> egui_kittest::Node<'h> {
+        let field = harness
+            .get_by_role_and_label(egui::accesskit::Role::SpinButton, "Default Window")
+            .rect()
+            .right_center();
         harness
             .query_all_by_role_and_label(egui::accesskit::Role::Button, name)
-            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .min_by(|a, b| {
+                let distance = |n: &egui_kittest::Node<'_>| n.rect().center().distance(field);
+                distance(a).total_cmp(&distance(b))
+            })
             .unwrap()
     }
     let arrow = |harness: &Harness<'_, KymoApp>, name: &str| first(harness, name).rect().center();
@@ -8241,12 +8248,12 @@ fn on_monitor(harness: &mut Harness<'_, KymoApp>) {
     viewport.native_pixels_per_point = Some(1.0);
 }
 
-/// The Paper Scale window, from Settings, sets the paper speed, opens Channel Types for the
-/// sensitivities, and shows the width of the monitor the window is on, a guess without a
-/// calibration; typing a width or dragging the ruler's end calibrates it, and Reset drops
-/// the calibration.
+/// Settings' Paper Scale row sets the paper speed, and its Calibrate Screen window shows the
+/// width of the monitor the window is on, a guess without a calibration; typing a width or
+/// dragging the ruler or card calibrates it (not grabbed near their start, where they don't
+/// show that they can be), and Reset drops the calibration.
 #[test]
-fn paper_scale_window_sets_speed_and_calibrates() {
+fn paper_scale_speed_and_calibration() {
     use egui::accesskit::Role;
     let file = TempFile::preset("bdf+c-small");
     let mut harness = window_from(builder().with_size(egui::vec2(1200.0, 1000.0)), file.path());
@@ -8254,15 +8261,16 @@ fn paper_scale_window_sets_speed_and_calibrates() {
     ready(&mut harness);
     choose(&mut harness, "Edit", "Settings");
     harness.run_steps(2);
-    harness
-        .get_by_role_and_label(Role::Button, "Paper Scale")
-        .click();
-    harness.run_steps(4);
-    assert!(harness.state().paper_scale_open());
 
     // The paper speed, applied at once.
     set_field(&mut harness, "Paper Speed", 15.0);
     assert_eq!(harness.state().settings().paper_speed, 15.0);
+
+    harness
+        .get_by_role_and_label(Role::Button, "Calibrate Screen\u{2026}")
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().calibrate_open());
 
     let width = |h: &Harness<'_, KymoApp>| {
         h.get_by_role_and_label(Role::SpinButton, "Screen Width")
@@ -8285,7 +8293,7 @@ fn paper_scale_window_sets_speed_and_calibrates() {
     assert_eq!(width(&harness), 600.0);
     harness.get_by_label_contains("is calibrated");
     assert!(reset_enabled(&harness));
-    // From the menu's action: Settings and this window name rows after it too.
+    // From the menu's action, as the Settings window names a row after it too.
     let ctx = harness.ctx.clone();
     harness.state_mut().perform(&ctx, Action::TogglePaperScale);
     harness.run_steps(2);
@@ -8302,6 +8310,11 @@ fn paper_scale_window_sets_speed_and_calibrates() {
     let per_mm = 96.0 / 25.4;
     let zero = (hint.left() as f32).round() + 0.5 + 3.0 * per_mm;
     let y = hint.bottom() as f32 + 8.0 + 6.0 * per_mm;
+    // Not near its 0, where it doesn't show it can be dragged.
+    hover(&mut harness, egui::pos2(zero + 5.0 * per_mm, y));
+    assert_eq!(cursor(&harness), egui::CursorIcon::Default);
+    hover(&mut harness, egui::pos2(zero + 50.0 * per_mm, y));
+    assert_eq!(cursor(&harness), egui::CursorIcon::ResizeHorizontal);
     drag(
         &mut harness,
         egui::pos2(zero + 100.0 * per_mm, y),
@@ -8339,13 +8352,6 @@ fn paper_scale_window_sets_speed_and_calibrates() {
         let rect = harness.ctx.read_response(focused).unwrap().rect;
         assert!(rect.bottom() < drawing_top, "focus on {rect:?}");
     }
-
-    // Its Channel Types… button opens Channel Types, for the sensitivities.
-    harness
-        .get_by_role_and_label(Role::Button, "Sensitivity")
-        .click();
-    harness.run_steps(4);
-    assert!(harness.state().channel_types_open());
 }
 
 /// Each label in Settings sits level with its setting's first line, rather than centered on
@@ -10800,14 +10806,16 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
             Overlay::GoToTime => app.go_to_open(),
             Overlay::RecordingInfo => app.info_open(),
             Overlay::ChannelTypes => app.channel_types_open(),
-            Overlay::PaperScale => app.paper_scale_open(),
+            Overlay::CalibrateScreen => app.calibrate_open(),
         }
     };
     // Channel Types opens from Settings, over it.
     let open = |h: &mut Harness<'_, KymoApp>, overlay: Overlay| {
         let ctx = h.ctx.clone();
         let action = match overlay {
-            Overlay::Settings | Overlay::ChannelTypes | Overlay::PaperScale => Action::Settings,
+            Overlay::Settings | Overlay::ChannelTypes | Overlay::CalibrateScreen => {
+                Action::Settings
+            }
             Overlay::Shortcuts => Action::Shortcuts,
             Overlay::About => Action::About,
             Overlay::GoToTime => Action::GoToTime,
@@ -10820,8 +10828,8 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
                 .click();
             h.run_steps(2);
         }
-        if overlay == Overlay::PaperScale {
-            h.get_by_role_and_label(egui::accesskit::Role::Button, "Paper Scale")
+        if overlay == Overlay::CalibrateScreen {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Calibrate Screen\u{2026}")
                 .click();
             h.run_steps(2);
         }

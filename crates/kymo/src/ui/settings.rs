@@ -4,12 +4,12 @@ use eframe::egui::{self, Ui};
 
 use crate::disk_cache::{DiskCache, format_bytes};
 use crate::settings::{
-    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, SESSION, Settings,
-    TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
+    DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
+    Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED,
 };
+use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::focus::{self, Ring};
 use crate::ui::minimap;
-use crate::ui::paper_scale::PAPER_SCALE;
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
@@ -33,16 +33,16 @@ pub struct DiskCacheRow<'a> {
 /// The Settings window, while `open`. Its Channel Types row's button opens the Channel
 /// Types window (`channel_types`); its Disk Cache row, where there is a cache, sets its
 /// limit, shows the cache and sets `disk.clear` when its button is clicked, and with the
-/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Paper Scale row's
-/// button opens the Paper Scale window (`paper_scale`). Returns whether a setting changed;
-/// the caller applies it at once.
+/// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Paper Scale row
+/// sets the paper speed, and its button opens the Calibrate Screen window (`calibrate`).
+/// Returns whether a setting changed; the caller applies it at once.
 pub fn settings_window(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     channel_types: &mut bool,
     disk: DiskCacheRow,
-    paper_scale: &mut bool,
+    calibrate: &mut bool,
 ) -> bool {
     let DiskCacheRow {
         cache,
@@ -119,16 +119,30 @@ pub fn settings_window(
                             }
                             ui.end_row();
                             hint(ui, "Color, centering, and scaling of each channel type.");
-                            let label = ui.label(PAPER_SCALE);
-                            if ui
-                                .add(PushButton::new(EDIT_TYPES))
-                                .labelled_by(label.id)
-                                .clicked()
-                            {
-                                *paper_scale = true;
-                            }
+                            ui.label(PAPER_SCALE);
+                            // Each control named for itself.
+                            ui.horizontal(|ui| {
+                                stepper(
+                                    ui,
+                                    &mut settings.paper_speed,
+                                    PAPER_SPEED,
+                                    1.0,
+                                    "mm/s",
+                                    "Paper Speed",
+                                );
+                                ui.add_space(GAP - ui.spacing().item_spacing.x);
+                                if ui
+                                    .add(PushButton::new(format!("{CALIBRATE_SCREEN}\u{2026}")))
+                                    .clicked()
+                                {
+                                    *calibrate = true;
+                                }
+                            });
                             ui.end_row();
-                            hint(ui, "Paper speed and screen size for Paper Scale.");
+                            hint(
+                                ui,
+                                "Paper speed, and the screen's size for exact millimeters.",
+                            );
                             ui.label(OPENS_WITH);
                             // Each field named for itself; whole rows (a typed fraction
                             // rounds).
@@ -155,10 +169,7 @@ pub fn settings_window(
                                 settings.default_channels = rows.round() as usize;
                             });
                             ui.end_row();
-                            hint(
-                                ui,
-                                "Paper Scale shows its paper speed instead of the seconds.",
-                            );
+                            hint(ui, "Seconds and channels shown when a recording opens.");
                             ui.label("Minimap");
                             focus::control(ui, Ring::Checkbox, |ui| {
                                 ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS)
@@ -261,6 +272,9 @@ const LABELS: [&str; 11] = [
 
 /// The label of the row with the seconds and channels a recording opens with.
 pub const OPENS_WITH: &str = "Opens With";
+
+/// The label of the row with the paper speed.
+const PAPER_SCALE: &str = "Paper Scale";
 
 fn text_width(ctx: &egui::Context, text: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(&ctx.global_style());

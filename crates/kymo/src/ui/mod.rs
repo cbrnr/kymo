@@ -4,6 +4,7 @@
 //! inside egui, and which of the windows is in front.
 
 pub mod axis;
+pub mod calibrate;
 pub mod color;
 pub mod dotted;
 pub mod focus;
@@ -15,7 +16,6 @@ pub mod info;
 pub mod menus;
 pub mod minimap;
 pub mod palette;
-pub mod paper_scale;
 pub mod push_button;
 pub mod readout;
 pub mod scrollbar;
@@ -263,7 +263,7 @@ pub enum Overlay {
     GoToTime,
     RecordingInfo,
     ChannelTypes,
-    PaperScale,
+    CalibrateScreen,
 }
 
 impl Overlay {
@@ -274,7 +274,7 @@ impl Overlay {
         Overlay::GoToTime,
         Overlay::RecordingInfo,
         Overlay::ChannelTypes,
-        Overlay::PaperScale,
+        Overlay::CalibrateScreen,
     ];
 
     /// The window's id, which also names its layer, so the one in front can be found.

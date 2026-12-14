@@ -32,13 +32,13 @@ use crate::settings::{
     save_calibrations,
 };
 use crate::ui::Overlay;
+use crate::ui::calibrate::{Screen, calibrate_window};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
 use crate::ui::go_to::{GoToField, go_to_window};
 use crate::ui::gpu::Gpu;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
-use crate::ui::paper_scale::{Screen, paper_scale_window};
 use crate::ui::push_button::PushButton;
 use crate::ui::settings::{DiskCacheRow, settings_window};
 use crate::ui::start::{Picked, StartScreen};
@@ -186,8 +186,9 @@ pub struct KymoApp {
     info_open: bool,
     /// Whether the Channel Types window is open, and what its filter holds.
     channel_types_open: bool,
-    paper_scale_open: bool,
     channel_types_filter: String,
+    /// Whether the Calibrate Screen window is open.
+    calibrate_open: bool,
     /// Go to Time…, and what its field holds.
     go_to_open: bool,
     go_to: GoToField,
@@ -299,8 +300,8 @@ impl KymoApp {
             trimmed: None,
             info_open: false,
             channel_types_open: false,
-            paper_scale_open: false,
             channel_types_filter: String::new(),
+            calibrate_open: false,
             go_to_open: false,
             go_to: GoToField::default(),
             windows: Windows::default(),
@@ -335,8 +336,6 @@ impl KymoApp {
         self.native_menu = Some(menu);
     }
 
-    /// Takes over the window's title bar, made transparent over the window's content: egui
-    /// draws the header bar there from now on.
     /// The density of the monitor the window is on: as calibrated, as the system reports
     /// it, or nominal (see [`density`]). The monitor is looked up again when its size or the
     /// system's scale changes, and on macOS when the window moves (to another screen,
@@ -379,6 +378,8 @@ impl KymoApp {
         }
     }
 
+    /// Takes over the window's title bar, made transparent over the window's content: egui
+    /// draws the header bar there from now on.
     pub fn set_chrome(&mut self, chrome: Chrome) {
         self.chrome = Some(chrome);
     }
@@ -444,8 +445,8 @@ impl KymoApp {
         self.channel_types_open
     }
 
-    pub fn paper_scale_open(&self) -> bool {
-        self.paper_scale_open
+    pub fn calibrate_open(&self) -> bool {
+        self.calibrate_open
     }
 
     pub fn settings(&self) -> &Settings {
@@ -760,7 +761,7 @@ impl KymoApp {
                 Overlay::GoToTime => self.go_to_open,
                 Overlay::RecordingInfo => self.info_open,
                 Overlay::ChannelTypes => self.channel_types_open,
-                Overlay::PaperScale => self.paper_scale_open,
+                Overlay::CalibrateScreen => self.calibrate_open,
             })
             .collect()
     }
@@ -790,7 +791,7 @@ impl KymoApp {
             Overlay::GoToTime => &mut self.go_to_open,
             Overlay::RecordingInfo => &mut self.info_open,
             Overlay::ChannelTypes => &mut self.channel_types_open,
-            Overlay::PaperScale => &mut self.paper_scale_open,
+            Overlay::CalibrateScreen => &mut self.calibrate_open,
         }
     }
 
@@ -1029,7 +1030,7 @@ impl KymoApp {
                 overview,
                 clear: &mut clear_cache,
             },
-            &mut self.paper_scale_open,
+            &mut self.calibrate_open,
         ) {
             self.set_settings(settings);
             self.apply_theme(&ctx);
@@ -1045,20 +1046,15 @@ impl KymoApp {
                 .clear(keep, move || repaint.request_repaint());
         }
         let monitor = self.monitor.as_ref().and_then(|(_, m)| m.as_ref());
-        let mut settings = self.options.settings.clone();
-        if paper_scale_window(
+        calibrate_window(
             &ctx,
-            &mut self.paper_scale_open,
-            &mut settings.paper_speed,
-            &mut self.channel_types_open,
+            &mut self.calibrate_open,
             monitor.map(|monitor| Screen {
                 monitor,
                 calibrations: &mut self.options.calibrations,
                 native_pixels_per_point,
             }),
-        ) {
-            self.set_settings(settings);
-        }
+        );
         let mut settings = self.options.settings.clone();
         let recording_types = self.viewer().map(|v| v.view().kinds()).unwrap_or_default();
         if channel_types_window(
