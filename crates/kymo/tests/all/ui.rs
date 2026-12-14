@@ -8155,13 +8155,17 @@ fn paper_scale_fixes_millimeters() {
     let row_mm = view.row_mm().unwrap();
     let amplitude = view.group_amplitude(&eeg);
     assert!((amplitude / view.group_sensitivity(&eeg).unwrap() - row_mm).abs() < 1e-9);
-    // The status line says so, approximate without a calibration.
-    let paper = &viewer(&harness).status().paper;
-    assert!(
-        paper.starts_with("≈ ") && paper.ends_with(" mm/s"),
-        "{paper}"
-    );
-    harness.get_by_label(paper);
+    // The status line says so, not calibrated; it opens Calibrate Screen.
+    let paper = viewer(&harness).status().paper.clone();
+    assert!(paper.ends_with(" mm/s (not calibrated)"), "{paper}");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &paper)
+        .click();
+    harness.run_steps(4);
+    assert!(harness.state().calibrate_open());
+    harness.key_press(Key::Escape);
+    harness.run_steps(4);
+    assert!(!harness.state().calibrate_open());
 
     choose(&mut harness, "View", "Paper Scale");
     harness.run_steps(2);
@@ -8361,8 +8365,10 @@ fn paper_scale_speed_and_calibration() {
     let ctx = harness.ctx.clone();
     harness.state_mut().perform(&ctx, Action::TogglePaperScale);
     harness.run_steps(2);
-    let approximate = |h: &Harness<'_, KymoApp>| viewer(h).status().paper.starts_with('≈');
+    let approximate =
+        |h: &Harness<'_, KymoApp>| viewer(h).status().paper.ends_with("(not calibrated)");
     assert!(approximate(&harness));
+    harness.get_by_label("Paper speed. This screen isn't calibrated.");
     let open = |h: &mut Harness<'_, KymoApp>| {
         h.get_by_role_and_label(Role::Button, "Calibrate Screen\u{2026}")
             .click();
@@ -8402,9 +8408,10 @@ fn paper_scale_speed_and_calibration() {
     harness.key_press(Key::Enter);
     closed(&mut harness);
     assert!(!approximate(&harness));
+    harness.get_by_label("Paper speed. This screen is calibrated.");
     open(&mut harness);
     assert_eq!(width(&harness), 677.0);
-    harness.get_by_label_contains("is calibrated");
+    harness.get_by_label_contains("width is calibrated");
     assert!(reset_enabled(&harness));
 
     // Typed, then Esc: as it was.

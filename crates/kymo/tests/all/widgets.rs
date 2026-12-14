@@ -246,7 +246,7 @@ fn paper_scale_text() {
     );
     assert_eq!(
         paper_text(&[s("EEG", 0.7, "µV")], false, 1.5, true),
-        "≈ 700 nV/mm · 1.5 mm/s"
+        "700 nV/mm · 1.5 mm/s (not calibrated)"
     );
     assert_eq!(
         paper_text(

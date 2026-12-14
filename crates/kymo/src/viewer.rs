@@ -36,6 +36,7 @@ use crate::settings::TraceWidth;
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
+use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
@@ -315,6 +316,8 @@ pub struct Shown {
     pub action: Option<Action>,
     /// Whether a type's popup asked for the Channel Types window.
     pub channel_types: bool,
+    /// Whether the status line's paper scale asked for the Calibrate Screen window.
+    pub calibrate: bool,
     /// The type settings, if a type's popup changed them (they apply to the viewer at
     /// once; the app keeps them).
     pub types: Option<TypeSettings>,
@@ -1300,7 +1303,7 @@ impl Viewer {
         if let Some(bar) = &mut top_bar {
             (bar.draw)(ui, 1.0 - shown);
         }
-        let go_to = self.status_line_panel(ui, keymap, content);
+        let (go_to, calibrate) = self.status_line_panel(ui, keymap, content);
         let minimap = egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(content))
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
@@ -1333,6 +1336,7 @@ impl Viewer {
         Shown {
             action,
             channel_types,
+            calibrate,
             types,
             minimap_height: minimap.height,
             minimap_signals: minimap.signals,
@@ -1340,11 +1344,13 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
-    /// hidden; whether its range was clicked, for Go to Time.
-    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> bool {
+    /// hidden; whether its range was clicked, for Go to Time, and whether its paper scale
+    /// was, for Calibrate Screen.
+    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> (bool, bool) {
         let mut go_to = false;
+        let mut calibrate = false;
         if !self.show_status_bar {
-            return go_to;
+            return (go_to, calibrate);
         }
         let panel =
             egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
@@ -1360,26 +1366,32 @@ impl Viewer {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     go_to = self.range_button(ui, keymap).clicked();
                     if !self.status.paper.is_empty() {
-                        ui.label(&self.status.paper)
-                            .on_hover_text(self.paper_hint());
+                        calibrate = ui
+                            .add(crate::ui::text_button(self.status.paper.as_str(), None))
+                            .on_hover_text(self.paper_hint())
+                            .clicked();
                     }
                     ui.label(&self.status.right);
                 });
             });
         });
-        go_to
+        (go_to, calibrate)
     }
 
-    /// What the paper scale's millimeters rest on, for its tooltip.
+    /// What the paper scale's millimeters rest on, for its tooltip, which opens Calibrate
+    /// Screen as the button does.
     fn paper_hint(&self) -> String {
         let source = match self.density.map(|d| d.source) {
-            Some(Source::Calibrated) => {
-                return "Paper Scale is calibrated for this screen.".to_owned();
+            Some(Source::Calibrated) => "This screen is calibrated.",
+            Some(Source::Reported) => {
+                "This screen isn't calibrated: millimeters follow the size the system reports."
             }
-            Some(Source::Reported) => "uses the size the system reports for this screen",
-            _ => "assumes 96 pixels per inch because the screen's size isn't known",
+            _ => {
+                "This screen isn't calibrated: millimeters assume 96 pixels per inch, as its \
+                 size isn't known."
+            }
         };
-        format!("Paper Scale {source}. Calibrate the screen in Settings for exact millimeters.")
+        format!("{source} {CALIBRATE_SCREEN}\u{2026}")
     }
 
     /// The window's start and end in the status line: a [`crate::ui::text_button`], as a

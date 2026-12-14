@@ -93,8 +93,8 @@ pub struct Sensitivity {
 
 /// The paper scale in the status line: each type's sensitivity per millimeter, in the
 /// prefix that suits it ("7 µV/mm", "500 nV/mm", "20 fT/cm per mm", "2 per mm" without a
-/// unit), with the type's name if `named`, then the paper speed; "≈" first while the
-/// screen's size isn't calibrated.
+/// unit), with the type's name if `named`, then the paper speed; "(not calibrated)" last
+/// while the screen's size isn't calibrated.
 pub fn paper_text(
     sensitivities: &[Sensitivity],
     named: bool,
@@ -115,7 +115,7 @@ pub fn paper_text(
         .collect::<Vec<_>>()
         .join(" · ");
     if approximate {
-        format!("≈ {text}")
+        format!("{text} (not calibrated)")
     } else {
         text
     }

@@ -30,19 +30,26 @@ pub struct DiskCacheRow<'a> {
     pub clear: &'a mut bool,
 }
 
+/// The Settings window's Paper Scale row: whether the screen the window is on is
+/// calibrated, and whether its button opened the Calibrate Screen window.
+pub struct CalibrateRow<'a> {
+    pub calibrated: bool,
+    pub open: &'a mut bool,
+}
+
 /// The Settings window, while `open`. Its Channel Types row's button opens the Channel
 /// Types window (`channel_types`); its Disk Cache row, where there is a cache, sets its
 /// limit, shows the cache and sets `disk.clear` when its button is clicked, and with the
 /// cache off warns of the memory overviews take (see [`DiskCacheRow`]). Its Paper Scale row
-/// sets the paper speed, and its button opens the Calibrate Screen window (`calibrate`).
-/// Returns whether a setting changed; the caller applies it at once.
+/// sets the paper speed, says whether the screen is calibrated, and its button opens the
+/// Calibrate Screen window (see [`CalibrateRow`]). Returns whether a setting changed; the caller applies it at once.
 pub fn settings_window(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     channel_types: &mut bool,
     disk: DiskCacheRow,
-    calibrate: &mut bool,
+    screen: CalibrateRow,
 ) -> bool {
     let DiskCacheRow {
         cache,
@@ -135,13 +142,17 @@ pub fn settings_window(
                                     .add(PushButton::new(format!("{CALIBRATE_SCREEN}\u{2026}")))
                                     .clicked()
                                 {
-                                    *calibrate = true;
+                                    *screen.open = true;
                                 }
                             });
                             ui.end_row();
                             hint(
                                 ui,
-                                "Paper speed, and the screen's size for exact millimeters.",
+                                if screen.calibrated {
+                                    "Paper speed. This screen is calibrated."
+                                } else {
+                                    "Paper speed. This screen isn't calibrated."
+                                },
                             );
                             ui.label(OPENS_WITH);
                             // Each field named for itself; whole rows (a typed fraction

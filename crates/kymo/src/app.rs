@@ -40,7 +40,7 @@ use crate::ui::gpu::Gpu;
 use crate::ui::info::info_window;
 use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
 use crate::ui::push_button::PushButton;
-use crate::ui::settings::{DiskCacheRow, settings_window};
+use crate::ui::settings::{CalibrateRow, DiskCacheRow, settings_window};
 use crate::ui::start::{Picked, StartScreen};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
@@ -376,6 +376,14 @@ impl KymoApp {
             Some(monitor) => density(monitor, &self.options.calibrations, native),
             None => Density::nominal(native),
         }
+    }
+
+    /// Whether the screen the window is on is calibrated.
+    fn calibrated(&self) -> bool {
+        self.monitor
+            .as_ref()
+            .and_then(|(_, m)| m.as_ref())
+            .is_some_and(|m| self.options.calibrations.width_mm(&m.key).is_some())
     }
 
     /// Takes over the window's title bar, made transparent over the window's content: egui
@@ -1017,6 +1025,7 @@ impl KymoApp {
         let mut settings = self.options.settings.clone();
         let mut clear_cache = false;
         let overview = self.settings_open.then(|| self.overview_bytes()).flatten();
+        let calibrated = self.calibrated();
         let native_pixels_per_point = ctx
             .input(|i| i.viewport().native_pixels_per_point)
             .unwrap_or(1.0);
@@ -1030,7 +1039,10 @@ impl KymoApp {
                 overview,
                 clear: &mut clear_cache,
             },
-            &mut self.calibrate_open,
+            CalibrateRow {
+                calibrated,
+                open: &mut self.calibrate_open,
+            },
         ) {
             self.set_settings(settings);
             self.apply_theme(&ctx);
@@ -1137,6 +1149,12 @@ impl KymoApp {
                 asked = shown.action;
                 if shown.channel_types {
                     self.channel_types_open = true;
+                }
+                // In front too if it was open, as choosing it again brings a window.
+                if shown.calibrate {
+                    self.calibrate_open = true;
+                    Overlay::CalibrateScreen.bring_to_front(ui.ctx());
+                    self.windows.activate(Some(Overlay::CalibrateScreen));
                 }
                 if let Some(types) = shown.types {
                     self.options.settings.types = types;
