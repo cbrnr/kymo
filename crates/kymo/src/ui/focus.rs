@@ -629,6 +629,24 @@ struct Place {
     clip: Rect,
 }
 
+/// Where a checkbox in `rect` draws its box, and the box's corner radius, as egui does: at
+/// the left, or centered without text (`rect` then no wider than egui makes the smallest
+/// checkbox), its corners capped so that it doesn't look like a radio button.
+fn checkbox_box(ui: &Ui, rect: Rect) -> (Rect, f32) {
+    let spacing = ui.spacing();
+    let side = spacing.icon_width;
+    let x = if rect.width() <= spacing.interact_size.y + 0.5 {
+        rect.center().x
+    } else {
+        rect.left() + side / 2.0
+    };
+    let radius = edge_radius(ui.visuals()).min((0.3 * side).round());
+    (
+        Rect::from_center_size(egui::pos2(x, rect.center().y), egui::Vec2::splat(side)),
+        radius,
+    )
+}
+
 /// The corner radius of egui's controls.
 fn edge_radius(visuals: &egui::Visuals) -> f32 {
     visuals.widgets.inactive.corner_radius.average()
@@ -702,10 +720,7 @@ pub fn ring(ui: &Ui, response: &Response, ring: Ring) {
     let (rect, radius) = match ring {
         Ring::Edge => (response.rect, edge_radius(ui.visuals())),
         Ring::Rounded(radius) => (response.rect, radius),
-        Ring::Checkbox => (
-            ui.spacing().icon_rectangles(response.rect).1,
-            edge_radius(ui.visuals()),
-        ),
+        Ring::Checkbox => checkbox_box(ui, response.rect),
         Ring::Radio => {
             let rect = ui.spacing().icon_rectangles(response.rect).1;
             (rect, rect.width() / 2.0)
