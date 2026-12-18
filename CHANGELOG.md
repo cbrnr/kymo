@@ -1,8 +1,11 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-14
+## [UNRELEASED] · 2026-12-18
 ### ✨ Added
 - Add View → Paper Scale to show amplitudes per millimeter and time as a paper speed, with standards per channel type and a screen calibration in Settings ([#94](https://github.com/cbrnr/kymo/pull/94) by [Clemens Brunner](https://github.com/cbrnr)).
+
+### 🌀 Changed
+- Match the Channel Types window to the sidebar and step its Paper Scale fields with the arrow keys ([#98](https://github.com/cbrnr/kymo/pull/98) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
 - Keep the status line from shifting partway through a zoom ([#97](https://github.com/cbrnr/kymo/pull/97) by [Clemens Brunner](https://github.com/cbrnr)).
