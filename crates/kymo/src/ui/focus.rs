@@ -597,7 +597,7 @@ pub fn push_button_keys(ui: &Ui, response: &mut Response, default: bool, cancel:
 
 /// The width of the ring around a control with the keyboard's focus, outside its edge, as
 /// macOS's.
-const RING_WIDTH: f32 = 3.0;
+pub(crate) const RING_WIDTH: f32 = 3.0;
 
 /// How long the focus ring takes to zoom in, in seconds.
 const RING_TIME: f32 = 0.15;

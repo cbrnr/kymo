@@ -648,7 +648,7 @@ pub fn channel_types_window(
     let rows = top.len() + usize::from(folds) + if unfolded { others.len() } else { 0 };
     let max_height = ctx.content_rect().height() * 0.6;
     let spacing = ctx.global_style().spacing.item_spacing.y;
-    let scrolls = rows as f32 * (columns.row + spacing) - spacing > max_height;
+    let scrolls = rows as f32 * (columns.row + spacing) - spacing + 2.0 * RING_ROOM > max_height;
     // Room beside the rows for the scroll bar while they scroll, which floats over it rather
     // than over the last column.
     let bar = if scrolls {
@@ -684,6 +684,9 @@ pub fn channel_types_window(
                 ui.label(RichText::new("No channel types match.").weak());
                 return;
             }
+            // The rows as far below the headers as the rows are apart, the room for the
+            // rings counting (egui adds the spacing after an item as it is allocated).
+            ui.spacing_mut().item_spacing.y = (spacing - RING_ROOM).max(0.0);
             header_row(ui, &columns);
             // At its full height from the first frame when it scrolls, rather than growing
             // into it over several, so the window opens centered.
@@ -691,7 +694,9 @@ pub fn channel_types_window(
                 .max_height(max_height)
                 .min_scrolled_height(max_height)
                 .auto_shrink([false, true])
+                .content_margin(egui::Margin::symmetric(0, RING_ROOM as i8))
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = spacing;
                     let mut index = 0;
                     for &kind in &top {
                         table_row(ui, &columns, index, |ui| {
@@ -719,6 +724,10 @@ pub fn channel_types_window(
         });
     *types != before
 }
+
+/// Room above the first row and below the last, inside the scroll area, which clips there:
+/// the focus ring of a control in them reaches that far outside it.
+const RING_ROOM: f32 = focus::RING_WIDTH;
 
 /// Where the window keeps which types it lists first while it is open.
 fn first_types_id() -> egui::Id {
