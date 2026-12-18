@@ -7260,7 +7260,8 @@ fn return_on_the_start_screen_opens() {
 }
 
 /// The sidebar lists every type the recording has, in the sidebar's order, each in its
-/// color; the Channel Types window has a swatch for every type kymo knows, alphabetically.
+/// color; the Channel Types window has a swatch for every type kymo knows, the recording's
+/// in the sidebar's order, the others alphabetically.
 #[test]
 fn every_channel_type_has_a_row_a_color_and_a_swatch() {
     use egui::accesskit::Role;
@@ -7316,21 +7317,21 @@ fn every_channel_type_has_a_row_a_color_and_a_swatch() {
         assert!(colored > 10, "{kind:?}: {colored} pixels of {color:?}");
     }
 
-    // The Channel Types window lists the recording's types first, then every other type
-    // kymo knows under Other Types, folded until clicked; each part alphabetically, each
-    // type with its swatch.
+    // The Channel Types window lists the recording's types first, in the sidebar's order,
+    // then every other type kymo knows under Other Types, folded until expanded,
+    // alphabetically; each type with its swatch.
     open_channel_types(&mut harness);
     assert!(harness.query_by_label("Color of Bio").is_none());
-    harness.get_by_label("Other Types").click();
+    harness.get_by_label("Expand Other Types").click();
     harness.run_steps(4);
+    harness.get_by_label("Collapse Other Types");
     let top = |name: &str| {
         harness
             .get_by_label(&format!("Color of {name}"))
             .rect()
             .top()
     };
-    let mut first: Vec<&str> = present.to_vec();
-    first.sort_by_key(|n| n.to_lowercase());
+    let first: Vec<&str> = present.to_vec();
     let mut others: Vec<&str> = kymo_core::KNOWN_KINDS
         .iter()
         .map(|k| k.name)
@@ -8270,7 +8271,8 @@ fn paper_scale_off_fits_a_recording_opened_with_it() {
 }
 
 /// A recording opens with Paper Scale at the standards, not fitted: EEG at 7 µV/mm and
-/// 30 mm/s. The Channel Types window sets a type's sensitivity as typed, in its unit.
+/// 30 mm/s. The Channel Types window sets a type's sensitivity as typed, in its unit, or
+/// stepped through the series with the arrow keys.
 #[test]
 fn paper_scale_per_type() {
     use egui::accesskit::Role;
@@ -8326,6 +8328,38 @@ fn paper_scale_per_type() {
     assert_eq!(sensitivity(&harness), Some(5e-7));
     type_in(&mut harness, "nonsense");
     assert_eq!(sensitivity(&harness), Some(5e-7));
+    type_in(&mut harness, "");
+    assert_eq!(sensitivity(&harness), Some(7e-6));
+
+    // Stepped with the arrow keys, at once: 7 → 10 → 7 → 5 µV/mm, the field following.
+    harness
+        .get_by_role_and_label(Role::TextInput, field)
+        .focus();
+    harness.run_steps(2);
+    let near = |h: &Harness<'_, KymoApp>, value: f64| {
+        let s = sensitivity(h).unwrap();
+        assert!((s - value).abs() < 1e-15, "{s}");
+        assert!((shown(h) - value).abs() < 1e-15, "{}", shown(h));
+    };
+    press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+    harness.run_steps(2);
+    near(&harness, 1e-5);
+    for _ in 0..2 {
+        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
+        harness.run_steps(2);
+    }
+    near(&harness, 5e-6);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("5")
+    );
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    harness.run_steps(2);
+    near(&harness, 5e-6);
     type_in(&mut harness, "");
     assert_eq!(sensitivity(&harness), Some(7e-6));
     assert!(!harness.state().settings().types.changed(&eeg));
@@ -8962,7 +8996,7 @@ fn the_channel_types_window_lists_filters_and_forgets() {
     assert!(custom(&harness, "Joystick"));
     // The other types folded.
     assert!(harness.query_by_label("Color of Temperature").is_none());
-    harness.get_by_label("Other Types").click();
+    harness.get_by_label("Expand Other Types").click();
     harness.run_steps(4);
     assert!(!custom(&harness, "Temperature"));
     assert!(harness.query_by_label("Reset Temperature").is_none());
