@@ -625,9 +625,13 @@ fn legend_list(
 }
 
 /// The background of every other row of a list, the row in `rect` and half the gaps beside
-/// it.
+/// it: on whole pixels, as egui draws the controls in the row, and as far above as below
+/// it, so that they stay centered at any scale.
 pub(crate) fn stripe(ui: &Ui, rect: egui::Rect) {
-    let stripe = rect.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+    use egui::emath::GuiRounding;
+    let ppp = ui.pixels_per_point();
+    let half_gap = (ui.spacing().item_spacing.y / 2.0 * ppp).round() / ppp;
+    let stripe = rect.round_to_pixels(ppp).expand2(vec2(0.0, half_gap));
     ui.painter()
         .rect_filled(stripe, 0.0, ui.visuals().faint_bg_color);
 }

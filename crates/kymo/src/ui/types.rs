@@ -804,9 +804,12 @@ const CHEVRON_ROOM: f32 = 10.0 + LIST_GAP;
 
 /// A row of the window: the table's width and a row high, striped as the sidebar's rows
 /// are (every other one, from the second, by `index`), laid out left to right with the
-/// columns' gaps.
+/// columns' gaps. On whole pixels, as egui draws its controls, so that they are centered
+/// in the row at any scale.
 fn table_row(ui: &mut Ui, columns: &Columns, index: usize, add: impl FnOnce(&mut Ui)) {
+    use egui::emath::GuiRounding;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(columns.total(), columns.row), Sense::hover());
+    let rect = rect.round_to_pixels(ui.pixels_per_point());
     if index % 2 == 1 {
         stripe(ui, rect);
     }
@@ -821,12 +824,12 @@ fn table_row(ui: &mut Ui, columns: &Columns, index: usize, add: impl FnOnce(&mut
 
 /// A cell `width` wide and `height` high, its contents aligned so.
 fn fixed(ui: &mut Ui, (width, height): (f32, f32), align: Align, add: impl FnOnce(&mut Ui)) {
-    // Centered as a column across the cell: a row's main alignment only applies when it
-    // justifies.
-    let layout = if align == Align::Center {
-        Layout::top_down(Align::Center)
-    } else {
-        Layout::left_to_right(Align::Center).with_main_align(align)
+    // A row's main alignment only applies when it justifies: centered as a column across
+    // the cell, at its end from right to left.
+    let layout = match align {
+        Align::Min => Layout::left_to_right(Align::Center),
+        Align::Center => Layout::top_down(Align::Center),
+        Align::Max => Layout::right_to_left(Align::Center),
     };
     ui.allocate_ui_with_layout(Vec2::new(width, height), layout, |ui| {
         ui.set_min_width(width);
@@ -924,7 +927,8 @@ fn type_row(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, columns: 
         });
     }
     let known = kind.known().is_some();
-    fixed(ui, (columns.button, columns.row), Align::Min, |ui| {
+    // At the row's end, so that Reset and Forget line up there.
+    fixed(ui, (columns.button, columns.row), Align::Max, |ui| {
         if known && types.changed(kind) {
             let reset = ui.add(PushButton::new("Reset"));
             label_for(ui, &reset, format!("Reset {name}"));
