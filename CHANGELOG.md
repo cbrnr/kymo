@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-18
+## [0.6.0] · 2026-12-18
 ### ✨ Added
 - Add View → Paper Scale to show amplitudes per millimeter and time as a paper speed, with standards per channel type and a screen calibration in Settings ([#94](https://github.com/cbrnr/kymo/pull/94) by [Clemens Brunner](https://github.com/cbrnr)).
 
