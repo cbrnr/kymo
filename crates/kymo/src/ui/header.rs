@@ -625,9 +625,13 @@ fn legend_list(
 }
 
 /// The background of every other row of a list, the row in `rect` and half the gaps beside
-/// it.
-fn stripe(ui: &Ui, rect: egui::Rect) {
-    let stripe = rect.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+/// it: on whole pixels, as egui draws the controls in the row, and as far above as below
+/// it, so that they stay centered at any scale.
+pub(crate) fn stripe(ui: &Ui, rect: egui::Rect) {
+    use egui::emath::GuiRounding;
+    let ppp = ui.pixels_per_point();
+    let half_gap = (ui.spacing().item_spacing.y / 2.0 * ppp).round() / ppp;
+    let stripe = rect.round_to_pixels(ppp).expand2(vec2(0.0, half_gap));
     ui.painter()
         .rect_filled(stripe, 0.0, ui.visuals().faint_bg_color);
 }
@@ -771,7 +775,7 @@ const LIST_MIN_NAME_EMS: f32 = 6.0;
 const LIST_MIN_UNIT_EMS: f32 = 4.0;
 
 /// Gap between the channel list's columns, in points.
-const LIST_GAP: f32 = 8.0;
+pub(crate) const LIST_GAP: f32 = 8.0;
 
 /// Width of a stream row's disclosure chevron, in points.
 const CHEVRON_WIDTH: f32 = 10.0;
@@ -1830,14 +1834,14 @@ fn stream_row(
 }
 
 /// The size of a type's swatch in the channel list, as the legend's descriptions' are.
-fn swatch_size(ui: &Ui) -> egui::Vec2 {
+pub(crate) fn swatch_size(ui: &Ui) -> egui::Vec2 {
     let side = ui.text_style_height(&TextStyle::Body) * 0.7;
     vec2(side, side)
 }
 
 /// A fold's disclosure chevron in a row `height` high, pointing down while `open`, named
 /// "Collapse {name}" or "Expand {name}" for screen readers.
-fn disclosure(ui: &mut Ui, open: bool, name: &str, height: f32) -> Response {
+pub(crate) fn disclosure(ui: &mut Ui, open: bool, name: &str, height: f32) -> Response {
     let (rect, arrow) = ui.allocate_exact_size(vec2(CHEVRON_WIDTH, height), Sense::click());
     let color = if arrow.hovered() {
         ui.visuals().strong_text_color()
