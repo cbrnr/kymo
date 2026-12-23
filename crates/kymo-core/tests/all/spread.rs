@@ -4,9 +4,10 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use kymo_core::pyramid::{Pyramid, PyramidBuilder, Spread};
-use kymo_core::testing::{brute_minmax, opened};
-use kymo_core::tile::{LEVEL1_BUCKET, Level, max_level};
+use kymo_core::filter::{Band, Filter, Filtering};
+use kymo_core::pyramid::{FilteredBuilder, Pyramid, PyramidBuilder, Spread};
+use kymo_core::testing::{MemData, brute_minmax, opened};
+use kymo_core::tile::{LEVEL1_BUCKET, Level, MAX_FILTERED_LEVEL, SignalVersion, max_level};
 use kymo_core::{
     Channel, ChannelId, Grid, GridId, Piece, Recording, SampleType, TimeTable, Timebase,
 };
@@ -182,6 +183,77 @@ proptest! {
         let got = spread.columns(duration, width);
         let want = brute_columns(&rec, bucket_len, duration, width);
         prop_assert!(same(&got, &want), "got {:?}\nwant {:?}", got, want);
+    }
+}
+
+/// The spread of a filtered signal is that of a recording holding its filtered values, for
+/// the filtered channels alone: short grids filtered as it is read, and longer ones from
+/// their pyramid, over two channel blocks.
+#[test]
+fn a_filtered_spread_is_of_the_filtered_values() {
+    let version = SignalVersion(3);
+    for (n, len) in [(3, 700), (34, 9_000), (2, 60_000), (34, 200_000)] {
+        let times = Times::Regular { start: 0.5 };
+        let shape = || (len, vec![0..len]);
+        let rec = recording(SampleType::I16, n, shape(), &times, 5, false);
+        let grid = rec.grid(GridId(0));
+        // Every third channel stays as recorded.
+        let band = Band::new(Some(1.0), Some(20.0)).unwrap();
+        let filters = |c: ChannelId| (c.0 % 3 != 1).then_some(band);
+        let filtering = Arc::new(Filtering::new(&rec, filters));
+        let filter = Filter::new(band, grid.rate()).unwrap();
+        let wanted: Vec<ChannelId> = (0..n as u32)
+            .map(ChannelId)
+            .filter(|&c| filters(c).is_some())
+            .collect();
+        let rows: Vec<Vec<f32>> = wanted
+            .iter()
+            .map(|&c| {
+                let samples: Vec<[f64; 1]> = (0..len)
+                    .map(|i| {
+                        let (lo, _) = brute_minmax(&rec, c, i..i + 1).unwrap().unwrap();
+                        [lo]
+                    })
+                    .collect();
+                let out = filter.apply(len, 0..len, &samples);
+                out.into_iter().map(|[x]| x as f32).collect()
+            })
+            .collect();
+        let channels = (0..wanted.len())
+            .map(|i| Channel::new(format!("f{i}"), GridId(0)))
+            .collect();
+        let ids = (0..wanted.len() as u32).map(ChannelId).collect();
+        let base = timebase(&times, len);
+        let holding = Grid::new(base, len, vec![0..len], SampleType::F32, ids).unwrap();
+        let data = MemData::F32(rows);
+        let holding = Recording::new(opened(channels, vec![holding], vec![data]))
+            .unwrap()
+            .0;
+
+        let read = |pyramid: Option<&Pyramid>| {
+            Spread::read_filtered(&rec, &filtering, version, GridId(0), pyramid).unwrap()
+        };
+        let long = max_level(len) > MAX_FILTERED_LEVEL;
+        let pyramid = long.then(|| {
+            let id = GridId(0);
+            let builder = FilteredBuilder::new(&rec, id, Arc::clone(&filtering), version).unwrap();
+            assert_eq!(read(Some(&builder.pyramid())), None, "not built yet");
+            builder.finish().unwrap()
+        });
+        let spread = read(pyramid.as_ref()).unwrap();
+        assert_eq!(spread.channels(), wanted);
+        let bucket_len = match max_level(len) {
+            Level::RAW => LEVEL1_BUCKET,
+            top => top.bucket_len(),
+        };
+        let got = spread.columns(rec.duration(), 300);
+        let want = brute_columns(&holding, bucket_len, rec.duration(), 300);
+        let largest = want.iter().copied().fold(0.0, f32::max);
+        assert_eq!(got.len(), want.len());
+        for (a, b) in got.iter().zip(&want) {
+            let same = (a - b).abs() <= 1e-4 * largest || a.is_nan() && b.is_nan();
+            assert!(same, "{n} channels of {len}: {a} {b}");
+        }
     }
 }
 

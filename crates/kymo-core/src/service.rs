@@ -494,6 +494,18 @@ impl TileService {
         self.shared.pyramids.get(grid.0 as usize)
     }
 
+    /// The pyramids of the filtered signal `version` by grid, `None` for a grid without one
+    /// (none of its channels is filtered, or it is too short to need any); `None` unless its
+    /// overview (see [`build_overview`](Self::build_overview)) is complete.
+    pub fn filtered_pyramids(&self, version: SignalVersion) -> Option<Vec<Option<Pyramid>>> {
+        let filtered = lock(&self.shared.overview).current.clone()?;
+        if filtered.version != version || !lock(&filtered.end).complete {
+            return None;
+        }
+        let pyramids = filtered.pyramids.iter().zip(&filtered.needed);
+        Some(pyramids.map(|(p, n)| n.then(|| p.clone())).collect())
+    }
+
     pub fn progress(&self) -> BuildProgress {
         let shared = &*self.shared;
         let build = lock(&shared.build);

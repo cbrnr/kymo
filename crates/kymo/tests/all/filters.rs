@@ -25,11 +25,13 @@ use kymo::settings::{OFF, Settings};
 use kymo::signal::{Picture, Signal};
 use kymo::types::TypeSettings;
 use kymo::ui::gpu::Gpu;
+use kymo::ui::minimap;
 use kymo::view::ViewState;
 use kymo::viewer::{OVERVIEW_WAIT, SWITCH_WAIT};
 use kymo_core::filter::{Band, Filter, Filtering};
+use kymo_core::pyramid::{FilteredBuilder, Spread};
 use kymo_core::tile::{Level, SignalVersion, TileCache, TileData, View, compute_filtered};
-use kymo_core::tile::{query, tiles_for_view};
+use kymo_core::tile::{MAX_FILTERED_LEVEL, max_level, query, tiles_for_view};
 use kymo_core::{ChannelId, ChannelKind, Recording, SampleType};
 use kymo_testgen::{ChannelSpec, Format, Spec, TempDir, TempFile};
 use proptest::prelude::*;
@@ -727,4 +729,147 @@ fn recorded_tiles_are_asked_for_while_the_overview_builds() {
     assert_eq!(behind, recorded);
     assert!(asked(true, 50).0.is_empty());
     assert!(asked(false, 4000).0.is_empty());
+}
+
+/// Shows the minimap and waits for its rows.
+fn with_minimap(harness: &mut Harness<'_, KymoApp>) {
+    let mut settings = harness.state().settings().clone();
+    (settings.minimap, settings.minimap_signals) = (true, true);
+    harness.state_mut().set_settings(settings);
+    let grids = viewer(harness).document().recording.grids().len();
+    step_until(harness, "the minimap's rows", |app| {
+        app.viewer().unwrap().minimap().spreads_read() == grids
+    });
+    harness.run_steps(2);
+}
+
+/// What the minimap shows of a channel.
+fn row(harness: &Harness<'_, KymoApp>, id: ChannelId) -> Vec<f32> {
+    viewer(harness).minimap().levels(id).unwrap().to_vec()
+}
+
+/// What it should show of a channel of the first grid, filtered as `filters` say.
+fn filtered_row(harness: &Harness<'_, KymoApp>, filters: &TypeFilters, id: ChannelId) -> Vec<f32> {
+    let rec = &viewer(harness).document().recording;
+    let width = row(harness, id).len() as u32;
+    let kind = &rec.channel(id).kind;
+    let bands = |c| (c == id).then(|| filters.band(kind));
+    let filtering = Arc::new(Filtering::new(rec, bands));
+    let (grid, version) = (kymo_core::GridId(0), SignalVersion(1));
+    let long = max_level(rec.grid(grid).len()) > MAX_FILTERED_LEVEL;
+    let pyramid = long.then(|| {
+        let builder = FilteredBuilder::new(rec, grid, Arc::clone(&filtering), version);
+        builder.unwrap().finish().unwrap()
+    });
+    let spread = Spread::read_filtered(rec, &filtering, version, grid, pyramid.as_ref());
+    minimap::levels(&spread.unwrap().unwrap().columns(rec.duration(), width))
+}
+
+/// The minimap's rows show the filtered signal once its overview is there, all at once. The
+/// ones before stay until then where only the cutoffs change, but not while filters were
+/// off; off, the recorded ones are back at once.
+#[test]
+fn the_minimap_follows_the_filters() {
+    let file = long_eeg();
+    let mut harness = zoomed_out(&file, None);
+    with_minimap(&mut harness);
+    let ids = [ChannelId(0), ChannelId(1)];
+    let rows = |h: &Harness<'_, KymoApp>| ids.map(|id| row(h, id));
+    let shown = |h: &Harness<'_, KymoApp>| viewer(h).minimap().filtered();
+    let wanted = |h: &Harness<'_, KymoApp>| viewer(h).view().signal().version();
+    let recorded = rows(&harness);
+    let mut slow = eeg();
+    slow.set(&ChannelKind::EEG, band(None, Some(2.0)));
+
+    // Steps until the rows are filtered as set, checking that they are `before` until then.
+    let follow = |h: &mut Harness<'_, KymoApp>, before: &[Vec<f32>; 2]| {
+        let mut waited = 0;
+        loop {
+            h.step();
+            if shown(h) == Some(wanted(h)) {
+                break;
+            }
+            assert_eq!(rows(h), *before);
+            waited += 1;
+            assert!(waited < 20_000);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(waited > 0);
+        rows(h)
+    };
+    set(&mut harness, Some(eeg()));
+    let fast = follow(&mut harness, &recorded);
+    assert_eq!(fast, ids.map(|id| filtered_row(&harness, &eeg(), id)));
+    assert!(fast != recorded);
+
+    set(&mut harness, Some(slow.clone()));
+    let slowed = follow(&mut harness, &fast);
+    assert_eq!(slowed, ids.map(|id| filtered_row(&harness, &slow, id)));
+    assert!(slowed != fast && slowed != recorded);
+
+    set(&mut harness, None);
+    harness.step();
+    assert_eq!((shown(&harness), rows(&harness)), (None, recorded.clone()));
+    // The same again is still there; other cutoffs start from the recorded rows.
+    set(&mut harness, Some(slow));
+    harness.step();
+    assert_eq!(rows(&harness), slowed);
+    set(&mut harness, None);
+    harness.step();
+    set(&mut harness, Some(eeg()));
+    assert_eq!(follow(&mut harness, &recorded), fast);
+
+    // However the filters change while rows are read, the ones set last show in the end.
+    let mut other = eeg();
+    for high in 2..8 {
+        other.set(&ChannelKind::EEG, band(Some(f64::from(high)), None));
+        set(&mut harness, Some(other.clone()));
+        step_until(&mut harness, "the overview", |app| {
+            app.viewer().unwrap().settled()
+        });
+        set(&mut harness, None);
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+        assert_eq!(rows(&harness), recorded);
+        set(&mut harness, Some(other.clone()));
+        step_until(&mut harness, "the filtered rows", |app| {
+            let viewer = app.viewer().unwrap();
+            viewer.minimap().filtered() == Some(viewer.view().signal().version())
+        });
+    }
+    set(&mut harness, Some(eeg()));
+    let before = rows(&harness);
+    follow(&mut harness, &before);
+
+    // At another width too.
+    harness.set_size(SIZE + eframe::egui::vec2(150.0, 0.0));
+    let before = fast[0].len();
+    step_until(&mut harness, "the new width", |app| {
+        let minimap = app.viewer().unwrap().minimap();
+        minimap.levels(ids[0]).unwrap().len() != before
+    });
+    assert_eq!(
+        rows(&harness),
+        ids.map(|id| filtered_row(&harness, &eeg(), id))
+    );
+}
+
+/// In a recording too short for a filtered overview, the filtered types' rows change too, and
+/// only theirs.
+#[test]
+fn a_short_recordings_minimap_is_filtered() {
+    let file = typed_preset();
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    with_minimap(&mut harness);
+    let [eeg_id, eog_id] = ["A1", "EOG L"].map(|name| channel_named(&harness, name));
+    let before = [eeg_id, eog_id].map(|id| row(&harness, id));
+    set(&mut harness, Some(eeg()));
+    step_until(&mut harness, "the filtered rows", |app| {
+        app.viewer().unwrap().minimap().filtered().is_some()
+    });
+    let want = filtered_row(&harness, &eeg(), eeg_id);
+    assert_eq!(row(&harness, eeg_id), want);
+    assert!(want != before[0]);
+    assert_eq!(row(&harness, eog_id), before[1]);
 }
