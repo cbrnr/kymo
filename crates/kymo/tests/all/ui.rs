@@ -4027,6 +4027,41 @@ fn stim_annotations_come_with_the_sidecar() {
     drop(harness);
 }
 
+/// A recording opens although its overview can't be cached; a notice says so, once.
+#[test]
+fn a_recording_opens_without_a_usable_disk_cache() {
+    let file = TempFile::preset("bdf+c-small");
+    let dir = TempDir::new();
+    // No directory can be created where a file is.
+    let blocked = dir.path().join("file");
+    std::fs::write(&blocked, "").unwrap();
+    let path = file.path().to_owned();
+    let mut harness = builder().with_size(SIZE).build_eframe(move |cc| {
+        KymoApp::new(
+            &cc.egui_ctx,
+            Gpu::none("no GPU in this test"),
+            Options {
+                sidecar_dir: Some(blocked),
+                ..options()
+            },
+            Some(path),
+        )
+    });
+    ready(&mut harness);
+    let (title, text) = harness.state().notice().unwrap();
+    assert_eq!(title, "Could Not Use the Disk Cache");
+    assert!(text.contains("kept in memory"), "{text}");
+    harness.get_by_label("OK").click();
+    harness.run_steps(2);
+    assert!(harness.state().notice().is_none());
+
+    let ctx = harness.ctx.clone();
+    harness.state_mut().open(&ctx, file.path().to_owned());
+    assert!(harness.state().viewer().is_none());
+    ready(&mut harness);
+    assert!(harness.state().notice().is_none());
+}
+
 #[test]
 fn the_sidebar_hides_and_shows() {
     let file = TempFile::preset("bdf+c-small");

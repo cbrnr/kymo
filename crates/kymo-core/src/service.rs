@@ -28,10 +28,11 @@ use crate::{ChannelId, GridId, Recording, TileError, lock};
 #[derive(Clone, Debug)]
 pub enum PyramidStore {
     /// A sidecar file in `dir`, found by the recording's source files and reused when
-    /// complete (see [`Sidecar`]).
+    /// complete (see [`Sidecar`]); in memory if there can't be one (see
+    /// [`TileService::sidecar_error`]).
     Sidecar { dir: PathBuf },
-    /// In memory, about a twelfth of the recording's samples: with the disk cache off or
-    /// without a cache directory, and for tests and recordings without a file.
+    /// In memory, about a twelfth of the recording's samples: with the disk cache off,
+    /// without a cache directory or one that can't be written, and for tests and recordings without a file.
     Memory,
 }
 
@@ -76,8 +77,6 @@ impl ServiceOptions {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ServiceError {
-    #[error(transparent)]
-    Sidecar(#[from] SidecarError),
     #[error("cannot start a thread: {0}")]
     Thread(#[source] io::Error),
 }
@@ -138,6 +137,8 @@ struct Shared {
     /// One per grid.
     pyramids: Vec<Pyramid>,
     sidecar: Option<Sidecar>,
+    /// Why there is no sidecar, if one was asked for.
+    sidecar_error: Option<SidecarError>,
     queue: Mutex<Queue>,
     /// Signalled when keys are queued, the build progresses, or the service stops.
     work: Condvar,
@@ -180,19 +181,25 @@ impl TileService {
     /// Starts the workers and the pyramid build for `recording`. `notify` runs on a worker
     /// or build thread after each tile is cached or fails, and after each build step; a
     /// viewer passes its repaint request.
+    ///
+    /// If the sidecar asked for can't be opened or created (a full disk, a directory that
+    /// can't be written), the pyramids are kept in memory: the recording is still usable.
     pub fn new(
         recording: Arc<Recording>,
         options: ServiceOptions,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Result<TileService, ServiceError> {
         let grids = (0..recording.grids().len()).map(|g| GridId(g as u32));
-        let (sidecar, pyramids, storages) = match &options.pyramids {
-            PyramidStore::Sidecar { dir } => {
-                let sidecar = Sidecar::open_or_create(dir, &recording)?;
-                let pyramids = grids.filter_map(|g| sidecar.pyramid(g)).collect::<Vec<_>>();
-                (Some(sidecar), pyramids, None)
-            }
-            PyramidStore::Memory => {
+        let (sidecar, sidecar_error) = match &options.pyramids {
+            PyramidStore::Sidecar { dir } => match Sidecar::open_or_create(dir, &recording) {
+                Ok(sidecar) => (Some(sidecar), None),
+                Err(error) => (None, Some(error)),
+            },
+            PyramidStore::Memory => (None, None),
+        };
+        let (pyramids, storages) = match &sidecar {
+            Some(sidecar) => (grids.filter_map(|g| sidecar.pyramid(g)).collect(), None),
+            None => {
                 let mut pyramids = Vec::new();
                 let mut storages = Vec::new();
                 for g in grids {
@@ -201,7 +208,7 @@ impl TileService {
                     pyramids.push(Pyramid::new(g, grid, Arc::clone(&storage)));
                     storages.push(storage);
                 }
-                (None, pyramids, Some(storages))
+                (pyramids, Some(storages))
             }
         };
         // A complete sidecar has nothing left to build: complete from the start, not once
@@ -212,6 +219,7 @@ impl TileService {
             recording,
             pyramids,
             sidecar,
+            sidecar_error,
             queue: Mutex::new(Queue {
                 build_ended: built,
                 ..Queue::default()
@@ -348,6 +356,11 @@ impl TileService {
     /// The sidecar's file, if the pyramids live in one: a temporary name while it builds.
     pub fn sidecar_path(&self) -> Option<std::path::PathBuf> {
         self.shared.sidecar.as_ref().map(Sidecar::path)
+    }
+
+    /// Why the pyramids are in memory although a sidecar was asked for.
+    pub fn sidecar_error(&self) -> Option<&SidecarError> {
+        self.shared.sidecar_error.as_ref()
     }
 
     /// The pyramid of `grid`, readable while it builds.
