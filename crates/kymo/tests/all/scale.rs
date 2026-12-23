@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use crate::common::{Fixture, Rng, channel, f32_rows, grid, i16_rows, walk};
 use kymo::action::Action;
 use kymo::row_values::edge;
-use kymo::scale::{PERCENTILE, fit, window_edges};
+use kymo::scale::{PERCENTILE, STIM_HEADROOM, fit, window_edges};
 use kymo::types::{TypeSettings, start};
 use kymo::view::{SCALE_STEP, ScaleGroup, UnitKey, ViewState};
 use kymo_core::tile::{Level, query, samples_in, tiles_for_view};
@@ -105,16 +105,16 @@ fn quantile(mut values: Vec<f64>, q: f64) -> Option<f64> {
     Some(values[rank])
 }
 
-/// The scale from the samples: per good, non-stim channel on screen, what its level draws
+/// The scale from the samples: per good channel on screen, what its level draws
 /// in the window (samples, or the extremes of each bucket with a present sample), gathered
 /// into the pixel columns they start in; its center (the median of the columns'
 /// midpoints), and each column's farther end from it; per scale group, the [`PERCENTILE`]
-/// of all of them, flat channels left out.
+/// of all of them, flat channels left out. For a stim channel, its largest code with room.
 fn brute(fx: &Fixture, view: &ViewState, width: u32) -> HashMap<ScaleGroup, f64> {
     let tiles = view.tile_view(width);
     let mut deviations: HashMap<ScaleGroup, Vec<f64>> = HashMap::new();
     for &id in view.visible_channels() {
-        if view.is_bad(id) || view.kind_of(id).is_stim() {
+        if view.is_bad(id) {
             continue;
         }
         let grid = fx.grid_of(id);
@@ -141,6 +141,12 @@ fn brute(fx: &Fixture, view: &ViewState, width: u32) -> HashMap<ScaleGroup, f64>
                 })
                 .collect()
         };
+        if view.kind_of(id).is_stim() {
+            let codes = items.iter().flat_map(|&(_, lo, hi)| [lo.abs(), hi.abs()]);
+            let largest = codes.fold(0.0, f64::max);
+            deviations.insert(view.scale_group(id), vec![largest * STIM_HEADROOM]);
+            continue;
+        }
         let time = &tiles.time;
         let mut columns = std::collections::BTreeMap::<i64, (f64, f64)>::new();
         for (first, lo, hi) in items {
@@ -394,12 +400,49 @@ fn the_scale_follows_the_amplitude_not_an_artifact() {
         assert!((19e-6..=21e-6).contains(&eeg), "{width} px: EEG {eeg}");
         let eog = amplitude(&fitted, ChannelKind::EOG).unwrap();
         assert!((0.57e-3..=0.63e-3).contains(&eog), "{width} px: EOG {eog}");
-        // Flat channels say nothing: EMG follows its live channel, and misc and stim keep
-        // their scale.
+        // Flat channels say nothing: EMG follows its live channel, and misc keeps its
+        // scale.
         let emg = amplitude(&fitted, ChannelKind::EMG).unwrap();
         assert!((97e-6..=103e-6).contains(&emg), "{width} px: EMG {emg}");
         assert_eq!(amplitude(&fitted, ChannelKind::MISC), None);
-        assert_eq!(amplitude(&fitted, ChannelKind::STIM), None);
+        // The stim channel's code 1, on for 5 ms a second, isn't an artifact.
+        let stim = fitted[&ScaleGroup::Channel(ChannelId(7))];
+        assert_eq!(stim, STIM_HEADROOM, "{width} px");
+    }
+}
+
+/// Each stim channel is fitted to its own largest code in the window, however short; one
+/// with only code 0 there keeps its scale.
+#[test]
+fn stim_channels_fit_their_largest_code_in_the_window() {
+    let codes = |pulses: &[(usize, f64)]| {
+        let mut row = vec![0.0; 30_000];
+        for &(at, code) in pulses {
+            row[at..at + 5].fill(code);
+        }
+        row
+    };
+    let rows = vec![
+        codes(&[(1000, 1.0), (2000, 31.0), (25_000, 254.0)]),
+        codes(&[(1000, 5.0)]),
+        codes(&[(25_000, 3.0)]),
+    ];
+    let channels = (0..3)
+        .map(|i| {
+            let ch = channel(&format!("STI{i}"), 0, 1.0, 0.0);
+            typed(ch, ChannelKind::STIM, "", None)
+        })
+        .collect();
+    let fx = Fixture::new(
+        channels,
+        vec![grid(1000.0, 30_000, vec![0..30_000], SampleType::I16, 0..3)],
+        vec![i16_rows(rows)],
+    );
+    let view = ViewState::with_default_span(&fx.recording, 20.0);
+    for width in [1000, 100] {
+        let want = [(0, 31.0), (1, 5.0)]
+            .map(|(c, code)| (ScaleGroup::Channel(ChannelId(c)), code * STIM_HEADROOM));
+        assert_eq!(fitted(&fx, &view, width), HashMap::from(want), "{width} px");
     }
 }
 

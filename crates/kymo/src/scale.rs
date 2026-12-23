@@ -10,6 +10,10 @@
 //! good channels on screen: as ±amplitude spans a row, that much of what they draw stays
 //! in their rows, and a single artifact doesn't shrink the rest. Working per column keeps
 //! the cost to the screen's rows times its width, however many samples a column holds.
+//!
+//! A stim channel's codes are fitted differently: its row stays centered on 0 and clips the
+//! trace, and its pulses may be too rare for the percentile. Its amplitude is the largest
+//! code drawn, with some room ([`STIM_HEADROOM`]).
 
 use std::collections::HashMap;
 
@@ -22,9 +26,13 @@ use crate::view::{ScaleGroup, ViewState};
 /// The share of a type's deviations that stays within the rows.
 pub const PERCENTILE: f64 = 0.99;
 
+/// A stim channel's amplitude over its largest code, which so stays clear of the edge its
+/// row clips the trace at.
+pub const STIM_HEADROOM: f64 = 1.1;
+
 /// Per scale group with a good, non-flat channel on screen, the amplitude per channel
 /// spacing (SI units) that fits what `query` draws of the window of `view` in a trace area
-/// `width_px` pixels wide; none for stim channels, whose codes keep their scale.
+/// `width_px` pixels wide; none for stim channels with only code 0 there.
 pub fn fit(
     recording: &Recording,
     view: &ViewState,
@@ -34,7 +42,7 @@ pub fn fit(
     let wanted: HashMap<ChannelId, ScaleGroup> = view
         .visible_channels()
         .iter()
-        .filter(|&&c| !view.is_bad(c) && !view.kind_of(c).is_stim())
+        .filter(|&&c| !view.is_bad(c))
         .map(|&c| (c, view.scale_group(c)))
         .collect();
     let time = view.time();
@@ -60,6 +68,14 @@ pub fn fit(
     let mut deviations: HashMap<ScaleGroup, Vec<f64>> = HashMap::new();
     for (channel, mut items) in drawn {
         items.retain(|&(lo, hi)| lo <= hi);
+        if view.kind_of(channel).is_stim() {
+            let largest = items
+                .iter()
+                .fold(0.0, |max: f64, (lo, hi)| max.max(lo.abs()).max(hi.abs()));
+            // On its own in its group, as stim channels never share an amplitude.
+            deviations.insert(wanted[&channel].clone(), vec![largest * STIM_HEADROOM]);
+            continue;
+        }
         let mut midpoints: Vec<f64> = items.iter().map(|&(lo, hi)| (lo + hi) / 2.0).collect();
         let Some(center) = quantile(&mut midpoints, 0.5) else {
             continue;

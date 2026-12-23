@@ -620,12 +620,12 @@ fn per_type_defaults() {
         assert!(!types.remove_drift(&kind), "{kind:?}");
         assert!(types.own_scale(&kind), "{kind:?}");
     }
-    assert!(!types.remove_drift(&ChannelKind::STIM) && !types.own_scale(&ChannelKind::STIM));
-    // Ticked, stim stays as it is.
+    assert!(!types.remove_drift(&ChannelKind::STIM) && types.own_scale(&ChannelKind::STIM));
+    // Whatever is set, stim stays as it is.
     let mut ticked = TypeSettings::default();
     ticked.set_remove_drift(&ChannelKind::STIM, true);
-    ticked.set_own_scale(&ChannelKind::STIM, true);
-    assert!(!ticked.remove_drift(&ChannelKind::STIM) && !ticked.own_scale(&ChannelKind::STIM));
+    ticked.set_own_scale(&ChannelKind::STIM, false);
+    assert!(!ticked.remove_drift(&ChannelKind::STIM) && ticked.own_scale(&ChannelKind::STIM));
 }
 
 /// Settings per type kept before types were names, a key per setting and type by MNE's

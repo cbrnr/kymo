@@ -36,7 +36,8 @@ pub struct Start {
 /// the whole recording, so they stay put while the window moves and keep their shape across
 /// the recording (flow, pressure, temperature, oxygen saturation, eye position), and are
 /// scaled per channel, as their channels measure different things. Stim channels are never
-/// centered nor scaled per channel.
+/// centered and always scaled per channel, as one may hold single bits and another large
+/// combined codes.
 pub fn start(kind: &ChannelKind) -> Start {
     use Quantity::{FieldGradient, MagneticField, Voltage};
     let shared = |amplitude, quantity| Start {
@@ -65,7 +66,7 @@ pub fn start(kind: &ChannelKind) -> Start {
             amplitude: 1.0,
             quantity: None,
             remove_drift: false,
-            own_scale: false,
+            own_scale: true,
         },
         "chpi" => level(1e-4, None),
         "hbo" | "hbr" => level(1e-5, None),
@@ -154,10 +155,10 @@ impl TypeSettings {
     }
 
     /// Whether each of `kind`'s channels is scaled on its own: as set, or as it starts;
-    /// never stim channels.
+    /// always stim channels.
     pub fn own_scale(&self, kind: &ChannelKind) -> bool {
-        !kind.is_stim()
-            && self
+        kind.is_stim()
+            || self
                 .get(kind)
                 .and_then(|s| s.own_scale)
                 .unwrap_or_else(|| start(kind).own_scale)

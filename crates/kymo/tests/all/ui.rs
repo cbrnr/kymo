@@ -4637,8 +4637,8 @@ fn auto_scale_fits_the_window_from_the_menu_and_keys() {
             "{kind:?}: {amplitude}"
         );
     }
-    // Stim keeps its scale, and so do types without channels.
-    for kind in [ChannelKind::STIM, ChannelKind::EMG, ChannelKind::MISC] {
+    // Types without channels keep their scale.
+    for kind in [ChannelKind::EMG, ChannelKind::MISC] {
         assert_eq!(
             fitted[kind_index(kind.clone())],
             defaults[kind_index(kind.clone())],
@@ -4664,6 +4664,40 @@ fn auto_scale_fits_the_window_from_the_menu_and_keys() {
     harness.run_steps(2);
     assert_eq!(amplitudes(&harness), fitted);
     assert!(enabled(&mut harness, "View", "Default Scale"));
+}
+
+/// Stim channels open at 1 per row, where every code shows; Auto Scale fits their largest
+/// code in the window, with Paper Scale too, and Default Scale goes back.
+#[test]
+fn auto_scale_fits_stim_channels_but_opening_does_not() {
+    let file = typed_preset();
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    let stim = |harness: &Harness<'_, KymoApp>| {
+        let view = viewer(harness).view();
+        let mut channels = view.visible_channels().iter();
+        let &status = channels.find(|&&c| view.kind_of(c).is_stim()).unwrap();
+        view.channel_amplitude(status)
+    };
+    set_animations(&mut harness, false);
+    assert_eq!(stim(&harness), 1.0);
+    for paper in [false, true] {
+        if paper {
+            choose(&mut harness, "View", "Paper Scale");
+            harness.run_steps(2);
+        }
+        harness.key_press_modifiers(command(), Key::R);
+        harness.run_steps(2);
+        step_until(&mut harness, "the fit", |app| {
+            app.viewer().unwrap().complete()
+        });
+        // Codes up to 255, without the status bits above them.
+        let fitted = stim(&harness);
+        assert!((2.0..=255.0 * 1.1 + 1e-9).contains(&fitted), "{fitted}");
+        harness.key_press_modifiers(command() | Modifiers::ALT, Key::Num0);
+        harness.run_steps(2);
+        assert_eq!(stim(&harness), 1.0);
+    }
 }
 
 /// A recording's traces appear fitted: none drawn before the fit on opening (no scale
