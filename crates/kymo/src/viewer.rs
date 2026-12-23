@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use kymo_core::filter::Band;
 use kymo_core::pyramid;
-use kymo_core::service::TileService;
+use kymo_core::service::{BuildProgress, TileService};
 use kymo_core::stim::EventOptions;
 use kymo_core::tile::{Query, View};
 use kymo_core::{AnnotationData, AnnotationId, ChannelId, ChannelKind, GridId, Origin};
@@ -828,6 +828,14 @@ impl Viewer {
         pyramid::pyramid_bytes(recording) + filtered
     }
 
+    /// The build of the overview of the filtered signal on screen; `None` while nothing is
+    /// filtered or its build hasn't been asked for.
+    pub fn filtering_progress(&self) -> Option<BuildProgress> {
+        let signal = self.view.signal();
+        let overview = self.service().overview().filter(|_| signal.is_filtered())?;
+        (overview.version == signal.version()).then_some(overview.progress)
+    }
+
     fn service(&self) -> &TileService {
         live(&self.service)
     }
@@ -1522,12 +1530,7 @@ impl Viewer {
             .join(" · ");
         // The overview's build while it runs, or why it stopped; nothing once it is done.
         // The filtered signal's overview is built after it.
-        let filtering = || {
-            let signal = self.view.signal();
-            let overview = service.overview().filter(|_| signal.is_filtered())?;
-            (overview.version == signal.version())
-                .then(|| status::filtering_text(&overview.progress))?
-        };
+        let filtering = || status::filtering_text(&self.filtering_progress()?);
         let right = status::build_text(&service.progress())
             .or_else(filtering)
             .unwrap_or_default();

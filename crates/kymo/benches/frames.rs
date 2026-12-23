@@ -3,7 +3,7 @@
 //! the keys and the trackpad do:
 //!
 //! ```text
-//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure]
+//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter HIGH LOW]
 //! ```
 //!
 //! The window (1280×800, vsync off, drawing continuously) opens FILE at the default view
@@ -27,7 +27,16 @@
 //! - **pinch out, pinch in:** pinches of 2^(1/16) around the middle of the traces until the
 //!   whole recording shows, and as many back.
 //!
-//! With `--measure`, first a measurement, which stays on screen for everything after:
+//! With `--filter HIGH LOW` (cutoffs in Hz, `-` for none), first the filters, set for every
+//! channel type but stim and on for everything after:
+//!
+//! - **filter:** [`FILTER_STEPS`] changes of the high-pass (or the low-pass, without one) by
+//!   1% each to the given one, the first turning the filters on, each until the filtered
+//!   view is complete. Then, without `--fresh`, the overview of the filtered signal is
+//!   waited for (not timed).
+//!
+//! With `--measure`, then a measurement, before the steps above, which stays on screen for
+//! everything after:
 //!
 //! - **measure:** with the whole recording shown (Fit, not timed), a ⇧-drag of
 //!   [`EDIT_FRAMES`] frames from the traces' left edge to near their right; then Default
@@ -41,9 +50,11 @@
 //! - **resize:** a drag of its end by [`EDIT_FRAMES`] points;
 //! - **undo:** [`UNDO_STEPS`] × Undo and Redo, alternating, so each changes the store.
 //!
-//! Without `--fresh` the sidecar in the user's cache directory is used, built first (and
-//! then the benchmark started again, so the build doesn't count towards peak memory); with
-//! `--fresh` the pyramid builds into an empty directory during the run, as on a first open.
+//! Without `--fresh` the sidecar in the user's cache directory (with `--filter`, also the
+//! filtered signal's) is used, built first (and then the benchmark started again, so the
+//! build doesn't count towards peak memory); with `--fresh` the pyramid builds into an empty
+//! directory during the run, as on a first open, and after it, with `--filter`, the filtered
+//! signal's.
 //! Traces are drawn Medium wide, as by default, or Thin with `--thin`, Thick with `--thick`.
 //! With `--minimap`, the minimap is shown below the traces throughout, with signals.
 
@@ -53,21 +64,29 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Ui, Vec2};
 use kymo::action::Action;
 use kymo::app::{KymoApp, Menus, Options};
+use kymo::filters::{self, Side, TypeFilters};
 use kymo::keymap::Platform;
-use kymo::settings::{Settings, TraceWidth};
+use kymo::settings::{Settings, TraceWidth, UNLIMITED};
 use kymo::ui::gpu::Gpu;
 use kymo::view::ViewState;
+use kymo_core::filter::{Band, Filtering};
 use kymo_core::pyramid::Sidecar;
+use kymo_core::tile::SignalVersion;
+use kymo_core::{GridId, Recording};
 
 /// How long a step may wait for a complete view.
 const STEP_LIMIT: Duration = Duration::from_secs(2);
 /// How long the first view may take to complete.
 const OPEN_LIMIT: Duration = Duration::from_secs(30);
+/// How long the overview of the filtered signal may take to open.
+const OVERVIEW_LIMIT: Duration = Duration::from_secs(30);
+const FILTER_STEPS: usize = 10;
 const PAN_STEPS: usize = 40;
 const GLIDE_FRAMES: usize = 300;
 const OVERSCROLL_CYCLES: usize = 4;
@@ -87,6 +106,14 @@ fn main() {
         .skip(1)
         .filter(|a| a != "--bench")
         .collect();
+    let mut rest = args.clone();
+    let filter = rest.iter().position(|a| a == "--filter").map(|at| {
+        let cutoffs: Vec<String> = rest.drain(at..rest.len().min(at + 3)).skip(1).collect();
+        band_of(&cutoffs).unwrap_or_else(|e| {
+            eprintln!("--filter: {e}");
+            std::process::exit(2);
+        })
+    });
     let fresh = args.iter().any(|a| a == "--fresh");
     let edit = args.iter().any(|a| a == "--edit");
     let measure = args.iter().any(|a| a == "--measure");
@@ -103,9 +130,12 @@ fn main() {
         // arrived; each Zoom Out would then start again from where the window is drawn, and
         // the whole recording would take thousands of steps to show.
         animations: false,
+        // The sidecars of a long recording can be larger than the limit, which would delete
+        // the filtered signal's as the recording opens, and others in the user's cache.
+        disk_cache_mb: UNLIMITED,
         ..Settings::default()
     };
-    let files: Vec<PathBuf> = args
+    let files: Vec<PathBuf> = rest
         .iter()
         .filter(|a| {
             !matches!(
@@ -118,12 +148,12 @@ fn main() {
     let [path] = &files[..] else {
         if args.is_empty() {
             eprintln!(
-                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure]`"
+                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter HIGH LOW]`"
             );
             return;
         }
         eprintln!(
-            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure]"
+            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter HIGH LOW]"
         );
         std::process::exit(2);
     };
@@ -137,7 +167,7 @@ fn main() {
         Some(dir) => dir.clone(),
         None => {
             let dir = Sidecar::default_dir().expect("no cache directory");
-            if build_sidecar(&dir, path) {
+            if build_sidecars(&dir, path, filter) {
                 // Measure in a process that hasn't built anything.
                 let status = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(&args)
@@ -149,7 +179,13 @@ fn main() {
         }
     };
 
-    let report = run(path, sidecar_dir, settings.clone(), edit, measure);
+    let sequence = Sequence {
+        filter,
+        fresh,
+        measure,
+        edit,
+    };
+    let report = run(path, sidecar_dir, settings.clone(), sequence);
     if let Some(dir) = fresh_dir {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -171,6 +207,7 @@ fn main() {
             "off"
         }
     );
+    println!("filters: {}", filter.map_or("off".into(), band_text));
     report.print();
     match peak_resident_bytes() {
         Some(bytes) => println!("peak resident memory: {:.0} MB", bytes as f64 / 1e6),
@@ -189,21 +226,69 @@ fn main() {
     );
 }
 
-/// Builds the sidecar of `path` in `dir` unless it is complete; whether it built one.
-fn build_sidecar(dir: &Path, path: &Path) -> bool {
-    std::fs::create_dir_all(dir).unwrap();
-    let document = kymo::document::open(path).unwrap();
-    let sidecar = Sidecar::open_or_create(dir, &document.recording).unwrap();
-    if sidecar.is_complete() {
-        return false;
+/// The band of `--filter`'s two arguments.
+fn band_of(cutoffs: &[String]) -> Result<Band, String> {
+    let [high, low] = cutoffs else {
+        return Err("needs two cutoffs in Hz (- for none)".into());
+    };
+    let cutoff = |arg: &str| match arg {
+        "-" => Ok(None),
+        hz => hz.parse().map(Some).map_err(|_| format!("no cutoff: {hz}")),
+    };
+    let band = filters::band(cutoff(high)?, cutoff(low)?).map_err(|r| r.text().to_owned())?;
+    if band == filters::OFF {
+        return Err("needs at least one cutoff".into());
     }
-    eprintln!("building the sidecar first (not measured)…");
-    assert!(sidecar.build(&document.recording).unwrap());
-    true
+    Ok(band)
+}
+
+fn band_text(band: Band) -> String {
+    let [high, low] = Side::BOTH.map(|side| side.of(band).map_or("–".into(), filters::cutoff_text));
+    format!("high-pass {high} Hz, low-pass {low} Hz")
+}
+
+/// `band` for every type of `recording`'s channels.
+fn filters_for(recording: &Recording, band: Band) -> TypeFilters {
+    let mut filters = TypeFilters::default();
+    for channel in recording.channels() {
+        filters.set(&channel.kind, band);
+    }
+    filters
+}
+
+/// Builds the sidecar of `path` in `dir` unless it is complete, and that of the signal
+/// filtered with `filter`; whether it built one.
+fn build_sidecars(dir: &Path, path: &Path, filter: Option<Band>) -> bool {
+    std::fs::create_dir_all(dir).unwrap();
+    let recording = kymo::document::open(path).unwrap().recording;
+    let mut built = false;
+    let sidecar = Sidecar::open_or_create(dir, &recording).unwrap();
+    if !sidecar.is_complete() {
+        eprintln!("building the sidecar first (not measured)…");
+        assert!(sidecar.build(&recording).unwrap());
+        built = true;
+    }
+    if let Some(band) = filter {
+        let types = filters_for(&recording, band);
+        let band = |c| Some(types.band(&recording.channel(c).kind)).filter(|b| *b != filters::OFF);
+        let filtering = Arc::new(Filtering::new(&recording, band));
+        let sidecar = Sidecar::filtered(dir, &recording, filtering, SignalVersion(1)).unwrap();
+        if !sidecar.is_complete() {
+            eprintln!("building the filtered signal's sidecar first (not measured)…");
+            for grid in (0..recording.grids().len() as u32).map(GridId) {
+                if let Some(builder) = sidecar.filtered_builder(&recording, grid) {
+                    builder.finish().unwrap();
+                }
+            }
+            sidecar.finish().unwrap();
+            built = true;
+        }
+    }
+    built
 }
 
 /// Opens the window, runs the sequence and returns what it measured.
-fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, edit: bool, measure: bool) -> Report {
+fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, sequence: Sequence) -> Report {
     let report = Rc::new(RefCell::new(Report::default()));
     let out = Rc::clone(&report);
     let path = path.to_owned();
@@ -235,16 +320,32 @@ fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, edit: bool, measur
                 system_font: true,
             };
             let app = KymoApp::new(&cc.egui_ctx, gpu, options, Some(path));
-            Ok(Box::new(Bench::new(app, out, edit, measure)))
+            Ok(Box::new(Bench::new(app, out, sequence)))
         }),
     )
     .unwrap();
     report.take()
 }
 
+/// What the run does besides the view phases.
+#[derive(Clone, Copy)]
+struct Sequence {
+    /// The filters turned on first, for everything after.
+    filter: Option<Band>,
+    /// Whether the pyramids build during the run.
+    fresh: bool,
+    /// Whether a measurement comes before the view phases.
+    measure: bool,
+    /// Whether annotation editing follows them.
+    edit: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Opening,
+    Filter,
+    /// Waiting for the overview of the filtered signal (not timed).
+    FilterOverview,
     /// Fit, before measuring (not timed).
     MeasureFit,
     Measure,
@@ -270,7 +371,8 @@ enum Phase {
 }
 
 impl Phase {
-    const MEASURED: [Phase; 15] = [
+    const MEASURED: [Phase; 16] = [
+        Phase::Filter,
         Phase::Measure,
         Phase::Pan,
         Phase::ZoomOut,
@@ -291,6 +393,8 @@ impl Phase {
     fn name(self) -> &'static str {
         match self {
             Phase::Opening => "opening",
+            Phase::Filter => "filter",
+            Phase::FilterOverview => "overview",
             Phase::MeasureFit => "fit",
             Phase::Measure => "measure",
             Phase::MeasureBack => "back",
@@ -318,6 +422,8 @@ impl Phase {
         !matches!(
             self,
             Phase::Opening
+                | Phase::Filter
+                | Phase::FilterOverview
                 | Phase::MeasureFit
                 | Phase::MeasureBack
                 | Phase::Pan
@@ -331,7 +437,9 @@ impl Phase {
 
     fn after(self) -> Phase {
         match self {
-            Phase::Opening => Phase::MeasureFit,
+            Phase::Opening => Phase::Filter,
+            Phase::Filter => Phase::FilterOverview,
+            Phase::FilterOverview => Phase::MeasureFit,
             Phase::MeasureFit => Phase::Measure,
             Phase::Measure => Phase::MeasureBack,
             Phase::MeasureBack => Phase::Pan,
@@ -358,6 +466,10 @@ impl Phase {
 #[derive(Clone, Copy, Debug)]
 enum Input {
     Key(Action),
+    /// Filters on, with this band.
+    Filter(Band),
+    /// Nothing, but to wait.
+    Wait,
     /// A trackpad scroll moving the content by this many points, with the fingers on it
     /// or lifting.
     Scroll(Vec2, TouchPhase),
@@ -391,6 +503,18 @@ fn drag_step(count: usize, from: Pos2, offset: impl Fn(usize) -> f32) -> Option<
     }
 }
 
+/// Step `count` of the changes to `band`, the last of which is `band` itself.
+fn filter_step(count: usize, band: Band) -> Option<Input> {
+    let left = FILTER_STEPS.checked_sub(count + 1)?;
+    let side = if Side::High.of(band).is_some() {
+        Side::High
+    } else {
+        Side::Low
+    };
+    let cutoff = side.of(band)? * (1.0 + left as f64 / 100.0);
+    Some(Input::Filter(filters::with(band, side, Some(cutoff)).ok()?))
+}
+
 /// The sequence, decided one step at a time from the view.
 struct Script {
     phase: Phase,
@@ -398,10 +522,7 @@ struct Script {
     count: usize,
     /// Steps of the phase before, to undo in this one.
     undo: usize,
-    /// Whether annotation editing follows the view phases.
-    edit: bool,
-    /// Whether a measurement comes before them.
-    measure: bool,
+    sequence: Sequence,
 }
 
 impl Script {
@@ -420,7 +541,19 @@ impl Script {
         loop {
             let input = match self.phase {
                 Phase::Opening => None,
-                Phase::MeasureFit | Phase::Measure | Phase::MeasureBack if !self.measure => None,
+                Phase::Filter => self
+                    .sequence
+                    .filter
+                    .and_then(|band| filter_step(self.count, band)),
+                Phase::FilterOverview => {
+                    let wait = self.sequence.filter.is_some() && !self.sequence.fresh;
+                    (wait && self.count == 0).then_some(Input::Wait)
+                }
+                Phase::MeasureFit | Phase::Measure | Phase::MeasureBack
+                    if !self.sequence.measure =>
+                {
+                    None
+                }
                 Phase::MeasureFit => (self.count == 0).then_some(Input::Key(Action::Fit)),
                 Phase::Measure => drag_step(self.count, measure_from, |c| c as f32 * measure_step),
                 Phase::MeasureBack => {
@@ -459,7 +592,7 @@ impl Script {
                 }
                 Phase::PinchOut => (!whole).then_some(Input::Pinch(1.0 / pinch)),
                 Phase::PinchIn => (self.count < self.undo).then_some(Input::Pinch(pinch)),
-                Phase::EditMode if !self.edit => return None,
+                Phase::EditMode if !self.sequence.edit => return None,
                 Phase::EditMode => (self.count == 0).then_some(Input::Key(Action::ToggleEditing)),
                 Phase::Create => drag_step(self.count, start, |c| c as f32),
                 Phase::Move => drag_step(self.count, start + Vec2::new(frames / 2.0, 0.0), |c| {
@@ -504,6 +637,9 @@ struct Report {
     annotations: Option<(usize, usize)>,
     /// With `--measure`: whether the measurement was still there after the view phases.
     measurement_kept: Option<bool>,
+    /// With `--filter`: when the overview of the filtered signal was complete, and the phase
+    /// it was in.
+    overview: Option<(f64, Phase)>,
     /// The farthest the traces were drawn beyond the edges in the overscroll phase, in
     /// fractions of the trace area's width and height.
     overscroll: [f64; 2],
@@ -571,6 +707,12 @@ impl Report {
             100.0 * self.overscroll[0],
             100.0 * self.overscroll[1]
         );
+        if let Some((s, phase)) = self.overview {
+            println!(
+                "filtered overview: complete {s:.1} s after the start, in {}",
+                phase.name()
+            );
+        }
         if let Some(kept) = self.measurement_kept {
             println!(
                 "measurement: {}",
@@ -646,15 +788,14 @@ struct Bench {
 }
 
 impl Bench {
-    fn new(app: KymoApp, report: Rc<RefCell<Report>>, edit: bool, measure: bool) -> Bench {
+    fn new(app: KymoApp, report: Rc<RefCell<Report>>, sequence: Sequence) -> Bench {
         Bench {
             app,
             script: Script {
                 phase: Phase::Opening,
                 count: 0,
                 undo: 0,
-                edit,
-                measure,
+                sequence,
             },
             report,
             started: Instant::now(),
@@ -683,7 +824,7 @@ impl Bench {
         }
         let next = self.script.next(viewer.view(), layout.traces);
         // The view phases end at Pinch In; editing's first click would remove it.
-        if self.script.measure
+        if self.script.sequence.measure
             && before == Phase::PinchIn
             && next.is_none_or(|(phase, _)| phase != Phase::PinchIn)
         {
@@ -699,6 +840,15 @@ impl Bench {
                 };
                 match input {
                     Input::Key(action) => self.app.perform(ctx, action),
+                    Input::Filter(band) => {
+                        let filters = filters_for(&viewer.document().recording, band);
+                        self.app.set_settings(Settings {
+                            filters,
+                            ..self.app.settings().clone()
+                        });
+                        self.app.set_filters_on(true);
+                    }
+                    Input::Wait => {}
                     Input::Scroll(delta, phase) => {
                         self.event = Some(Event::MouseWheel {
                             unit: MouseWheelUnit::Point,
@@ -722,7 +872,7 @@ impl Bench {
                 self.step = Some((phase, Instant::now()));
             }
             None => {
-                if self.script.edit {
+                if self.script.sequence.edit {
                     // The edits happened: one undo step each, the last redone.
                     assert!(viewer.edited() && viewer.history().can_undo());
                     let mut report = self.report.borrow_mut();
@@ -771,6 +921,19 @@ impl eframe::App for Bench {
         };
         let end = Instant::now();
         let mut report = self.report.borrow_mut();
+        let overview = self.app.viewer().and_then(|v| v.filtering_progress());
+        if let Some(error) = overview.as_ref().and_then(|p| p.error.as_ref()) {
+            panic!("cannot build the filtered signal's overview: {error}");
+        }
+        let filtered = overview.is_some_and(|p| p.complete);
+        // Between the filter steps, only the last one's overview counts.
+        if let Some((phase, _)) = self.step
+            && filtered
+            && phase != Phase::Filter
+            && report.overview.is_none()
+        {
+            report.overview = Some(((end - self.started).as_secs_f64(), phase));
+        }
         match self.step {
             None => {
                 let waited = end - self.started;
@@ -783,6 +946,15 @@ impl eframe::App for Bench {
                     .viewer()
                     .map_or(0, |v| v.document().annotations.len());
                 report.annotations = Some((count, count));
+            }
+            Some((Phase::FilterOverview, taken)) => {
+                assert!(
+                    filtered || end - taken < OVERVIEW_LIMIT,
+                    "the filtered signal's overview didn't open"
+                );
+                if !filtered {
+                    return;
+                }
             }
             Some((phase, _)) if phase.continuous() => {
                 if !complete {

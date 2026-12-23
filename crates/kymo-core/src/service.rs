@@ -380,7 +380,8 @@ impl TileService {
 
     /// Asks for the mean of each channel over its window (samples of the channel's grid),
     /// in order. Replaces the previous request: its means not started yet are dropped.
-    /// Windows whose mean was already computed (or is being computed) are skipped.
+    /// Windows whose mean is the channel's last computed one (or is being computed) are
+    /// skipped.
     pub fn request_means(&self, windows: impl IntoIterator<Item = (ChannelId, Range<u64>)>) {
         let mut queue = self.shared.lock_queue();
         let Queue {
@@ -391,10 +392,12 @@ impl TileService {
         } = &mut *queue;
         means.clear();
         for (channel, range) in windows {
-            let running = mean_running
-                .as_ref()
-                .is_some_and(|(c, r)| *c == channel && *r == range);
-            if !running && mean_done.get(&channel) != Some(&range) {
+            // One that is running will replace the one computed before.
+            let last = match mean_running {
+                Some((c, r)) if *c == channel => Some(&*r),
+                _ => mean_done.get(&channel),
+            };
+            if last != Some(&range) {
                 means.push((channel, range));
             }
         }

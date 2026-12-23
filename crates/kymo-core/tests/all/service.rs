@@ -669,6 +669,31 @@ fn a_newer_request_replaces_the_older_one() {
     run.stop();
 }
 
+/// The view went elsewhere and came back while the mean there was being computed, which must
+/// not stay the last one.
+#[test]
+fn a_window_asked_for_again_while_another_runs_comes_last() {
+    let run = start(scaled_two_grids(), |options, _| one_worker(options));
+    wait_until("build", || run.service.progress().complete);
+    let (here, there) = ((ChannelId(0), 100..200), (ChannelId(0), 300..400));
+    run.service.request_means([here.clone()]);
+    wait_until("mean", || {
+        run.service.means_done(std::slice::from_ref(&here))
+    });
+    run.probe.hold();
+    run.service.request_means([there]);
+    run.probe.wait_held(1);
+    run.service.request_means([here.clone()]);
+    run.probe.release();
+    wait_until("the mean asked for last", || {
+        let mean = run.service.mean(ChannelId(0));
+        mean.is_some_and(|m| m.range == here.1)
+            && run.probe.worker_reads().len() == 3
+            && run.service.means_done(std::slice::from_ref(&here))
+    });
+    run.stop();
+}
+
 #[test]
 fn means_beyond_the_decode_limit_wait_for_the_build() {
     let limit = 3 * TILE_LEN;
