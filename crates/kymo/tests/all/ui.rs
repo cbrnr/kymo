@@ -3563,6 +3563,28 @@ fn scale_bars_show_beside_their_rows_and_hide() {
     assert_eq!(kinds(&harness).len(), 3);
 }
 
+/// A noisy channel typed as stim has no events but a warning; the
+/// other stim channel keeps its events.
+#[test]
+fn a_noisy_stim_channel_has_a_warning_and_no_events() {
+    let mut spec = kymo_testgen::Spec::preset("bdf+c-small").unwrap();
+    // More samples than changes are kept.
+    spec.n_records *= 10;
+    spec.channels[0].label = "TRIGGER".into();
+    let file = TempFile::written(&spec);
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    // Those of channel 4 only.
+    assert!(!stim_annotations(&harness).is_empty());
+    let warnings = &viewer(&harness).summary().warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("TRIGGER changes too often"),
+        "{warnings:?}"
+    );
+    harness.get_by_label("1 Warning");
+}
+
 /// The reader's warnings show as one line in the sidebar, "1 Warning", and in full, as
 /// sentences, only on hovering it.
 #[test]

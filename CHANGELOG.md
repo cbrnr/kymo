@@ -1,7 +1,11 @@
 # Changelog
 
 ## [UNRELEASED] · 2026-12-23
+### 🌀 Changed
+- Show a warning instead of events for trigger (stim) channels that change too often to hold event codes ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
+
 ### 🔧 Fixed
+- Keep the previously saved annotations or channels file if saving over it fails ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep Kymo from crashing when the disk is full ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
 - Open recordings when the disk cache can't be written, keeping their overviews in memory ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
 - Open XDF files with many labeled channels and small chunks much faster ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).

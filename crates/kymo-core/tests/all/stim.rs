@@ -6,7 +6,9 @@ use crate::common::{TempDir, TempFile, len_and_segments, sample_types};
 use std::sync::Arc;
 
 use kymo_core::pyramid::{BlockSum, MemStorage, Pyramid, PyramidBuilder, PyramidStorage, Sidecar};
-use kymo_core::stim::{Change, Event, EventOptions, EventRule, StimChanges, annotations, events};
+use kymo_core::stim::{
+    Change, Event, EventOptions, EventRule, MAX_CHANGES, StimChanges, annotations, events,
+};
 use kymo_core::testing::{MemData, opened};
 use kymo_core::tile::{Level, TileData};
 use kymo_core::{
@@ -312,6 +314,43 @@ fn changes_past_the_watermark_are_not_served() {
         pyramid.stim_changes(&rec)[0].changes,
         brute_changes(&present)
     );
+}
+
+/// A channel that changes too often keeps no more than the limit and has no events; one
+/// just within it and the others keep theirs.
+#[test]
+fn a_channel_with_too_many_changes_has_no_events() {
+    let len = MAX_CHANGES as u64 + 5_000;
+    let noisy = |changes: usize| (0..len as i32).map(move |i| i.min(changes as i32 - 1) % 7);
+    let rows = vec![
+        noisy(len as usize).collect(),
+        noisy(MAX_CHANGES).collect(),
+        (0..len as i32).map(|i| i / 1000 % 2).collect(),
+    ];
+    let kinds = [const { (ChannelKind::STIM, None) }; 3];
+    let data = MemData::I32(rows);
+    let rec = recording(SampleType::I32, len, vec![0..len], data, &kinds);
+    let changes = Pyramid::build(&rec, GridId(0)).unwrap().stim_changes(&rec);
+    let found: Vec<usize> = changes.iter().map(|c| c.changes.len()).collect();
+    assert_eq!(
+        found,
+        [MAX_CHANGES + 1, MAX_CHANGES, len.div_ceil(1000) as usize]
+    );
+    let too_many: Vec<bool> = changes.iter().map(StimChanges::too_many).collect();
+    assert_eq!(too_many, [true, false, false]);
+    let annotations = annotations(&rec, &changes, EventOptions::default());
+    let count = |c| {
+        annotations
+            .iter()
+            .filter(|a| a.channels == [ChannelId(c)])
+            .count()
+    };
+    assert_eq!(count(0), 0);
+    assert_eq!(
+        count(1),
+        events(&changes[1].changes, EventOptions::default()).len()
+    );
+    assert_eq!(count(2), len.div_ceil(1000) as usize / 2);
 }
 
 #[test]

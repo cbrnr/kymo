@@ -29,6 +29,7 @@ mod palette;
 mod readout;
 mod render;
 mod row_values;
+mod save;
 mod scale;
 mod scale_bar;
 mod settings;

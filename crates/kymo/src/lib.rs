@@ -26,6 +26,7 @@ pub mod opened;
 pub mod recent;
 pub mod render;
 pub mod row_values;
+pub mod save;
 pub mod scale;
 pub mod scale_bar;
 pub mod settings;
