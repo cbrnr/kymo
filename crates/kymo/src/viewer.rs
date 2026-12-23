@@ -198,7 +198,7 @@ pub struct Viewer {
     show_status_bar: bool,
     scale_bars: Vec<(ScaleBar, Rect)>,
     /// The values beside each row of the last frame with absolute values (neither stim
-    /// nor removing drift), top to bottom.
+    /// nor removing the offset), top to bottom.
     row_values: Vec<(ChannelId, RowValues)>,
     /// Each row's values as last worked out, with what they came from (see
     /// [`RowValuesKey`]): they change only with the scale, a baseline or the row's height.
@@ -685,7 +685,7 @@ impl Viewer {
     }
 
     /// The values beside each row of the last frame with absolute values (see
-    /// [`crate::row_values`]): neither stim rows nor rows that remove drift, top to bottom.
+    /// [`crate::row_values`]): neither stim rows nor rows that remove the offset, top to bottom.
     pub fn row_values(&self) -> &[(ChannelId, RowValues)] {
         &self.row_values
     }
@@ -714,7 +714,7 @@ impl Viewer {
     }
 
     /// Draws channel types in the colors picked for them, the others in their defaults.
-    /// Which types remove drift and which are scaled each channel on its own, from now
+    /// Which types remove the offset and which are scaled each channel on its own, from now
     /// on.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.view.set_type_settings(types.clone());
@@ -731,7 +731,7 @@ impl Viewer {
     }
 
     /// The physical value drawn at the middle of `channel`'s row: its mean over the window
-    /// where it removes drift (see [`ViewState::removes_drift`]), otherwise
+    /// where it removes the offset (see [`ViewState::removes_offset`]), otherwise
     /// over the whole recording (over the window until the build has ended); the last one
     /// computed, 0 until there is one. Always 0 for stim channels.
     pub fn baseline(&self, channel: ChannelId) -> f64 {
@@ -742,10 +742,10 @@ impl Viewer {
     }
 
     /// What readings of `channel` are measured from: its window mean where its type removes
-    /// drift, as MNE reads DC-removed traces; otherwise 0, so values read as they are (a
+    /// the offset, as MNE reads DC-removed traces; otherwise 0, so values read as they are (a
     /// temperature, a pressure).
     pub fn reading_baseline(&self, channel: ChannelId) -> f64 {
-        if self.view.removes_drift(channel) {
+        if self.view.removes_offset(channel) {
             self.baseline(channel)
         } else {
             0.0

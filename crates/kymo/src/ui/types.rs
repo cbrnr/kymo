@@ -1,5 +1,5 @@
 //! What sets channel types' settings: in the sidebar a type's swatch, which sets its color,
-//! and its menu ("⋯"), which sets its Remove Drift and scaling, and the Channel Types window,
+//! and its menu ("⋯"), which sets its Remove Offset and scaling, and the Channel Types window,
 //! which lists every type kymo knows, those set and the open recording's.
 
 use eframe::egui::containers::menu::{MenuConfig, SubMenuButton};
@@ -28,9 +28,9 @@ pub const CHANNEL_TYPES: &str = "Channel Types";
 /// What opens the window from a type's popup.
 pub const ALL_TYPES: &str = "All Types\u{2026}";
 
-/// What a type's Remove Drift checkbox is named, for screen readers.
-pub fn remove_drift_label(kind: &ChannelKind) -> String {
-    format!("Remove Drift of {}", kind.name())
+/// What a type's Remove Offset checkbox is named, for screen readers.
+pub fn remove_offset_label(kind: &ChannelKind) -> String {
+    format!("Remove Offset of {}", kind.name())
 }
 
 /// What a type's scaling checkbox is named, for screen readers.
@@ -323,9 +323,9 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
 }
 
 /// A "⋯" button `height` high at the end of a type's row, named "Options for {label}" for
-/// screen readers: gray, or in the text color while `kind`'s Remove Drift or scaling
+/// screen readers: gray, or in the text color while `kind`'s Remove Offset or scaling
 /// differs from its start. A click opens a menu (no title, as it opens at the type's row):
-/// Remove Drift and Scale Each Channel as checkable items (neither for stim channels), Select (its
+/// Remove Offset and Scale Each Channel as checkable items (neither for stim channels), Select (its
 /// `channels` channels, in the channel list), Change Type To (see [`change_type_menu`]; its
 /// channels are `targets`), Reset, enabled while anything differs from the type's start (its
 /// color too; a custom type keeps its entry), and All Types…, which asks for the Channel
@@ -356,11 +356,11 @@ pub fn type_menu(
     Popup::menu(&response).show(|ui| {
         contained(ui, |ui| {
             if !kind.is_stim() {
-                let (remove_drift, own_scale) = (types.remove_drift(kind), types.own_scale(kind));
-                let item = check_item(ui, true, remove_drift, false, REMOVE_DRIFT, None);
-                label_for(ui, &item, remove_drift_label(kind));
+                let (remove_offset, own_scale) = (types.remove_offset(kind), types.own_scale(kind));
+                let item = check_item(ui, true, remove_offset, false, REMOVE_OFFSET, None);
+                label_for(ui, &item, remove_offset_label(kind));
                 if item.clicked() {
-                    types.set_remove_drift(kind, !remove_drift);
+                    types.set_remove_offset(kind, !remove_offset);
                 }
                 let item = check_item(ui, true, own_scale, false, OWN_SCALE, None);
                 label_for(ui, &item, own_scale_label(kind));
@@ -444,7 +444,7 @@ pub fn channel_menu_items(
 }
 
 /// The checkboxes' text, also the window's column headers.
-const REMOVE_DRIFT: &str = "Remove Drift";
+const REMOVE_OFFSET: &str = "Remove Offset";
 const OWN_SCALE: &str = "Scale Each Channel";
 
 /// The sensitivity column's header.
@@ -590,7 +590,7 @@ pub fn matches(kind: &ChannelKind, filter: &str) -> bool {
 
 /// The Channel Types window, while `open`: a filter field (`filter`), the column headers,
 /// then a row per type of [`listed_types`] that matches it ([`matches`]): its swatch (a
-/// click picks its color), its name, Remove Drift and Scale Each Channel (neither for stim
+/// click picks its color), its name, Remove Offset and Scale Each Channel (neither for stim
 /// channels), its Paper Scale sensitivity, "Custom" grayed after a type kymo doesn't know,
 /// and Reset for a type kymo knows while something differs from its start, Forget for
 /// another type something was set for (which removes it from the list unless the recording
@@ -749,7 +749,7 @@ fn first_types(listed: &[ChannelKind], recording: &[ChannelKind]) -> Vec<String>
 }
 
 /// What the column headers explain when pointed at.
-const REMOVE_DRIFT_TIP: &str = "Centers traces on their mean over the window and reads values \
+const REMOVE_OFFSET_TIP: &str = "Centers traces on their mean over the window and reads values \
      from it. Without it the mean is over the whole recording.";
 const OWN_SCALE_TIP: &str = "Scales each channel on its own rather than all alike.";
 const PAPER_SCALE_TIP: &str = "The sensitivity with Paper Scale on. \
@@ -765,7 +765,7 @@ const GAP: f32 = 12.0;
 struct Columns {
     row: f32,
     name: f32,
-    remove_drift: f32,
+    remove_offset: f32,
     own_scale: f32,
     paper: f32,
     button: f32,
@@ -794,7 +794,7 @@ impl Columns {
         Columns {
             row: style.spacing.interact_size.y,
             name: (swatch + LIST_GAP + names).max(CHEVRON_ROOM + width(OTHER_TYPES)),
-            remove_drift: width(REMOVE_DRIFT),
+            remove_offset: width(REMOVE_OFFSET),
             own_scale: width(OWN_SCALE),
             paper: width(PAPER_SCALE).max(
                 font.size * SENSITIVITY_EMS + style.spacing.item_spacing.x + width(WIDEST_UNIT),
@@ -804,7 +804,7 @@ impl Columns {
     }
 
     fn total(&self) -> f32 {
-        self.name + self.remove_drift + self.own_scale + self.paper + self.button + 4.0 * GAP
+        self.name + self.remove_offset + self.own_scale + self.paper + self.button + 4.0 * GAP
     }
 }
 
@@ -862,9 +862,9 @@ fn header_row(ui: &mut Ui, columns: &Columns) {
     fixed(ui, (columns.name, height), Align::Min, |ui| {
         ui.label(header("Type")).on_hover_text(TYPE_TIP);
     });
-    fixed(ui, (columns.remove_drift, height), Align::Center, |ui| {
-        ui.label(header(REMOVE_DRIFT))
-            .on_hover_text(REMOVE_DRIFT_TIP);
+    fixed(ui, (columns.remove_offset, height), Align::Center, |ui| {
+        ui.label(header(REMOVE_OFFSET))
+            .on_hover_text(REMOVE_OFFSET_TIP);
     });
     fixed(ui, (columns.own_scale, height), Align::Center, |ui| {
         ui.label(header(OWN_SCALE)).on_hover_text(OWN_SCALE_TIP);
@@ -905,16 +905,16 @@ fn type_row(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, columns: 
         }
     });
     if kind.is_stim() {
-        ui.add_space(columns.remove_drift + columns.own_scale + columns.paper + 2.0 * GAP);
+        ui.add_space(columns.remove_offset + columns.own_scale + columns.paper + 2.0 * GAP);
     } else {
         // Each checkbox centered under its header.
-        let mut remove_drift = types.remove_drift(kind);
+        let mut remove_offset = types.remove_offset(kind);
         let mut own_scale = types.own_scale(kind);
         for (flag, width, label) in [
             (
-                &mut remove_drift,
-                columns.remove_drift,
-                remove_drift_label(kind),
+                &mut remove_offset,
+                columns.remove_offset,
+                remove_offset_label(kind),
             ),
             (&mut own_scale, columns.own_scale, own_scale_label(kind)),
         ] {
@@ -925,8 +925,8 @@ fn type_row(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, columns: 
                 label_for(ui, &response, label);
             });
         }
-        if remove_drift != types.remove_drift(kind) {
-            types.set_remove_drift(kind, remove_drift);
+        if remove_offset != types.remove_offset(kind) {
+            types.set_remove_offset(kind, remove_offset);
         }
         if own_scale != types.own_scale(kind) {
             types.set_own_scale(kind, own_scale);

@@ -1,6 +1,6 @@
-//! The values beside a row whose values are absolute (its type doesn't remove drift): what
+//! The values beside a row whose values are absolute (its type doesn't remove the offset): what
 //! the row spans, in the unit of its scale bar, so the trace reads as it is wherever its
-//! baseline puts it. Rows that remove drift read from their window mean, which their
+//! baseline puts it. Rows that remove the offset read from their window mean, which their
 //! middle shows, so their scale bar says all there is.
 //!
 //! A row spans its baseline ± its amplitude (see [`crate::render::Row`]). Rows tall
