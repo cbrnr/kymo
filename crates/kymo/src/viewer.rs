@@ -1120,15 +1120,13 @@ impl Viewer {
             before,
             after,
         }];
-        for (id, data) in annotations::merge(store, edited, self.legend.by_stream()) {
-            let before = store.get(id).map(|a| a.data.clone());
-            history::set(store, id, data.clone()).expect("merged annotations are valid");
-            step.push(Change {
-                id,
-                before,
-                after: data,
-            });
-        }
+        let merged = annotations::merge(store, edited, self.legend.by_stream());
+        step.extend(merged.iter().map(|(id, data)| Change {
+            id: *id,
+            before: store.get(*id).map(|a| a.data.clone()),
+            after: data.clone(),
+        }));
+        store.set_all(merged).expect("merged annotations are valid");
         self.history.push(step);
         self.legend.sync(store);
         self.selected = Some(edited);

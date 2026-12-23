@@ -170,7 +170,7 @@ proptest! {
                     let new = store.new_id();
                     let mut changes = vec![(new, Some(d.clone()))];
                     if let Some(id) = pick(n) {
-                        // Twice, so rolling back must go last first.
+                        // Twice, neither of which may stay.
                         changes.push((id, Some(d.clone())));
                         changes.push((id, None));
                     }

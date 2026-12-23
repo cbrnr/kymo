@@ -388,6 +388,57 @@ proptest! {
 }
 
 proptest! {
+    /// Setting many annotations at once is setting them one by one, or nothing at all if one
+    /// is invalid. Ids are drawn from a few, in the store or not, so some come up repeatedly.
+    #[test]
+    fn set_all_matches_model(
+        initial in proptest::collection::vec(annotation_data(), 0..20),
+        rounds in proptest::collection::vec(
+            (
+                proptest::collection::vec(
+                    (0u64..30, proptest::option::of(annotation_data())),
+                    0..20,
+                ),
+                proptest::option::weighted(0.2, any::<proptest::sample::Index>()),
+            ),
+            1..6,
+        ),
+        queries in proptest::collection::vec((time(), time()).prop_map(|(a, b)| a..b), 1..8),
+    ) {
+        let mut store = AnnotationStore::from_data(initial.clone());
+        let mut model: Model = initial
+            .into_iter()
+            .zip(0..)
+            .map(|(d, i)| (AnnotationId(i), d))
+            .collect();
+        for (changes, invalid) in rounds {
+            let mut changes: Vec<_> = changes
+                .into_iter()
+                .map(|(id, data)| (AnnotationId(id), data))
+                .collect();
+            let before = model.clone();
+            if let Some(at) = invalid {
+                let bad = (AnnotationId(3), Some(data(f64::NAN, 0.0, "bad")));
+                changes.insert(at.index(changes.len() + 1), bad);
+            } else {
+                for (id, data) in &changes {
+                    match data {
+                        Some(data) => model.insert(*id, data.clone()),
+                        None => model.remove(id),
+                    };
+                }
+            }
+            let revision = store.revision();
+            prop_assert_eq!(store.set_all(changes).is_err(), invalid.is_some());
+            prop_assert_eq!(store.revision() > revision, model != before);
+            check_against_model(&store, &model, &queries)?;
+        }
+        let id = store.new_id();
+        prop_assert!(model.keys().all(|&used| used < id), "{:?} is in use", id);
+    }
+}
+
+proptest! {
     #[test]
     fn replace_origin_matches_model(
         initial in proptest::collection::vec(annotation_data(), 0..30),
