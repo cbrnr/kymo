@@ -2,7 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-23
 ### ✨ Added
-- Add View → Apply Filters to show channels filtered with a high-pass and a low-pass per channel type ([#110](https://github.com/cbrnr/kymo/pull/110) by [Clemens Brunner](https://github.com/cbrnr)).
+- Add View → Apply Filters to show channels filtered with a high-pass and a low-pass per channel type ([#110](https://github.com/cbrnr/kymo/pull/110), [#111](https://github.com/cbrnr/kymo/pull/111) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🌀 Changed
 - Rename Remove Drift to Remove Offset ([#108](https://github.com/cbrnr/kymo/pull/108) by [Clemens Brunner](https://github.com/cbrnr)).

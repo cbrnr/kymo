@@ -9,12 +9,13 @@
 use std::ops::Range;
 
 use super::Pyramid;
+use crate::filter::Filtering;
 use crate::sample::Sample;
 use crate::tile::{
-    CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TileData, TileKey,
-    compute_raw,
+    CHANNEL_BLOCK, ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, Tile, TileData, TileKey,
+    compute_filtered, compute_raw, max_level,
 };
-use crate::{ChannelId, Grid, Recording, TileError, Timebase};
+use crate::{ChannelId, Grid, GridId, Recording, TileError, Timebase};
 
 /// The peak-to-peak range of each channel of a grid per bucket of its top level, and when
 /// each bucket's present samples lie.
@@ -43,9 +44,55 @@ impl Spread {
         if !pyramid.is_complete() {
             return Ok(None);
         }
-        let id = pyramid.grid();
+        let tile = |key: TileKey| match key.level {
+            Level::RAW => compute_raw(recording, key).map(Some),
+            _ => Ok(pyramid.tile(key)),
+        };
+        Spread::from_tiles(recording, pyramid.grid(), SignalVersion::RAW, tile)
+    }
+
+    /// The spread of the filtered signal `version` in `grid` of `recording`, for the channels
+    /// that `filtering` filters: from its `pyramid` where the grid has one (see
+    /// [`TileService::filtered_pyramids`](crate::service::TileService::filtered_pyramids)),
+    /// otherwise filtered here, as only a short grid has none. `None` until the pyramid is
+    /// complete.
+    pub fn read_filtered(
+        recording: &Recording,
+        filtering: &Filtering,
+        version: SignalVersion,
+        grid: GridId,
+        pyramid: Option<&Pyramid>,
+    ) -> Result<Option<Spread>, TileError> {
+        if pyramid.is_some_and(|p| !p.is_complete()) {
+            return Ok(None);
+        }
+        let tile = |key: TileKey| match pyramid {
+            Some(pyramid) => Ok(pyramid.tile(key)),
+            None => compute_filtered(recording, filtering, key, 0..1).map(|mut t| t.pop()),
+        };
+        let mut spread = Spread::from_tiles(recording, grid, version, tile)?;
+        if let Some(spread) = &mut spread {
+            let filtered = |c: &ChannelId| filtering.filter(*c).is_some();
+            let rows = spread.values.chunks(spread.buckets.max(1));
+            spread.values = (spread.channels.iter().zip(rows))
+                .filter(|(c, _)| filtered(c))
+                .flat_map(|(_, row)| row.iter().copied())
+                .collect();
+            spread.channels.retain(filtered);
+        }
+        Ok(spread)
+    }
+
+    /// The spread of the signal `version` in grid `id`, from the tiles `tile` gives of its
+    /// top level.
+    fn from_tiles(
+        recording: &Recording,
+        id: GridId,
+        version: SignalVersion,
+        tile: impl Fn(TileKey) -> Result<Option<Tile>, TileError>,
+    ) -> Result<Option<Spread>, TileError> {
         let grid = recording.grid(id);
-        let top = pyramid.top();
+        let top = max_level(grid.len());
         let bucket_len = if top == Level::RAW {
             LEVEL1_BUCKET
         } else {
@@ -61,29 +108,23 @@ impl Spread {
         };
         for index in 0..blocks {
             let key = TileKey {
-                version: SignalVersion::RAW,
+                version,
                 level: top,
                 block: ChannelBlock { grid: id, index },
                 time: 0,
             };
+            let Some(tile) = tile(key)? else {
+                return Ok(None);
+            };
             let rows = &mut values[index as usize * CHANNEL_BLOCK * buckets..];
-            if top == Level::RAW {
-                let tile = compute_raw(recording, key)?;
-                let valid = tile.valid();
-                match tile.data() {
-                    TileData::I16(d) => raw_ranges(d, tile.len(), valid, rows),
-                    TileData::I32(d) => raw_ranges(d, tile.len(), valid, rows),
-                    TileData::F32(d) => raw_ranges(d, tile.len(), valid, rows),
-                }
-            } else {
-                let Some(tile) = pyramid.tile(key) else {
-                    return Ok(None);
-                };
-                match tile.data() {
-                    TileData::I16(d) => level_ranges(d, rows),
-                    TileData::I32(d) => level_ranges(d, rows),
-                    TileData::F32(d) => level_ranges(d, rows),
-                }
+            let (len, valid) = (tile.len(), tile.valid());
+            match (tile.data(), top) {
+                (TileData::I16(d), Level::RAW) => raw_ranges(d, len, valid, rows),
+                (TileData::I32(d), Level::RAW) => raw_ranges(d, len, valid, rows),
+                (TileData::F32(d), Level::RAW) => raw_ranges(d, len, valid, rows),
+                (TileData::I16(d), _) => level_ranges(d, rows),
+                (TileData::I32(d), _) => level_ranges(d, rows),
+                (TileData::F32(d), _) => level_ranges(d, rows),
             }
         }
         Ok(Some(Spread {
@@ -94,7 +135,7 @@ impl Spread {
         }))
     }
 
-    /// The grid's channels, in the order of [`columns`](Self::columns)' rows.
+    /// The channels, in the order of [`columns`](Self::columns)' rows.
     pub fn channels(&self) -> &[ChannelId] {
         &self.channels
     }

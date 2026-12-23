@@ -134,10 +134,11 @@ impl Viewer {
         self.advance_window(ui.ctx(), now, seconds);
         let names_drag = region.names_drag.clone();
         self.names_edge(ui, id, region.names_width, names_drag, traces);
+        // Before the minimap, whose rows follow the filters too.
+        self.follow_filters(ui.ctx(), now);
         let asked = self.show_bars(ui, id, &region);
         self.point(ui, &region);
         self.follow_paper_scale(ui.ctx(), traces);
-        self.follow_filters(ui.ctx(), now);
         self.request_tiles(width_px);
 
         let visuals = ui.visuals();

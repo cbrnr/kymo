@@ -9,8 +9,9 @@
 //! Everything it shows is a texture made only when it changes, and none of it is read per
 //! frame: the annotations that span the strip's height are one row of pixels (the
 //! annotations, the legend, the width or the theme changed); the signals are each grid's
-//! [`Spread`], read once on a thread of its own once the grid's pyramid is complete, and
-//! a texture of the rows (the width, the rows, the strip's height or the theme changed); the
+//! [`Spread`], read once on a thread of its own once the grid's pyramid is complete (for
+//! filtered channels the filtered signal's, once its overview is), and a texture of the rows
+//! (the filters, the width, the rows, the strip's height or the theme changed); the
 //! annotations of channels are a texture of their rows. A frame draws those and the window's
 //! rectangle.
 
@@ -25,9 +26,11 @@ use eframe::egui::{
 };
 use kymo_core::pyramid::Spread;
 use kymo_core::service::TileService;
-use kymo_core::{AnnotationStore, ChannelId, Recording};
+use kymo_core::tile::SignalVersion;
+use kymo_core::{AnnotationStore, ChannelId, GridId, Recording};
 
 use crate::annotations::{self, AnnotationColor, Legend, Mark, Marks, Span};
+use crate::signal::Signal;
 use crate::ui::menus::check_item;
 use crate::ui::palette::annotation_color;
 use crate::view::ViewState;
@@ -305,25 +308,45 @@ pub struct Pointer {
     pub under: Vec<String>,
 }
 
-/// Each grid's spread, read on a thread of its own once its pyramid is complete.
+/// Each grid's spread, read on a thread of its own once its pyramid is complete, and those of
+/// the filtered signal once its overview is.
 #[derive(Default)]
 struct Spreads {
     /// Per grid: whether its read has started.
     asked: Vec<bool>,
     read: Vec<Spread>,
-    channel: Option<(mpsc::Sender<Spread>, mpsc::Receiver<Spread>)>,
+    channel: Option<(mpsc::Sender<Read>, mpsc::Receiver<Read>)>,
+    /// The filtered signal whose spreads were asked for last.
+    filtered_asked: Option<SignalVersion>,
+    /// The filtered signal read last, kept while filters are off.
+    filtered: Option<Filtered>,
+    /// Whether the filtered signal is shown rather than the recorded one.
+    show_filtered: bool,
+}
+
+/// What a thread has read.
+enum Read {
+    Recorded(Spread),
+    Filtered(Filtered),
+}
+
+/// The spreads of a filtered signal, for the channels it filters.
+struct Filtered {
+    signal: Signal,
+    spreads: Vec<Spread>,
 }
 
 impl Spreads {
-    /// Starts reading the spreads of the grids whose pyramids are complete, and takes those
-    /// read since the last frame.
-    fn update(&mut self, ctx: &egui::Context, service: &TileService) {
+    /// Starts reading the spreads of the grids whose pyramids are complete, and those of
+    /// `signal` where it is filtered and its overview is complete; takes those read since the
+    /// last frame.
+    fn update(&mut self, ctx: &egui::Context, service: &TileService, signal: &Signal) {
         let recording = service.recording();
         let (sender, receiver) = self.channel.get_or_insert_with(mpsc::channel);
         let grids = recording.grids().len();
         self.asked.resize(grids, false);
         for (g, asked) in self.asked.iter_mut().enumerate() {
-            let Some(pyramid) = service.pyramid(kymo_core::GridId(g as u32)) else {
+            let Some(pyramid) = service.pyramid(GridId(g as u32)) else {
                 continue;
             };
             if *asked || !pyramid.is_complete() {
@@ -332,21 +355,82 @@ impl Spreads {
             *asked = true;
             let (recording, pyramid): (Arc<Recording>, _) =
                 (Arc::clone(recording), pyramid.clone());
-            let (sender, ctx) = (sender.clone(), ctx.clone());
             // Without a thread, the grid's row stays empty.
-            let _ = std::thread::Builder::new()
-                .name("kymo-minimap".into())
-                .spawn(move || {
-                    if let Ok(Some(spread)) = Spread::read(&recording, &pyramid) {
-                        let _ = sender.send(spread);
-                        ctx.request_repaint();
+            read_on_thread(ctx, sender, move || {
+                let spread = Spread::read(&recording, &pyramid).ok()??;
+                Some(Read::Recorded(spread))
+            });
+        }
+        let version = signal.version();
+        let known = self.filtered.as_ref().map(|f| f.signal.version());
+        if signal.is_filtered()
+            && known != Some(version)
+            && self.filtered_asked != Some(version)
+            && let Some(filtering) = service.filtering(version)
+            && let Some(pyramids) = service.filtered_pyramids(version)
+        {
+            self.filtered_asked = Some(version);
+            let (recording, signal) = (Arc::clone(recording), signal.clone());
+            read_on_thread(ctx, sender, move || {
+                let spreads = pyramids.iter().enumerate().filter_map(|(g, pyramid)| {
+                    let grid = GridId(g as u32);
+                    let mut channels = recording.grid(grid).channels().iter();
+                    if !channels.any(|&c| signal.filters(c)) {
+                        return None;
                     }
+                    let pyramid = pyramid.as_ref();
+                    // One that can't be read leaves its rows empty, not as recorded.
+                    Spread::read_filtered(&recording, &filtering, version, grid, pyramid).ok()?
                 });
+                let spreads = spreads.collect();
+                Some(Read::Filtered(Filtered { signal, spreads }))
+            });
         }
         while let Ok(read) = receiver.try_recv() {
-            self.read.push(read);
+            match read {
+                Read::Recorded(spread) => self.read.push(spread),
+                // Kept if the filters have changed since, as they may change back; one asked for
+                // earlier can still come after it.
+                Read::Filtered(filtered) => {
+                    if self.filtered_asked == Some(filtered.signal.version()) {
+                        self.filtered = Some(filtered);
+                    }
+                }
+            }
         }
+        // While the cutoffs change, the one before stays until the next is read, unless that
+        // has no overview.
+        let failed = || {
+            let overview = service.overview();
+            overview.is_some_and(|o| o.version == version && o.progress.error.is_some())
+        };
+        let read = |f: &Filtered| f.signal == *signal;
+        let before = self.show_filtered;
+        self.show_filtered = signal.is_filtered()
+            && (self.filtered.as_ref().is_some_and(read) || before && !failed());
     }
+
+    /// The filtered signal shown; `None` for the recorded one.
+    fn shown(&self) -> Option<&Filtered> {
+        self.filtered.as_ref().filter(|_| self.show_filtered)
+    }
+}
+
+/// Sends what `read` returns to `sender` from a thread of its own.
+fn read_on_thread(
+    ctx: &egui::Context,
+    sender: &mpsc::Sender<Read>,
+    read: impl FnOnce() -> Option<Read> + Send + 'static,
+) {
+    let (sender, ctx) = (sender.clone(), ctx.clone());
+    let _ = std::thread::Builder::new()
+        .name("kymo-minimap".into())
+        .spawn(move || {
+            if let Some(read) = read() {
+                let _ = sender.send(read);
+                ctx.request_repaint();
+            }
+        });
 }
 
 /// The minimap's state: what it draws, made when it changes, and a press holding the
@@ -373,11 +457,13 @@ pub struct Minimap {
     rows_revision: u64,
     spreads: Spreads,
     /// Per channel (by id): how bright each column of its row is (see [`levels`]); the
-    /// duration and width they were made for and how many spreads they hold, how often
+    /// duration and width they were made for, how many spreads they hold and the filtered
+    /// signal (none for the recorded one), how often
     /// they changed, and a new duration and width waiting to settle since when.
     levels: Vec<Option<Box<[f32]>>>,
     levels_size: Option<(u64, u32)>,
     levels_read: usize,
+    levels_filtered: Option<SignalVersion>,
     levels_revision: u64,
     size_since: Option<((u64, u32), f64)>,
     /// The signals' texture, and the levels' and rows' revisions, texture rows and theme it
@@ -411,6 +497,17 @@ impl Minimap {
     /// How many grids' spreads have been read, for the signals' rows.
     pub fn spreads_read(&self) -> usize {
         self.spreads.read.len()
+    }
+
+    /// The filtered signal the rows show, `None` while they show the recorded one.
+    pub fn filtered(&self) -> Option<SignalVersion> {
+        self.levels_filtered
+    }
+
+    /// How bright each column of `channel`'s row is (see [`levels`]), `None` until its spread
+    /// is read.
+    pub fn levels(&self, channel: ChannelId) -> Option<&[f32]> {
+        self.levels.get(channel.0 as usize)?.as_deref()
     }
 
     /// Draws the minimap in `rect` (its left edge on a physical pixel, `width_px` pixels
@@ -649,7 +746,7 @@ impl Minimap {
             }
         }
 
-        self.spreads.update(ui.ctx(), s.service);
+        self.spreads.update(ui.ctx(), s.service, s.view.signal());
         self.update_levels(
             ui,
             input.duration,
@@ -693,7 +790,8 @@ impl Minimap {
     /// Brings the levels up to the spreads read and the strip's columns, `width_px` over
     /// `duration` seconds, for a recording of `channels` channels. A new width (or
     /// duration) waits until it has held for [`SETTLE`], while the window is resized, the
-    /// old levels drawn stretched meanwhile; spreads read since are added at once.
+    /// old levels drawn stretched meanwhile; spreads read since are added at once, and all
+    /// filtered channels change together.
     fn update_levels(&mut self, ui: &Ui, duration: f64, width_px: u32, channels: usize) {
         let size = (duration.to_bits(), width_px);
         let now = ui.input(|i| i.time);
@@ -713,24 +811,38 @@ impl Minimap {
                 }
             }
         }
-        let from = if self.levels_size == Some(size) {
+        let filtered = self.spreads.shown().map(|f| f.signal.version());
+        let same = self.levels_size == Some(size) && self.levels_filtered == filtered;
+        let from = if same {
             self.levels_read
         } else {
             self.levels = vec![None; channels];
             0
         };
-        if from == self.spreads.read.len() && self.levels_size == Some(size) {
+        if from == self.spreads.read.len() && same {
             return;
         }
         let each = (width_px as usize).max(1);
-        for spread in &self.spreads.read[from..] {
+        let mut fill = |spread: &Spread, keep: &dyn Fn(ChannelId) -> bool| {
             let columns = spread.columns(duration, width_px);
             for (&channel, columns) in spread.channels().iter().zip(columns.chunks(each)) {
-                if let Some(slot) = self.levels.get_mut(channel.0 as usize) {
+                if keep(channel)
+                    && let Some(slot) = self.levels.get_mut(channel.0 as usize)
+                {
                     *slot = Some(levels(columns).into());
                 }
             }
+        };
+        let shown = self.spreads.shown();
+        for spread in &self.spreads.read[from..] {
+            fill(spread, &|c| shown.is_none_or(|f| !f.signal.filters(c)));
         }
+        if !same {
+            for spread in shown.iter().flat_map(|f| &f.spreads) {
+                fill(spread, &|_| true);
+            }
+        }
+        self.levels_filtered = filtered;
         self.levels_size = Some(size);
         self.size_since = None;
         self.levels_read = self.spreads.read.len();
