@@ -163,6 +163,12 @@ pub fn pyramid_bytes(recording: &Recording) -> u64 {
     total - header_len as u64
 }
 
+/// As [`pyramid_bytes`], of the signal `filtering` gives.
+pub fn filtered_pyramid_bytes(recording: &Recording, filtering: &Filtering) -> u64 {
+    let (_, header_len, total) = layout(recording.grids(), Some(filtering));
+    total - header_len as u64
+}
+
 /// The header a complete sidecar with this key and layout has.
 fn header(key: &blake3::Hash, layouts: &[GridLayout], header_len: usize, total: u64) -> Vec<u8> {
     let mut h = vec![0u8; header_len];

@@ -20,6 +20,7 @@ fn row(center: f64, px_per_unit: f64, baseline: f64) -> Row {
         height: 40.0,
         px_per_unit,
         baseline,
+        offset_removed: false,
         color: [1.0; 4],
         clip: false,
     }

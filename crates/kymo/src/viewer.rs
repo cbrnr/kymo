@@ -12,9 +12,10 @@ use eframe::egui::{
     MouseWheelSource, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, TextFormat, TextStyle,
     TouchPhase, Ui, pos2, text::LayoutJob, vec2,
 };
+use kymo_core::pyramid;
 use kymo_core::service::TileService;
 use kymo_core::stim::EventOptions;
-use kymo_core::tile::{Query, query};
+use kymo_core::tile::{Query, View};
 use kymo_core::{AnnotationData, AnnotationId, ChannelId, ChannelKind, GridId, Origin};
 use kymo_core::{annotation_file, channel_file};
 
@@ -28,11 +29,12 @@ use crate::history::{self, Change, History, Mark};
 use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
-use crate::render::{Frame, Scene, faded};
+use crate::render::{Scene, faded};
 use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::settings::{Settings, TraceWidth};
+use crate::signal::{Filters, Picture, Signal};
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
@@ -72,6 +74,20 @@ const EDGE_GRIP: f32 = 4.0;
 /// The description new annotations start with: MNE treats descriptions starting with
 /// "BAD" as bad segments.
 pub const DEFAULT_DESCRIPTION: &str = "BAD";
+/// The longest the signal before stays on screen, in seconds, while a new one (filtered,
+/// filtered otherwise or as recorded) isn't there yet.
+pub const SWITCH_WAIT: f64 = 0.25;
+/// How long filters must be left alone, in seconds, before the overview of the filtered
+/// signal is built.
+pub const OVERVIEW_WAIT: f64 = 0.5;
+
+/// A signal waiting to be drawn in place of the one before.
+struct Switching {
+    /// When it was set, or the first of several.
+    from: f64,
+    /// The means the signal before is centered on.
+    means: HashMap<ChannelId, f64>,
+}
 
 /// What the pointer is over.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -174,6 +190,16 @@ pub struct Viewer {
     animations: bool,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
+    /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
+    /// them at, and since when its overview has been waiting to be asked for.
+    filters: Filters,
+    filters_at: Option<u64>,
+    overview_from: Option<f64>,
+    /// The signal drawn: the view's, or the one before while the view's isn't there yet.
+    signal: Signal,
+    switching: Option<Switching>,
+    /// Whether the last frame drew recorded signals faded where filtered ones were missing.
+    faded: bool,
     /// Whether the last frame drew a row on a mean not computed yet for its window.
     means_pending: bool,
     legend: Legend,
@@ -315,6 +341,12 @@ impl Viewer {
             motion: RowMotion::new(),
             animations: true,
             missing: 0,
+            filters: Filters::default(),
+            filters_at: None,
+            overview_from: None,
+            signal: Signal::default(),
+            switching: None,
+            faded: false,
             means_pending: false,
             marks: Marks::default(),
             pointed: String::new(),
@@ -598,9 +630,10 @@ impl Viewer {
         self.legend.sync(&self.document.annotations);
     }
 
-    /// Whether the last frame had every tile it wanted, none drawn from a coarser one.
+    /// Whether the last frame had every tile it wanted of the signal set, none drawn from a
+    /// coarser one.
     pub fn complete(&self) -> bool {
-        self.layout.is_some() && self.missing == 0
+        self.layout.is_some() && self.missing == 0 && self.switching.is_none()
     }
 
     /// Whether the last frame was final: every tile it wanted, each row centered on its
@@ -721,9 +754,43 @@ impl Viewer {
         self.types = types;
     }
 
-    /// The file the recording's pyramids live in, if they live in one.
-    pub fn sidecar_path(&self) -> Option<std::path::PathBuf> {
-        self.service().sidecar_path()
+    /// Filters channels by `filters` from the next frame on. What was drawn stays until the
+    /// new signal can be drawn whole, but for [`SWITCH_WAIT`] at most.
+    pub fn set_filters(&mut self, filters: Filters) {
+        if self.filters != filters {
+            self.filters = filters;
+            self.filters_at = None;
+        }
+    }
+
+    /// The signal the last frame drew.
+    pub fn signal(&self) -> &Signal {
+        &self.signal
+    }
+
+    /// Whether the last frame drew recorded signals faded where filtered ones were missing.
+    pub fn faded(&self) -> bool {
+        self.faded
+    }
+
+    /// The files the overviews of the recording and of its filtered signal live in, if they
+    /// live in any.
+    pub fn sidecar_paths(&self) -> Vec<std::path::PathBuf> {
+        let service = self.service();
+        let filtered = service.overview().and_then(|o| o.sidecar_path);
+        service.sidecar_path().into_iter().chain(filtered).collect()
+    }
+
+    /// The bytes the overviews of the recording and of its filtered signal, if it has one,
+    /// take when kept in memory.
+    pub fn overview_bytes(&self) -> u64 {
+        let service = self.service();
+        let recording = service.recording();
+        let filtered = service
+            .overview()
+            .and_then(|o| service.filtering(o.version))
+            .map_or(0, |f| pyramid::filtered_pyramid_bytes(recording, &f));
+        pyramid::pyramid_bytes(recording) + filtered
     }
 
     fn service(&self) -> &TileService {
@@ -733,12 +800,93 @@ impl Viewer {
     /// The physical value drawn at the middle of `channel`'s row: its mean over the window
     /// where it removes the offset (see [`ViewState::removes_offset`]), otherwise
     /// over the whole recording (over the window until the build has ended); the last one
-    /// computed, 0 until there is one. Always 0 for stim channels.
+    /// computed, 0 until there is one. Always 0 for stim channels and those a high-pass
+    /// centers.
     pub fn baseline(&self, channel: ChannelId) -> f64 {
-        if self.view.kind_of(channel).is_stim() {
+        if self.view.kind_of(channel).is_stim() || self.signal.high_passed(channel) {
             return 0.0;
         }
-        self.service().mean(channel).map_or(0.0, |m| m.value)
+        self.recorded_mean(channel)
+    }
+
+    /// The last mean computed of `channel` as recorded, 0 until there is one; while the
+    /// signal before is still drawn, the mean that belongs to it.
+    fn recorded_mean(&self, channel: ChannelId) -> f64 {
+        let held = self.switching.as_ref().and_then(|s| s.means.get(&channel));
+        held.copied()
+            .or_else(|| self.service().mean(channel).map(|m| m.value))
+            .unwrap_or(0.0)
+    }
+
+    /// What `channel` shows at `time` in a trace area `width_px` pixels wide.
+    fn read(&self, channel: ChannelId, time: f64, width_px: u32) -> Option<readout::Reading> {
+        readout::read(
+            &self.document.recording,
+            self.service().cache(),
+            &self.signal,
+            &self.view.tile_view(width_px),
+            channel,
+            time,
+        )
+    }
+
+    /// Brings the signal to show up to the filters and the channels' types, and asks for its
+    /// overview once they have been left alone for [`OVERVIEW_WAIT`].
+    fn follow_filters(&mut self, ctx: &egui::Context, now: f64) {
+        let service = live(&self.service);
+        let revision = self.view.kinds_revision();
+        let mut signal = self.view.signal().clone();
+        if self.filters_at != Some(revision) {
+            self.filters_at = Some(revision);
+            signal = self.filters.signal(service, |c| self.view.kind_of(c));
+            if signal != *self.view.signal() {
+                service.build_overview(None);
+                self.overview_from = Some(now + OVERVIEW_WAIT);
+                if signal == self.signal {
+                    self.switching = None;
+                } else if self.switching.is_none() {
+                    let channels = self.view.visible_channels().iter();
+                    let means = channels
+                        .filter_map(|&c| Some((c, service.mean(c)?.value)))
+                        .collect();
+                    self.switching = Some(Switching { from: now, means });
+                }
+            }
+        }
+        if let Some(from) = self.overview_from {
+            if now >= from {
+                service.build_overview(Some(signal.version()));
+                self.overview_from = None;
+            } else {
+                ctx.request_repaint_after_secs((from - now) as f32);
+            }
+        }
+        let ready = signal.is_filtered()
+            && service
+                .overview()
+                .is_some_and(|o| o.version == signal.version() && o.progress.complete);
+        self.view.set_signal(signal, ready);
+    }
+
+    /// What to draw of `drawn`: the signal set, once all of it is there or it has been
+    /// waited for long enough, otherwise the one before.
+    fn picture(&mut self, ctx: &egui::Context, drawn: &View, now: f64) -> Picture {
+        let of = |signal: &Signal| {
+            let cache = live(&self.service).cache();
+            Picture::of(&self.document.recording, drawn, signal, cache)
+        };
+        if let Some(switching) = &self.switching {
+            let picture = of(self.view.signal());
+            let waited = now - switching.from;
+            if waited < SWITCH_WAIT && (picture.missing() > 0 || self.means_pending) {
+                ctx.request_repaint_after_secs((SWITCH_WAIT - waited) as f32);
+                return of(&self.signal);
+            }
+            self.signal = self.view.signal().clone();
+            self.switching = None;
+            return picture;
+        }
+        of(&self.signal)
     }
 
     /// What readings of `channel` are measured from: its window mean where its type removes
@@ -1287,9 +1435,8 @@ impl Viewer {
                 let row = row.map(|id| (rec.channel(id).name.as_str(), None));
                 let channel = channel.map(|id| {
                     let info = rec.channel(id);
-                    let view = self.view.tile_view(self.width_px.max(1));
                     let (unit, factor) = reading_unit(rec, &self.view, id);
-                    let reading = readout::read(rec, service.cache(), &view, id, time).map(|r| {
+                    let reading = self.read(id, time, self.width_px.max(1)).map(|r| {
                         let r = r.relative_to(self.reading_baseline(id)).scaled(factor);
                         status::reading_text(r, &unit)
                     });
@@ -1392,15 +1539,16 @@ impl Viewer {
 
     /// The smallest and largest physical value of `channel` in the band, exact; `None`
     /// while tiles are missing (asked for here) or where no sample has a value.
-    fn band_extremes(
-        &self,
-        channel: ChannelId,
-        span: &Span,
-        version: kymo_core::tile::SignalVersion,
-    ) -> Option<(f64, f64)> {
+    fn band_extremes(&self, channel: ChannelId, span: &Span) -> Option<(f64, f64)> {
         let service = self.service();
         let rec = &self.document.recording;
-        match readout::extremes(rec, service.cache(), version, channel, span.inside.clone()) {
+        match readout::extremes(
+            rec,
+            service.cache(),
+            &self.signal,
+            channel,
+            span.inside.clone(),
+        ) {
             readout::Extremes::Ready(extremes) => extremes,
             readout::Extremes::Missing(keys) => {
                 // Behind the view's own tiles; again each frame, as a new view's request
@@ -1416,11 +1564,10 @@ impl Viewer {
     /// status line reads them (see [`Viewer::reading_baseline`], in the scale bar's unit) with their difference.
     fn measurement_details(&self, m: Measurement, span: &Span) -> String {
         let rec = &self.document.recording;
-        let view = self.view.tile_view(self.width_px.max(1));
         let (unit, factor) = reading_unit(rec, &self.view, m.channel);
         let baseline = self.reading_baseline(m.channel);
         let read = |t: f64| {
-            readout::read(rec, self.service().cache(), &view, m.channel, t)
+            self.read(m.channel, t, self.width_px.max(1))
                 .map(|r| r.relative_to(baseline).scaled(factor))
         };
         measure::details_text(

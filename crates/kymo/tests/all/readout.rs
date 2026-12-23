@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 
 use crate::common::{Fixture, Rng, channel, f32_rows, grid, i16_rows, i32_rows, walk};
+use kymo::signal::Signal;
 use kymo::ui::readout::{Extremes, Reading, extremes, read};
 use kymo_core::tile::{
     Level, SignalVersion, TileCache, TileKey, View, level_for, max_level, tiles_for_view,
@@ -129,7 +130,7 @@ fn readings_match_the_samples_at_every_zoom() {
             3 if case % 40 == 3 => duration + 1.0,
             _ => start + rng.uniform() * span,
         };
-        let got = read(&fx.recording, &cache, &v, id, time);
+        let got = read(&fx.recording, &cache, &Signal::default(), &v, id, time);
         let want = expected(fx, id, level, time);
         assert_eq!(
             got, want,
@@ -149,7 +150,14 @@ fn a_coarser_tile_stands_in_and_nothing_cached_reads_nothing() {
     assert_eq!(level_for(grid, &v), Level::RAW);
     let time = 11.0;
     assert_eq!(
-        read(&fx.recording, &TileCache::new(1 << 30), &v, id, time),
+        read(
+            &fx.recording,
+            &TileCache::new(1 << 30),
+            &Signal::default(),
+            &v,
+            id,
+            time
+        ),
         None
     );
 
@@ -161,7 +169,7 @@ fn a_coarser_tile_stands_in_and_nothing_cached_reads_nothing() {
         ..tiles_for_view(&fx.recording, &v)[0]
     };
     let cache = fx.cache([key]);
-    let got = read(&fx.recording, &cache, &v, id, time);
+    let got = read(&fx.recording, &cache, &Signal::default(), &v, id, time);
     assert_eq!(got, expected(fx, id, top, time));
     assert!(matches!(got, Some(Reading::Range { .. })), "{got:?}");
 }
@@ -172,15 +180,31 @@ fn gaps_and_nans_read_nothing() {
     let gap = ChannelId(0);
     let v = view(64.0..66.0, 1000, &[gap]);
     let cache = fx.cache(tiles_for_view(&fx.recording, &v));
-    assert_eq!(read(&fx.recording, &cache, &v, gap, 65.0), None);
+    assert_eq!(
+        read(&fx.recording, &cache, &Signal::default(), &v, gap, 65.0),
+        None
+    );
 
     let float = ChannelId(34);
     let grid = fx.grid_of(float);
     let nan = grid.time_of(997 * 5);
     let v = view(nan - 0.5..nan + 0.5, 1000, &[float]);
     let cache = fx.cache(tiles_for_view(&fx.recording, &v));
-    assert_eq!(read(&fx.recording, &cache, &v, float, nan), None);
-    assert!(read(&fx.recording, &cache, &v, float, nan + 1.0 / 250.0).is_some());
+    assert_eq!(
+        read(&fx.recording, &cache, &Signal::default(), &v, float, nan),
+        None
+    );
+    assert!(
+        read(
+            &fx.recording,
+            &cache,
+            &Signal::default(),
+            &v,
+            float,
+            nan + 1.0 / 250.0
+        )
+        .is_some()
+    );
 }
 
 /// The extremes of `range` from the samples, gaps and NaN left out.
@@ -209,7 +233,7 @@ fn extremes_match_the_samples_and_wait_for_every_tile() {
         let range = start..start + n + u64::from(case % 7 == 0) * 10;
         let none = TileCache::new(1 << 30);
         let Extremes::Missing(keys) =
-            extremes(&fx.recording, &none, SignalVersion::RAW, id, range.clone())
+            extremes(&fx.recording, &none, &Signal::default(), id, range.clone())
         else {
             // Nothing to read: an empty range.
             assert!(range.start.min(len) >= range.end.min(len), "{range:?}");
@@ -223,14 +247,14 @@ fn extremes_match_the_samples_and_wait_for_every_tile() {
             let got = extremes(
                 &fx.recording,
                 &partial,
-                SignalVersion::RAW,
+                &Signal::default(),
                 id,
                 range.clone(),
             );
             assert_eq!(got, Extremes::Missing(vec![keys[0]]), "{range:?}");
         }
         let cache = fx.cache(keys.iter().copied());
-        let got = extremes(&fx.recording, &cache, SignalVersion::RAW, id, range.clone());
+        let got = extremes(&fx.recording, &cache, &Signal::default(), id, range.clone());
         let want = brute_extremes(fx, id, range.start..range.end.min(len));
         assert_eq!(got, Extremes::Ready(want), "channel {id:?} over {range:?}");
     }
@@ -240,7 +264,7 @@ fn extremes_match_the_samples_and_wait_for_every_tile() {
     let Extremes::Missing(keys) = extremes(
         &fx.recording,
         &TileCache::new(1 << 30),
-        SignalVersion::RAW,
+        &Signal::default(),
         gap,
         range.clone(),
     ) else {
@@ -248,7 +272,7 @@ fn extremes_match_the_samples_and_wait_for_every_tile() {
     };
     let cache = fx.cache(keys);
     assert_eq!(
-        extremes(&fx.recording, &cache, SignalVersion::RAW, gap, range),
+        extremes(&fx.recording, &cache, &Signal::default(), gap, range),
         Extremes::Ready(None)
     );
 }
@@ -288,7 +312,7 @@ fn stim_channels_read_their_codes() {
         let v = view(0.0..span, width, &[id]);
         let cache = fx.cache(tiles_for_view(&fx.recording, &v));
         let time = 0.35 * span;
-        let got = read(&fx.recording, &cache, &v, id, time).unwrap();
+        let got = read(&fx.recording, &cache, &Signal::default(), &v, id, time).unwrap();
         let level = level_for(fx.grid_of(id), &v);
         let sample = (time * 100.0).round() as u64;
         let want = if level == Level::RAW {

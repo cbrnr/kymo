@@ -49,7 +49,7 @@ fn without_triggers(name: &str) -> TempFile {
 /// fonts, the same on every platform, and default settings but for the minimap, off so the
 /// tests start with the time scrollbar (those that need it turn it on), and the menu bar
 /// (see [`settings`]).
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options {
         sidecar_dir: None,
         menus: Menus::Egui(Platform::Linux),
@@ -69,7 +69,7 @@ fn options() -> Options {
 
 /// The default settings, but with the menu bar shown, so the tests can use it (those of
 /// the menu button hide it).
-fn settings() -> Settings {
+pub(crate) fn settings() -> Settings {
     Settings {
         menu_bar: true,
         ..Settings::default()
@@ -83,7 +83,7 @@ fn system_fonts(ctx: &egui::Context) {
     ));
 }
 
-const SIZE: egui::Vec2 = egui::vec2(1200.0, 700.0);
+pub(crate) const SIZE: egui::Vec2 = egui::vec2(1200.0, 700.0);
 
 /// kittest's harness builder, its screenshots rendered on the shared GPU (see
 /// [`shared_gpu`]), created at the first screenshot as kittest's own renderer is, rather
@@ -92,7 +92,7 @@ const SIZE: egui::Vec2 = egui::vec2(1200.0, 700.0);
 ///
 /// The shared GPU is looked up at the first screenshot too: a test that takes none never
 /// waits for it to be created.
-fn builder<S>() -> HarnessBuilder<S> {
+pub(crate) fn builder<S>() -> HarnessBuilder<S> {
     Harness::builder().renderer(LazyRenderer::new(|| match shared_gpu() {
         Some(gpu) => WgpuTestRenderer::from_setup(egui_wgpu::WgpuSetup::Existing(gpu.clone())),
         None => WgpuTestRenderer::new(),
@@ -100,7 +100,7 @@ fn builder<S>() -> HarnessBuilder<S> {
 }
 
 /// The window opening `path`, without a GPU: egui skips the trace renderer's callback.
-fn window(path: &Path) -> Harness<'static, KymoApp> {
+pub(crate) fn window(path: &Path) -> Harness<'static, KymoApp> {
     window_from(builder().with_size(SIZE), path)
 }
 
@@ -114,7 +114,10 @@ fn screenshot_window_sized(path: &Path, size: egui::Vec2) -> Harness<'static, Ky
     window_from(builder().with_size(size), path)
 }
 
-fn window_from(builder: HarnessBuilder<KymoApp>, path: &Path) -> Harness<'static, KymoApp> {
+pub(crate) fn window_from(
+    builder: HarnessBuilder<KymoApp>,
+    path: &Path,
+) -> Harness<'static, KymoApp> {
     builder.build_eframe(|cc| {
         // eframe installs it before the app starts; the measurement's → needs it.
         system_fonts(&cc.egui_ctx);
@@ -128,7 +131,7 @@ fn window_from(builder: HarnessBuilder<KymoApp>, path: &Path) -> Harness<'static
 }
 
 /// ⌘ on macOS, Ctrl elsewhere, as winit reports them.
-fn command() -> Modifiers {
+pub(crate) fn command() -> Modifiers {
     let base = if cfg!(target_os = "macos") {
         Modifiers::MAC_CMD
     } else {
@@ -138,7 +141,11 @@ fn command() -> Modifiers {
 }
 
 /// Steps until `done` holds, sleeping between steps for the background threads.
-fn step_until(harness: &mut Harness<'_, KymoApp>, what: &str, done: impl Fn(&KymoApp) -> bool) {
+pub(crate) fn step_until(
+    harness: &mut Harness<'_, KymoApp>,
+    what: &str,
+    done: impl Fn(&KymoApp) -> bool,
+) {
     let start = Instant::now();
     while !done(harness.state()) {
         assert!(
@@ -153,12 +160,12 @@ fn step_until(harness: &mut Harness<'_, KymoApp>, what: &str, done: impl Fn(&Kym
 
 /// Whether the status line reads a value in µV (EEG's unit, whatever the file says); the
 /// annotations under the pointer may follow it.
-fn has_reading(status: &str) -> bool {
+pub(crate) fn has_reading(status: &str) -> bool {
     status.split(" · ").any(|part| part.ends_with(" \u{b5}V"))
 }
 
 /// Opens the recording and waits for the pyramid build and every tile of the view.
-fn ready(harness: &mut Harness<'_, KymoApp>) {
+pub(crate) fn ready(harness: &mut Harness<'_, KymoApp>) {
     step_until(harness, "the recording", |app| app.viewer().is_some());
     step_until(harness, "the build and the tiles", |app| {
         let viewer = app.viewer().unwrap();
@@ -239,12 +246,12 @@ fn keys_move_the_view() {
     harness.get_by_label(start::TITLE);
 }
 
-fn viewer<'h>(harness: &'h Harness<'_, KymoApp>) -> &'h Viewer {
+pub(crate) fn viewer<'h>(harness: &'h Harness<'_, KymoApp>) -> &'h Viewer {
     harness.state().viewer().unwrap()
 }
 
 /// Moves the pointer to `pos` and lets the window see it.
-fn hover(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
+pub(crate) fn hover(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
     harness.hover_at(pos);
     harness.step();
 }
@@ -279,7 +286,7 @@ fn double_click(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
 }
 
 /// [`window`] with frames of 1/60 s rather than kittest's 1/4 s, for a double click.
-fn window_with_short_frames(path: &Path) -> Harness<'static, KymoApp> {
+pub(crate) fn window_with_short_frames(path: &Path) -> Harness<'static, KymoApp> {
     window_from(builder().with_size(SIZE).with_step_dt(1.0 / 60.0), path)
 }
 
@@ -1263,7 +1270,7 @@ fn checkable_menu_items_show_a_checkbox_or_radio_button() {
 
 /// A preset with every channel's physical range moved by `offset`, as amplifiers with a
 /// DC offset record it (BioSemi files sit tens of millivolts off zero).
-fn offset_preset(name: &str, offset: f64) -> TempFile {
+pub(crate) fn offset_preset(name: &str, offset: f64) -> TempFile {
     let mut spec = kymo_testgen::Spec::preset(name).unwrap();
     for channel in spec.channels.iter_mut().filter(|c| !c.trigger) {
         channel.physical_min += offset;
@@ -1275,7 +1282,7 @@ fn offset_preset(name: &str, offset: f64) -> TempFile {
 }
 
 /// The mean of `channel` over the samples of `time` that aren't NaN, brute force.
-fn window_mean(
+pub(crate) fn window_mean(
     rec: &kymo_core::Recording,
     channel: kymo_core::ChannelId,
     time: std::ops::Range<f64>,
@@ -1570,7 +1577,7 @@ fn stim_channels_read_their_codes_removing_offset_or_not() {
 
 /// bdf+c-small with its channels relabeled to five types: A1 and A2 (EEG), "EOG L",
 /// "ECG" and Status (stim).
-fn typed_preset() -> TempFile {
+pub(crate) fn typed_preset() -> TempFile {
     let mut spec = kymo_testgen::Spec::preset("bdf+c-small").unwrap();
     spec.channels[2].label = "EOG L".into();
     spec.channels[3].label = "ECG".into();
@@ -2369,7 +2376,7 @@ fn the_format_is_a_button() {
 }
 
 /// The channel named `name`.
-fn channel_named(harness: &Harness<'_, KymoApp>, name: &str) -> kymo_core::ChannelId {
+pub(crate) fn channel_named(harness: &Harness<'_, KymoApp>, name: &str) -> kymo_core::ChannelId {
     let rec = &viewer(harness).document().recording;
     let i = rec.channels().iter().position(|c| c.name == name).unwrap();
     kymo_core::ChannelId(i as u32)
@@ -2596,7 +2603,7 @@ fn menu_item<'h>(harness: &'h Harness<'_, KymoApp>, label: &'h str) -> egui_kitt
 
 /// Changes the type of channel `name` (and those selected with it) by its menu: Change Type
 /// To, then `path` ("EEG", or "Other Types" and a type).
-fn change_type(harness: &mut Harness<'_, KymoApp>, name: &str, path: &[&str]) {
+pub(crate) fn change_type(harness: &mut Harness<'_, KymoApp>, name: &str, path: &[&str]) {
     channel_options(harness, name);
     menu_path(harness, &[CHANGE_TYPE]);
     menu_path(harness, path);
@@ -4490,7 +4497,7 @@ fn settings_clear_the_disk_cache() {
         )
     });
     ready(&mut harness);
-    let open = viewer(&harness).sidecar_path().unwrap();
+    let open = viewer(&harness).sidecar_paths().remove(0);
     assert!(open.exists());
 
     choose(&mut harness, "Edit", "Settings");
@@ -4563,7 +4570,7 @@ fn settings_limit_the_disk_cache() {
     }
     harness.get_by_label_contains(" in 1 file");
     assert!(!other.exists());
-    let open = viewer(&harness).sidecar_path().unwrap();
+    let open = viewer(&harness).sidecar_paths().remove(0);
     assert!(open.exists());
     assert!(foreign.exists());
     let recording = &viewer(&harness).document().recording;
@@ -4579,7 +4586,7 @@ fn settings_limit_the_disk_cache() {
             v.document().path == second.path() && !v.status().right.contains("Building")
         })
     });
-    assert_eq!(viewer(&harness).sidecar_path(), None);
+    assert!(viewer(&harness).sidecar_paths().is_empty());
     step_until(&mut harness, "trimming", |_| !open.exists());
     let left: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -4612,7 +4619,7 @@ fn a_session_disk_cache_goes_when_kymo_quits() {
         app.viewer()
             .is_some_and(|v| !v.status().right.contains("Building"))
     });
-    let first_cache = viewer(&harness).sidecar_path().unwrap();
+    let first_cache = viewer(&harness).sidecar_paths().remove(0);
 
     let ctx = harness.ctx.clone();
     harness.state_mut().open(&ctx, second.path().to_owned());
@@ -4621,7 +4628,7 @@ fn a_session_disk_cache_goes_when_kymo_quits() {
             v.document().path == second.path() && !v.status().right.contains("Building")
         })
     });
-    let second_cache = viewer(&harness).sidecar_path().unwrap();
+    let second_cache = viewer(&harness).sidecar_paths().remove(0);
     harness.run_steps(10);
     assert!(first_cache.exists() && second_cache.exists());
 
@@ -5174,7 +5181,7 @@ fn esc_and_close_close_the_window_in_front() {
 }
 
 /// The point in the traces at time `t`, `dy` points below their top.
-fn at_time(harness: &Harness<'_, KymoApp>, t: f64, dy: f32) -> egui::Pos2 {
+pub(crate) fn at_time(harness: &Harness<'_, KymoApp>, t: f64, dy: f32) -> egui::Pos2 {
     let traces = viewer(harness).layout().unwrap().traces;
     let x = viewer(harness).view().x_at(t, f64::from(traces.width()));
     egui::pos2(traces.left() + x as f32, traces.top() + dy)
@@ -10069,7 +10076,7 @@ fn channels_are_named_within_their_streams() {
 }
 
 /// Two EEG channels, Cz and Pz, at 20 Hz for a minute: 20 s on screen draw every sample.
-fn slow_preset() -> TempFile {
+pub(crate) fn slow_preset() -> TempFile {
     use kymo_testgen::{ChannelSpec, Format, Spec};
     let channels = ["Cz", "Pz"]
         .map(|label| ChannelSpec::eeg(label, 20, Format::Edf))
@@ -10078,7 +10085,7 @@ fn slow_preset() -> TempFile {
 }
 
 /// A ⇧-drag from `from` to `to`, through the middle.
-fn shift_drag(harness: &mut Harness<'_, KymoApp>, from: egui::Pos2, to: egui::Pos2) {
+pub(crate) fn shift_drag(harness: &mut Harness<'_, KymoApp>, from: egui::Pos2, to: egui::Pos2) {
     harness.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
     drag(harness, from, to);
     harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
@@ -10086,7 +10093,7 @@ fn shift_drag(harness: &mut Harness<'_, KymoApp>, from: egui::Pos2, to: egui::Po
 }
 
 /// The middle of the first row's height, from the traces' top.
-fn first_row(harness: &Harness<'_, KymoApp>) -> f32 {
+pub(crate) fn first_row(harness: &Harness<'_, KymoApp>) -> f32 {
     let traces = viewer(harness).layout().unwrap().traces;
     0.5 * traces.height() / viewer(harness).view().rows() as f32
 }
@@ -10114,7 +10121,7 @@ fn measurement_label(harness: &Harness<'_, KymoApp>) -> Option<[String; 2]> {
 }
 
 /// The measurement's label once its amplitude is known, as tiles may still be arriving.
-fn settled_measurement(harness: &mut Harness<'_, KymoApp>) -> [String; 2] {
+pub(crate) fn settled_measurement(harness: &mut Harness<'_, KymoApp>) -> [String; 2] {
     let start = Instant::now();
     loop {
         if let Some(label) = measurement_label(harness)
@@ -10134,7 +10141,7 @@ fn settled_measurement(harness: &mut Harness<'_, KymoApp>) -> [String; 2] {
 
 /// The status line while the pointer is at `pos` (in the band: the measurement's details),
 /// once both ends read.
-fn settled_details(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) -> String {
+pub(crate) fn settled_details(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) -> String {
     hover(harness, pos);
     let start = Instant::now();
     loop {
@@ -10154,7 +10161,7 @@ fn settled_details(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) -> Strin
 
 /// The numbers of the readings part of a measurement's details ("Cz 1.5 µV → −2 µV, Δ
 /// −3.5 µV"), with the unit of the first.
-fn measured_numbers(details: &str) -> (Vec<f64>, String) {
+pub(crate) fn measured_numbers(details: &str) -> (Vec<f64>, String) {
     // The channel's name, then its values.
     let values = details.rsplit(" \u{b7} ").next().unwrap();
     let values = values.split_once(' ').unwrap().1;
@@ -10220,7 +10227,7 @@ fn painted_dots(harness: &Harness<'_, KymoApp>) -> Vec<egui::Pos2> {
 }
 
 /// A channel's physical samples `range`, brute force from the file.
-fn samples_of(
+pub(crate) fn samples_of(
     harness: &Harness<'_, KymoApp>,
     id: kymo_core::ChannelId,
     range: std::ops::Range<u64>,

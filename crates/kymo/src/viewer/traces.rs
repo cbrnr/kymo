@@ -137,6 +137,7 @@ impl Viewer {
         let asked = self.show_bars(ui, id, &region);
         self.point(ui, &region);
         self.follow_paper_scale(ui.ctx(), traces);
+        self.follow_filters(ui.ctx(), now);
         self.request_tiles(width_px);
 
         let visuals = ui.visuals();
@@ -164,17 +165,21 @@ impl Viewer {
         let slots = self.motion.rows(&self.view);
         let mut drawn = self.view.tile_view(width_px);
         drawn.channels = slots.iter().map(|&(c, _)| c).collect();
-        let query = query(&self.document.recording, &drawn, self.service().cache());
-        self.missing = query.missing.len();
+        let picture = self.picture(ui.ctx(), &drawn, now);
+        self.missing = picture.missing();
+        self.faded = !picture.faded.draw.is_empty();
+        let query = picture.drawn();
         let hidden = self.fit_waiting(ui.ctx(), &query, width_px, now);
         let scene = self.scene(&slots, &region, visuals, hidden);
         let absolute = self.absolute_rows(&scene, &slots);
         let label_height = ui.fonts_mut(|f| f.row_height(&region.small));
         let values = self.values_of(&absolute, region.height(), f64::from(label_height));
-        let edges = self.edges_of(&absolute, &query);
+        let edges = self.edges_of(&scene, &slots, &query);
         // Under the traces, as the grid is.
         self.draw_zero_lines(&overlay, &region, &values, visuals);
-        let frame = Frame::new(&self.document.recording, &scene, &query);
+        let frame = picture.frame(&self.document.recording, &scene, &self.signal, |c| {
+            self.recorded_mean(c)
+        });
         gpu.paint(&painter, traces, frame, self.serial);
         if let Some(error) = gpu.error() {
             draw_error(&painter, &region, error, visuals);
@@ -595,8 +600,10 @@ impl Viewer {
         // With Paper Scale a recording opens at the types' sensitivities, fitted only where
         // there are none; fitted all the same for when Paper Scale is turned off.
         let paper_opening = self.opening_fit && self.view.paper_scale();
-        if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
-            let mut fit = scale::fit(&self.document.recording, &self.view, query, width_px);
+        let ready = query.missing.is_empty() && self.switching.is_none();
+        if self.auto_scale && ready && self.view.arrived() {
+            let recording = &self.document.recording;
+            let mut fit = scale::fit(recording, &self.view, &self.signal, query, width_px);
             if self.opening_fit {
                 // Stim channels open at 1 per row, where every code shows, if cut off: one
                 // large code at the start would flatten all others.
@@ -645,7 +652,8 @@ impl Viewer {
         scene
     }
 
-    /// The rows of `scene` with absolute values, neither stim nor removing the offset.
+    /// The rows of `scene` with absolute values: neither stim, nor removing the offset, nor
+    /// centered by a high-pass.
     fn absolute_rows(&self, scene: &Scene, slots: &[(ChannelId, Slot)]) -> Vec<AbsoluteRow> {
         scene
             .rows
@@ -653,7 +661,9 @@ impl Viewer {
             .zip(slots)
             .filter(|(row, _)| {
                 let c = row.channel;
-                !self.view.kind_of(c).is_stim() && !self.view.removes_offset(c)
+                !self.view.kind_of(c).is_stim()
+                    && !self.view.removes_offset(c)
+                    && !self.signal.high_passed(c)
             })
             .map(|(row, &(channel, slot))| AbsoluteRow {
                 channel,
@@ -708,16 +718,33 @@ impl Viewer {
         values
     }
 
-    /// The rows whose trace is wholly beyond an edge, for a marker there: only those with
-    /// absolute values can be, as a window mean lies within what the window draws.
-    fn edges_of(&self, rows: &[AbsoluteRow], query: &Query) -> Vec<(ChannelId, Slot, Edge)> {
-        let spans: HashMap<ChannelId, (f64, f64)> = rows
+    /// The rows of `scene` whose trace is wholly beyond an edge, for a marker there. Those
+    /// centered on their window mean are left out, as it lies within what the window draws,
+    /// and so are stim rows, which clip their trace.
+    fn edges_of(
+        &self,
+        scene: &Scene,
+        slots: &[(ChannelId, Slot)],
+        query: &Query,
+    ) -> Vec<(ChannelId, Slot, Edge)> {
+        let spans: HashMap<ChannelId, (f64, f64)> = scene
+            .rows
             .iter()
-            .map(|row| (row.channel, (row.baseline, row.amplitude)))
+            .filter(|row| {
+                let c = row.channel;
+                let centered = self.view.removes_offset(c) && !self.signal.high_passed(c);
+                !self.view.kind_of(c).is_stim() && !centered
+            })
+            .map(|row| {
+                let amplitude = self.view.channel_amplitude(row.channel);
+                (row.channel, (row.baseline, amplitude))
+            })
             .collect();
-        let sides = scale::window_edges(&self.document.recording, &self.view, query, &spans);
-        rows.iter()
-            .filter_map(|row| Some((row.channel, row.slot, *sides.get(&row.channel)?)))
+        let recording = &self.document.recording;
+        let sides = scale::window_edges(recording, &self.view, &self.signal, query, &spans);
+        slots
+            .iter()
+            .filter_map(|&(channel, slot)| Some((channel, slot, *sides.get(&channel)?)))
             .collect()
     }
 
@@ -853,9 +880,8 @@ impl Viewer {
         }
         let rec = &self.document.recording;
         let (unit, factor) = reading_unit(rec, &self.view, measurement.channel);
-        let version = self.view.tile_view(width_px).version;
         let peak_to_peak = self
-            .band_extremes(measurement.channel, &span, version)
+            .band_extremes(measurement.channel, &span)
             .map(|(lo, hi)| (hi - lo) * factor.abs());
         let mut values = LayoutJob::default();
         let name = &rec.channel(measurement.channel).name;
@@ -933,7 +959,6 @@ impl Viewer {
         if !slot.shows() {
             return None;
         }
-        let rec = &self.document.recording;
         let height = f64::from(traces.height());
         let row_height = slot.height * height;
         let center = slot.center() * height;
@@ -950,10 +975,7 @@ impl Viewer {
         } else {
             traces.y_range()
         };
-        let view = self.view.tile_view(width_px);
-        let Some(readout::Reading::Value(v)) =
-            readout::read(rec, self.service().cache(), &view, channel, t)
-        else {
+        let Some(readout::Reading::Value(v)) = self.read(channel, t, width_px) else {
             return None;
         };
         let y = traces.top() + (center - (v - baseline) * per_unit) as f32;
@@ -974,9 +996,9 @@ impl Viewer {
         visuals: &egui::Visuals,
     ) {
         let rec = &self.document.recording;
-        let view = self.view.tile_view(width_px);
         let (unit, factor) = reading_unit(rec, &self.view, channel);
-        let Some(reading) = readout::read(rec, self.service().cache(), &view, channel, time)
+        let Some(reading) = self
+            .read(channel, time, width_px)
             .map(|r| r.relative_to(self.reading_baseline(channel)).scaled(factor))
         else {
             return;

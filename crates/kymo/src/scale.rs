@@ -21,6 +21,7 @@ use kymo_core::tile::{Level, Query, TileData, samples_in};
 use kymo_core::{ChannelId, Recording};
 
 use crate::row_values::{Edge, edge};
+use crate::signal::Signal;
 use crate::view::{ScaleGroup, ViewState};
 
 /// The share of a type's deviations that stays within the rows.
@@ -31,11 +32,12 @@ pub const PERCENTILE: f64 = 0.99;
 pub const STIM_HEADROOM: f64 = 1.1;
 
 /// Per scale group with a good, non-flat channel on screen, the amplitude per channel
-/// spacing (SI units) that fits what `query` draws of the window of `view` in a trace area
-/// `width_px` pixels wide; none for stim channels with only code 0 there.
+/// spacing (SI units) that fits what `query` draws of `signal` in the window of `view`, in a
+/// trace area `width_px` pixels wide; none for stim channels with only code 0 there.
 pub fn fit(
     recording: &Recording,
     view: &ViewState,
+    signal: &Signal,
     query: &Query,
     width_px: u32,
 ) -> HashMap<ScaleGroup, f64> {
@@ -55,15 +57,22 @@ pub fn fit(
     // Per channel and pixel column, the lowest and highest value drawn there, in SI.
     let mut drawn: HashMap<ChannelId, Vec<(f64, f64)>> = HashMap::new();
     let want = |c: ChannelId| wanted.contains_key(&c);
-    visit_drawn(recording, view, query, want, |channel, t, low, high| {
-        let to_si = view.to_si(channel);
-        let columns = drawn
-            .entry(channel)
-            .or_insert_with(|| vec![(f64::INFINITY, f64::NEG_INFINITY); width]);
-        let (lo, hi) = &mut columns[column(t)];
-        *lo = lo.min(low * to_si);
-        *hi = hi.max(high * to_si);
-    });
+    visit_drawn(
+        recording,
+        view,
+        signal,
+        query,
+        want,
+        |channel, t, low, high| {
+            let to_si = view.to_si(channel);
+            let columns = drawn
+                .entry(channel)
+                .or_insert_with(|| vec![(f64::INFINITY, f64::NEG_INFINITY); width]);
+            let (lo, hi) = &mut columns[column(t)];
+            *lo = lo.min(low * to_si);
+            *hi = hi.max(high * to_si);
+        },
+    );
 
     let mut deviations: HashMap<ScaleGroup, Vec<f64>> = HashMap::new();
     for (channel, mut items) in drawn {
@@ -103,14 +112,15 @@ pub fn fit(
 const EDGE_BLOCK: usize = 512;
 
 /// Per channel of `rows` (its row's baseline and amplitude, in its own unit) whose trace
-/// lies wholly beyond an edge of its row over the window of `view`, as `query` draws it,
-/// that edge (see [`edge`]). The scan goes through each tile's contiguous run of a
+/// lies wholly beyond an edge of its row over the window of `view`, as `query` draws
+/// `signal`, that edge (see [`edge`]). The scan goes through each tile's contiguous run of a
 /// channel's items in view in blocks, a min/max in native units each, and leaves a channel
 /// as soon as its trace has shown to be in its row (or on both sides of it): the first
 /// block for a trace in its row, all of the window only for one that left it.
 pub fn window_edges(
     recording: &Recording,
     view: &ViewState,
+    signal: &Signal,
     query: &Query,
     rows: &HashMap<ChannelId, (f64, f64)>,
 ) -> HashMap<ChannelId, Edge> {
@@ -136,13 +146,16 @@ pub fn window_edges(
             let Some(&(baseline, amplitude)) = rows.get(&channel) else {
                 continue;
             };
+            if signal.version_of(channel) != key.version {
+                continue;
+            }
             let state = seen
                 .entry(channel)
                 .or_insert(Some((f64::INFINITY, f64::NEG_INFINITY)));
             let Some(extremes) = state else {
                 continue;
             };
-            let (gain, offset) = recording.channel(channel).tile_scaling();
+            let (gain, offset) = signal.tile_scaling(recording, channel);
             let base = row * tile.len();
             'runs: for valid in tile.valid() {
                 let lo = u64::from(valid.start).max(items.start) as usize;
@@ -241,6 +254,7 @@ fn float_extremes(values: &[f32]) -> (f64, f64) {
 fn visit_drawn(
     recording: &Recording,
     view: &ViewState,
+    signal: &Signal,
     query: &Query,
     wanted: impl Fn(ChannelId) -> bool,
     mut visit: impl FnMut(ChannelId, f64, f64, f64),
@@ -260,10 +274,10 @@ fn visit_drawn(
         let bucket = key.level.bucket_len();
         let items = (start - first_sample) / bucket..(end - first_sample).div_ceil(bucket);
         for (row, &channel) in key.block.channels(grid).iter().enumerate() {
-            if !wanted(channel) {
+            if !wanted(channel) || signal.version_of(channel) != key.version {
                 continue;
             }
-            let (gain, offset) = recording.channel(channel).tile_scaling();
+            let (gain, offset) = signal.tile_scaling(recording, channel);
             let physical = |native: f64| native * gain + offset;
             for valid in tile.valid() {
                 let lo = u64::from(valid.start).max(items.start);

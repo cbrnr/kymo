@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 
 pub use build::PyramidBuilder;
 pub use filtered::FilteredBuilder;
-pub use sidecar::{Sidecar, SidecarError, pyramid_bytes};
+pub use sidecar::{Sidecar, SidecarError, filtered_pyramid_bytes, pyramid_bytes};
 pub use spread::Spread;
 
 use crate::stim::{Change, StimChanges};

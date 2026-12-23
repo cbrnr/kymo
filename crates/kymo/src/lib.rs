@@ -31,6 +31,7 @@ pub mod scale;
 pub mod scale_bar;
 pub mod settings;
 pub mod shortcuts;
+pub mod signal;
 pub mod stim_annotations;
 pub mod types;
 pub mod ui;

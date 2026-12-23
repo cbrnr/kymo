@@ -6,11 +6,15 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use kymo_core::tile::{Direction, SignalVersion, TileKey, View, prefetch, samples_in};
+use kymo_core::tile::{
+    Direction, MAX_FILTERED_LEVEL, SignalVersion, TileKey, View, prefetch, samples_in,
+    tiles_for_view,
+};
 use kymo_core::{ChannelId, ChannelKind, Quantity, Recording, StreamContent, Unit};
 
 use crate::action::{Action, Gesture};
 use crate::motion;
+use crate::signal::Signal;
 use crate::types::{self, TypeSettings};
 
 /// Seconds shown at first and after [`Action::DefaultWindow`], unless set otherwise.
@@ -256,6 +260,9 @@ pub struct ViewState {
     kinds: Vec<ChannelKind>,
     /// Per channel (by id): its type as the file gives it.
     file_kinds: Vec<ChannelKind>,
+    /// The signal to show, and whether the overview of its filtered channels is there.
+    signal: Signal,
+    overview: bool,
     /// Counts the changes of channels' types, for [`kinds_revision`](Self::kinds_revision).
     kinds_revision: u64,
     /// The channels selected in the channel list, and the one a range selection starts
@@ -301,7 +308,7 @@ pub struct ViewState {
     bad: BTreeSet<ChannelId>,
     direction: Direction,
     generation: u64,
-    requested: Option<View>,
+    requested: Option<(View, SignalVersion, bool)>,
     /// The baseline windows last asked for.
     mean_requested: Vec<(ChannelId, Range<u64>)>,
     /// How far the traces and rows are drawn beyond the recording's edges while rubber
@@ -356,6 +363,8 @@ impl ViewState {
             file_kinds: kinds.clone(),
             kinds,
             kinds_revision: 0,
+            signal: Signal::default(),
+            overview: false,
             selected: BTreeSet::new(),
             anchor: None,
             to_si: channels.iter().map(|c| c.unit.to_si).collect(),
@@ -1659,7 +1668,20 @@ impl ViewState {
         self.rows_order.get(row.floor() as usize).copied()
     }
 
-    /// What the tiles must cover for a trace area `width_px` physical pixels wide.
+    /// The signal to show, whose tiles and means are asked for.
+    pub fn signal(&self) -> &Signal {
+        &self.signal
+    }
+
+    /// Asks for the tiles of `signal` from the next [`request`](Self::request) on, and until
+    /// its filtered channels have their `overview` for what stands in for them, too.
+    pub fn set_signal(&mut self, signal: Signal, overview: bool) {
+        self.signal = signal;
+        self.overview = overview;
+    }
+
+    /// What the tiles must cover for a trace area `width_px` physical pixels wide, of the
+    /// signal as recorded.
     pub fn tile_view(&self, width_px: u32) -> View {
         View {
             version: SignalVersion::RAW,
@@ -1685,13 +1707,40 @@ impl ViewState {
         max_bytes: usize,
     ) -> Option<(u64, Vec<TileKey>)> {
         let view = self.tile_view(width_px);
-        if self.requested.as_ref() == Some(&view) {
+        let asked = (view, self.signal.version(), self.overview);
+        if self.requested.as_ref() == Some(&asked) {
             return None;
         }
-        let keys = prefetch(recording, &view, self.direction, max_bytes);
-        self.requested = Some(view);
+        let keys = self.keys(recording, &asked.0, max_bytes);
+        self.requested = Some(asked);
         self.generation += 1;
         Some((self.generation, keys))
+    }
+
+    /// The tiles for `view` and around it, most urgent first: with filtered channels, those
+    /// on screen come before any others, then what stands in for the filtered ones while
+    /// they wait for their overview.
+    fn keys(&self, recording: &Recording, view: &View, max_bytes: usize) -> Vec<TileKey> {
+        let around = |view: &View, bytes| prefetch(recording, view, self.direction, bytes);
+        if !self.signal.is_filtered() {
+            return around(view, max_bytes);
+        }
+        let views = self.signal.views(view);
+        let [raw, filtered] = views.each_ref().map(|view| {
+            let share = view.channels.len() as f64 / self.visible_channels().len().max(1) as f64;
+            let mut keys = around(view, (max_bytes as f64 * share) as usize);
+            let rest = keys.split_off(tiles_for_view(recording, view).len());
+            (keys, rest)
+        });
+        let mut behind = Vec::new();
+        if !self.overview && filtered.0.iter().any(|k| k.level > MAX_FILTERED_LEVEL) {
+            let recorded = View {
+                version: SignalVersion::RAW,
+                ..views[1].clone()
+            };
+            behind = around(&recorded, 0);
+        }
+        [raw.0, filtered.0, behind, raw.1, filtered.1].concat()
     }
 
     /// The windows to ask for baseline means over when they changed since the last call:
@@ -1699,7 +1748,8 @@ impl ViewState {
     /// of 0. Channels centered on the window ([`removes_offset`](Self::removes_offset))
     /// ask for their samples in view; the others for all their samples once `whole` (the
     /// pyramid build has ended, so the mean of a whole recording is quick), their samples
-    /// in view until then. `None` while nothing changed.
+    /// in view until then. So do channels a high-pass centers, for what stands in for them
+    /// until they are filtered. `None` while nothing changed.
     pub fn mean_request(
         &mut self,
         recording: &Recording,
@@ -1712,7 +1762,7 @@ impl ViewState {
             .filter(|&&c| !self.kind_of(c).is_stim())
             .map(|&c| {
                 let grid = recording.grid(recording.channel(c).grid);
-                if whole && !self.removes_offset(c) {
+                if whole && !self.removes_offset(c) && !self.signal.high_passed(c) {
                     (c, 0..grid.len())
                 } else {
                     (c, samples_in(grid, &time))
