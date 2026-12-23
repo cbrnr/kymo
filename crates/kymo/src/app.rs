@@ -13,7 +13,7 @@ use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
 use kymo_core::annotation_file::{self, Format};
 use kymo_core::channel_file;
-use kymo_core::pyramid::Sidecar;
+use kymo_core::pyramid::{Sidecar, SidecarError};
 use kymo_core::service::{PyramidStore, ServiceOptions, TileService};
 use kymo_core::stim::EventOptions;
 
@@ -207,6 +207,8 @@ pub struct KymoApp {
     leaving: Option<Leave>,
     /// A message in a window: its title and text.
     notice: Option<(String, String)>,
+    /// Whether the user was told that the disk cache can't be used, once per run.
+    told_no_cache: bool,
     /// The check for updates under way, and whether it was asked for from the menu (which
     /// reports every answer).
     update_check: Option<(Check, bool)>,
@@ -312,6 +314,7 @@ impl KymoApp {
             file_dialog: None,
             leaving: None,
             notice: None,
+            told_no_cache: false,
             update_check: None,
             update_offer: None,
             closing: false,
@@ -1987,6 +1990,15 @@ impl KymoApp {
         }
         self.state = match result {
             Ok((document, service)) => {
+                if let Some(error) = service.sidecar_error()
+                    && !std::mem::replace(&mut self.told_no_cache, true)
+                {
+                    let dir = self.options.sidecar_dir.as_deref();
+                    self.notice = Some((
+                        "Could Not Use the Disk Cache".to_owned(),
+                        no_cache_text(dir, error),
+                    ));
+                }
                 let mut viewer = Viewer::new(
                     document,
                     service,
@@ -2036,6 +2048,20 @@ impl eframe::App for KymoApp {
     fn on_exit(&mut self) {
         self.close_for_exit();
     }
+}
+
+/// What the notice says when a recording's overviews can't be cached in `dir`.
+fn no_cache_text(dir: Option<&Path>, error: &SidecarError) -> String {
+    let dir = dir.map_or_else(|| "the disk cache".into(), Path::to_string_lossy);
+    // The file it names is a temporary one, which says nothing to the user.
+    let reason = match error {
+        SidecarError::Io { source, .. } => source.to_string(),
+        error => error.to_string(),
+    };
+    format!(
+        "Overviews can't be written to {dir} ({reason}). They are kept in memory instead \
+         (about 10% of each recording) and are built again whenever a recording is opened."
+    )
 }
 
 /// A file dialog's answer, once it comes.

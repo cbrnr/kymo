@@ -21,6 +21,9 @@ memmap2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 anyhow = "1"
 criterion.workspace = true

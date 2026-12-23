@@ -2,6 +2,11 @@
 
 ## [UNRELEASED] · 2026-12-23
 ### 🔧 Fixed
+- Keep Kymo from crashing when the disk is full ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
+- Open recordings when the disk cache can't be written, keeping their overviews in memory ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
+- Open XDF files with many labeled channels and small chunks much faster ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
+- Load, merge, undo and redo thousands of annotations without a delay ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
+- Remove a short freeze when a recording's overview is finished ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
 - Fit trigger (stim) channels to their largest code in view with Auto Scale ([#100](https://github.com/cbrnr/kymo/pull/100) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ## [0.6.0] · 2026-12-18

@@ -47,6 +47,9 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["
 pollster = "1.0"
 proptest = "1"
 rfd = "0.18"
+# Linux and macOS only, already pulled in by eframe on Linux; allocates the disk space of files written
+# through a mapping before they are mapped (a full disk would end the process otherwise).
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 # macOS only, already pulled in by eframe (the same version and features): Kymo builds the
 # event loop itself there, to add the open-files method to winit's app delegate before it runs.
 winit = { version = "0.30.13", default-features = false }

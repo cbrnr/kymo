@@ -458,6 +458,39 @@ fn shutdown_at_any_point_leaves_no_temporary_files() {
     }
 }
 
+/// A cache directory that can't be written keeps the pyramids in memory: everything is
+/// served as with a sidecar.
+#[test]
+fn without_a_sidecar_the_pyramids_are_kept_in_memory() {
+    let (file, dir) = generated();
+    // No directory can be created where a file is.
+    let blocked = dir.path().join("file");
+    std::fs::write(&blocked, "").unwrap();
+    let run = start_on_file(&file, &dir, |options, _| {
+        options.pyramids = PyramidStore::Sidecar {
+            dir: blocked.clone(),
+        };
+    });
+    assert!(run.service.sidecar_error().is_some());
+    assert_eq!(run.service.sidecar_path(), None);
+    let rec = Arc::clone(run.service.recording());
+    let keys = all_keys(&rec);
+    let want = expected(&rec, &keys);
+    run.service.submit(1, keys.iter().copied());
+    run.wait_for(&keys);
+    for k in &keys {
+        assert_eq!(*run.service.cache().get(k).unwrap(), want[k], "{k:?}");
+    }
+    wait_until("build", || run.service.progress().complete);
+    assert!(run.service.progress().error.is_none());
+    run.stop();
+    assert_eq!(dir.files(), ["file"]);
+
+    let run = start_on_file(&file, &dir, |_, _| {});
+    assert!(run.service.sidecar_error().is_none());
+    run.stop();
+}
+
 #[test]
 fn a_finished_build_stays_for_the_next_open() {
     let (file, dir) = generated();

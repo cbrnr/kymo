@@ -34,6 +34,7 @@ use std::time::UNIX_EPOCH;
 use map::SharedMap;
 
 use super::{BlockSum, Pyramid, PyramidBuilder, PyramidStorage};
+use crate::mapped::allocate;
 use crate::stim::Change;
 use crate::tile::{Level, TILE_LEN, TileData, max_level};
 use crate::{Grid, GridId, ReadError, Recording, SampleType, lock};
@@ -237,15 +238,17 @@ struct Inner {
     /// Per grid, the stim changes found so far, by row.
     changes: Vec<Mutex<Changes>>,
     final_path: PathBuf,
+    /// Held only briefly, so [`Sidecar::path`] never waits for the disk.
     state: Mutex<State>,
+    /// The temporary file while it is built, open and locked, so clearing the cache (see
+    /// [`crate::cache::clear`]) leaves it alone; `None` once complete. Held while
+    /// [`Sidecar::finish`] writes it to the disk; taken before `state`.
+    building: Mutex<Option<File>>,
 }
 
 struct State {
     path: PathBuf,
     complete: bool,
-    /// The temporary file while it is built, open and locked, so clearing the cache (see
-    /// [`crate::cache::clear`]) leaves it alone; `None` once complete.
-    building: Option<File>,
 }
 
 /// The stim changes of one grid, by row.
@@ -307,11 +310,8 @@ impl Sidecar {
                 total,
                 changes: changes.into_iter().map(Mutex::new).collect(),
                 final_path,
-                state: Mutex::new(State {
-                    path,
-                    complete,
-                    building,
-                }),
+                state: Mutex::new(State { path, complete }),
+                building: Mutex::new(building),
             }),
         })
     }
@@ -376,10 +376,10 @@ impl Sidecar {
     /// place. Returns whether the sidecar is complete.
     pub fn finish(&self) -> Result<bool, SidecarError> {
         let inner = &*self.inner;
-        let mut state = inner.state();
-        if state.complete {
+        let mut building = lock(&inner.building);
+        let Some(file) = &*building else {
             return Ok(true);
-        }
+        };
         let built = inner
             .layouts
             .iter()
@@ -396,22 +396,25 @@ impl Sidecar {
             file.write_all(&trailer)?;
             file.sync_data()
         };
-        let Some(file) = &state.building else {
-            return Ok(false);
-        };
-        append(file).map_err(io_error(&state.path))?;
-        let flush = |map: &SharedMap| map.flush().map_err(io_error(&state.path));
+        // The UI thread asks for the path, so the state isn't locked while the disk is busy.
+        let path = self.path();
+        append(file).map_err(io_error(&path))?;
+        let flush = |map: &SharedMap| map.flush().map_err(io_error(&path));
         flush(&inner.map)?;
         // SAFETY: the flag lies in the header, which readers never touch after opening and
-        // which only `finish` writes, under the state lock; the source is a local array.
+        // which only `finish` writes, holding `building`; the source is a local array.
         unsafe { inner.map.write(COMPLETE_AT, &[1]) };
         flush(&inner.map)?;
-        fs::rename(&state.path, &inner.final_path).map_err(io_error(&state.path))?;
-        state.path = inner.final_path.clone();
-        state.complete = true;
+        {
+            // With the rename, so the path is never one the file has just left.
+            let mut state = inner.state();
+            fs::rename(&path, &inner.final_path).map_err(io_error(&path))?;
+            state.path = inner.final_path.clone();
+            state.complete = true;
+        }
         // Unlocked explicitly: on Linux the lock belongs to the open file, which the
         // writable mapping keeps open after the handle is closed.
-        if let Some(file) = state.building.take() {
+        if let Some(file) = building.take() {
             let _ = file.unlock();
         }
         Ok(true)
@@ -531,7 +534,7 @@ fn open_complete(
     Some((map, changes))
 }
 
-/// Creates a sidecar file of `total` bytes under a unique temporary name, with the
+/// Creates a sidecar file of `total` bytes, their disk space allocated, under a unique temporary name, with the
 /// `expected` header but not yet marked complete.
 fn create(
     dir: &Path,
@@ -553,9 +556,7 @@ fn create(
     // can lock, those whose builder is gone. A file system without locks keeps the build
     // unprotected rather than failing it.
     let _ = file.try_lock();
-    let mapped = file
-        .set_len(total)
-        .and_then(|()| SharedMap::writable(&file));
+    let mapped = allocate(&file, total).and_then(|()| SharedMap::writable(&file));
     let map = match mapped {
         Ok(map) => map,
         Err(e) => {

@@ -7,6 +7,9 @@
 //! the marks it changed; it doesn't count as an edit of the annotations (see
 //! [`History::edited`]).
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry as Slot;
+
 use kymo_core::{
     AnnotationData, AnnotationError, AnnotationId, AnnotationOp, AnnotationStore, ChannelId,
 };
@@ -96,10 +99,15 @@ impl History {
     /// Returns whether it was recorded.
     pub fn push(&mut self, changes: Step) -> bool {
         let mut step = Step::new();
+        // Where each annotation is in the step.
+        let mut places: HashMap<AnnotationId, usize> = HashMap::new();
         for change in changes {
-            match step.iter_mut().find(|c| c.id == change.id) {
-                Some(c) => c.after = change.after,
-                None => step.push(change),
+            match places.entry(change.id) {
+                Slot::Occupied(place) => step[*place.get()].after = change.after,
+                Slot::Vacant(place) => {
+                    place.insert(step.len());
+                    step.push(change);
+                }
             }
         }
         step.retain(|c| c.before != c.after);
@@ -143,15 +151,15 @@ impl History {
         store: &mut AnnotationStore,
         changes: Vec<(AnnotationId, Option<AnnotationData>)>,
     ) -> Result<(), AnnotationError> {
-        let mut step = Step::new();
-        for (id, after) in changes {
-            let before = store.get(id).map(|a| a.data.clone());
-            if let Err(error) = set(store, id, after.clone()) {
-                restore(store, &step, |c| &c.before);
-                return Err(error);
-            }
-            step.push(Change { id, before, after });
-        }
+        let step = changes
+            .iter()
+            .map(|(id, after)| Change {
+                id: *id,
+                before: store.get(*id).map(|a| a.data.clone()),
+                after: after.clone(),
+            })
+            .collect();
+        store.set_all(changes)?;
         self.push(step);
         Ok(())
     }
@@ -206,16 +214,15 @@ pub fn set(
     store.apply(op).map(|_| ())
 }
 
-/// Sets each annotation of `step`, last first, to the side `side` picks: an edit being
-/// rolled back may hold an annotation more than once. Those states were in the store
+/// Sets each annotation of `step` to the side `side` picks. Those states were in the store
 /// before, so they are valid.
 fn restore(
     store: &mut AnnotationStore,
     step: &Step,
     side: impl Fn(&Change) -> &Option<AnnotationData>,
 ) {
-    for change in step.iter().rev() {
-        set(store, change.id, side(change).clone())
-            .expect("the history holds states the store had");
-    }
+    let changes = step.iter().map(|c| (c.id, side(c).clone())).collect();
+    store
+        .set_all(changes)
+        .expect("the history holds states the store had");
 }

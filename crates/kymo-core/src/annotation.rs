@@ -85,7 +85,8 @@ pub enum AnnotationOp {
 /// Annotations of a recording, editable, with an interval index for overlap queries.
 ///
 /// Edits happen at human speed, so the index is rebuilt on every change (about 0.4 ms for
-/// 10,000 annotations); queries are `O(log n + k)`.
+/// 10,000 annotations); queries are `O(log n + k)`. Changes of many annotations at once go
+/// through [`set_all`](Self::set_all), which rebuilds it once.
 #[derive(Clone, Debug, Default)]
 pub struct AnnotationStore {
     /// Sorted by onset, then id.
@@ -140,8 +141,9 @@ impl AnnotationStore {
     }
 
     /// A number that grows with every change (a successful [`apply`](Self::apply) or
-    /// [`replace_origin`](Self::replace_origin)) and with nothing else, so something
-    /// derived from the store can tell whether it is out of date.
+    /// [`replace_origin`](Self::replace_origin), or a [`set_all`](Self::set_all) that changes
+    /// something) and with nothing else, so something derived from the store can tell
+    /// whether it is out of date.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -195,7 +197,7 @@ impl AnnotationStore {
     pub fn apply(&mut self, op: AnnotationOp) -> Result<AnnotationOp, AnnotationError> {
         let inverse = match op {
             AnnotationOp::Insert(a) => {
-                check(&a)?;
+                check(a.id, &a.data)?;
                 if self.positions.contains_key(&a.id) {
                     return Err(AnnotationError::DuplicateId(a.id));
                 }
@@ -209,7 +211,7 @@ impl AnnotationStore {
                 AnnotationOp::Insert(self.items.remove(i))
             }
             AnnotationOp::Replace(a) => {
-                check(&a)?;
+                check(a.id, &a.data)?;
                 let i = self.position(a.id)?;
                 let old = self.items.remove(i);
                 self.insert_sorted(a);
@@ -218,6 +220,35 @@ impl AnnotationStore {
         };
         self.reindex();
         Ok(inverse)
+    }
+
+    /// Sets each annotation of `changes` to its data, whether or not it is in the store;
+    /// `None` removes it. Of several changes of the same annotation, the last counts. On
+    /// error (data with invalid timing) the store is unchanged.
+    pub fn set_all(
+        &mut self,
+        changes: Vec<(AnnotationId, Option<AnnotationData>)>,
+    ) -> Result<(), AnnotationError> {
+        for (id, data) in &changes {
+            if let Some(data) = data {
+                check(*id, data)?;
+            }
+        }
+        let mut changes: HashMap<_, _> = changes.into_iter().collect();
+        changes.retain(|&id, data| self.get(id).map(|a| &a.data) != data.as_ref());
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.items.retain(|a| !changes.contains_key(&a.id));
+        for (id, data) in changes {
+            if let Some(data) = data {
+                self.next_id = self.next_id.max(id.0.saturating_add(1));
+                self.items.push(Annotation { id, data });
+            }
+        }
+        self.items.sort_by(order);
+        self.reindex();
+        Ok(())
     }
 
     /// Replaces every annotation of `origin` with `items`, which get fresh ids in the given
@@ -246,7 +277,7 @@ impl AnnotationStore {
                     reason: format!("origin {:?} instead of {origin:?}", a.data.origin),
                 });
             }
-            check(a)?;
+            check(a.id, &a.data)?;
         }
         self.next_id = first + items.len() as u64;
         self.items.retain(|a| a.data.origin != origin);
@@ -295,9 +326,9 @@ fn order(a: &Annotation, b: &Annotation) -> Ordering {
     a.data.onset.total_cmp(&b.data.onset).then(a.id.cmp(&b.id))
 }
 
-fn check(a: &Annotation) -> Result<(), AnnotationError> {
-    match a.data.timing_error() {
-        Some(reason) => Err(AnnotationError::Invalid { id: a.id, reason }),
+fn check(id: AnnotationId, data: &AnnotationData) -> Result<(), AnnotationError> {
+    match data.timing_error() {
+        Some(reason) => Err(AnnotationError::Invalid { id, reason }),
         None => Ok(()),
     }
 }
