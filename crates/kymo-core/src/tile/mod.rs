@@ -16,7 +16,8 @@ use std::ops::Range;
 pub use cache::{DEFAULT_BUDGET, TileCache};
 pub use data::{Tile, TileData};
 pub(crate) use data::{mask_rows, valid_items};
-pub use filtered::{MAX_FILTERED_LEVEL, compute_filtered};
+pub(crate) use filtered::{BYTES_PER_SAMPLE, LANES, Row, by_filter, filter_rows};
+pub use filtered::{FIRST_FILTERED_LEVEL, MAX_FILTERED_LEVEL, compute_filtered};
 pub use prefetch::{Direction, prefetch, tile_bytes};
 pub use query::{Loading, Placed, Query, query};
 pub use raw::compute_raw;
@@ -36,6 +37,9 @@ pub const LEVEL_FACTOR: u64 = 4;
 /// `32 · 4^(L-1)` samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Level(u8);
+
+/// The lowest level of envelopes.
+pub(crate) const LEVEL1: Level = Level(1);
 
 impl Level {
     pub const RAW: Level = Level(0);

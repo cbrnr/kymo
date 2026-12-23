@@ -259,6 +259,8 @@ pub struct Probe {
     changed: std::sync::Condvar,
     /// Microseconds every build read sleeps.
     build_delay_us: std::sync::atomic::AtomicU64,
+    /// Every build read fails.
+    build_fails: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -313,6 +315,11 @@ impl Probe {
             .store(delay.as_micros() as u64, Ordering::Relaxed);
     }
 
+    /// Lets every read of the pyramid build fail, or no longer.
+    pub fn fail_build(&self, fail: bool) {
+        self.build_fails.store(fail, Ordering::Relaxed);
+    }
+
     /// The reads tile workers made, in the order they made them (after any hold).
     pub fn worker_reads(&self) -> Vec<ReadLog> {
         self.log
@@ -362,6 +369,9 @@ impl BlockReader for ProbeReader {
         } else if is_build(name) {
             let us = self.probe.build_delay_us.load(Ordering::Relaxed);
             std::thread::sleep(std::time::Duration::from_micros(us));
+            if self.probe.build_fails.load(Ordering::Relaxed) {
+                return Err(ReadError::UnknownGrid(grid));
+            }
         }
         self.probe.log.lock().unwrap().push(ReadLog {
             thread: name.unwrap_or_default().to_owned(),

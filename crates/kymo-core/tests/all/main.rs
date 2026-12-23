@@ -21,6 +21,7 @@ mod edf_reader;
 mod eeglab;
 mod fiff;
 mod filter;
+mod filtered_overview;
 mod filtered_tiles;
 mod gdf;
 mod grid;

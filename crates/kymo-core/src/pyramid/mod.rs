@@ -13,8 +13,13 @@
 //! never change a minimum or maximum either, as the renderer skips them.
 //!
 //! The same pass records the value changes of the grid's stim channels ([`crate::stim`]).
+//!
+//! A filtered signal has a pyramid of its own ([`FilteredBuilder`]), only of envelopes, in
+//! float32 and from [`FIRST_FILTERED_LEVEL`](crate::tile::FIRST_FILTERED_LEVEL) on: the finer levels are computed from the
+//! recording when they are looked at ([`compute_filtered`](crate::tile::compute_filtered)).
 
 mod build;
+mod filtered;
 mod mean;
 mod sidecar;
 mod spread;
@@ -25,15 +30,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use build::PyramidBuilder;
+pub use filtered::FilteredBuilder;
 pub use sidecar::{Sidecar, SidecarError, pyramid_bytes};
 pub use spread::Spread;
 
 use crate::stim::{Change, StimChanges};
 use crate::tile::{
-    CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileData, TileKey,
-    max_level, valid_items,
+    CHANNEL_BLOCK, ChannelBlock, FIRST_FILTERED_LEVEL, LEVEL1, Level, SignalVersion, TILE_LEN,
+    Tile, TileData, TileKey, max_level, valid_items,
 };
-use crate::{ChannelId, ChannelKind, Grid, GridId, ReadError, Recording, lock};
+use crate::{ChannelId, ChannelKind, Grid, GridId, ReadError, Recording, SampleType, lock};
 
 /// Where a pyramid is kept. A builder writes into it while any number of [`Pyramid`]s read
 /// from it, possibly on other threads.
@@ -165,7 +171,12 @@ impl PyramidStorage for MemStorage {
 pub struct Pyramid {
     id: GridId,
     grid: Grid,
+    /// The signal its tiles are of.
+    version: SignalVersion,
+    /// The lowest level it holds.
+    first: Level,
     top: Level,
+    sample_type: SampleType,
     storage: Arc<dyn PyramidStorage>,
 }
 
@@ -188,9 +199,27 @@ impl Pyramid {
         let top = max_level(grid.len());
         Pyramid {
             id,
-            grid,
+            version: SignalVersion::RAW,
+            first: LEVEL1,
             top,
+            sample_type: grid.sample_type(),
+            grid,
             storage,
+        }
+    }
+
+    /// The pyramid of a filtered signal, whose tiles have the version `version`.
+    pub(crate) fn filtered(
+        id: GridId,
+        grid: Grid,
+        version: SignalVersion,
+        storage: Arc<dyn PyramidStorage>,
+    ) -> Pyramid {
+        Pyramid {
+            version,
+            first: FIRST_FILTERED_LEVEL,
+            sample_type: SampleType::F32,
+            ..Pyramid::new(id, grid, storage)
         }
     }
 
@@ -204,13 +233,13 @@ impl Pyramid {
         self.top
     }
 
-    /// The tile `key` (level 1 to [`top`](Self::top), raw signal version, this grid), or
-    /// `None` if the key is outside the pyramid or the tile is not built yet.
+    /// The tile `key` (level 1, or [`FIRST_FILTERED_LEVEL`] of a filtered signal, to
+    /// [`top`](Self::top), of this pyramid's signal version and grid), or `None` if the key is outside the pyramid or the tile is not built yet.
     pub fn tile(&self, key: TileKey) -> Option<Tile> {
         let level = key.level;
-        if key.version != SignalVersion::RAW
+        if key.version != self.version
             || key.block.grid != self.id
-            || level == Level::RAW
+            || level < self.first
             || level > self.top
             || key.block.index >= ChannelBlock::count(&self.grid)
         {
@@ -226,7 +255,7 @@ impl Pyramid {
         let channels = key.block.channels(&self.grid).len();
         let rows = start..start + channels;
         let data = self.storage.tile_rows(level, key.time, rows, len)?;
-        if data.len() != channels * len * 2 || data.sample_type() != self.grid.sample_type() {
+        if data.len() != channels * len * 2 || data.sample_type() != self.sample_type {
             return None;
         }
         let valid = valid_items(&self.grid, level, first, len as u64);
@@ -234,7 +263,7 @@ impl Pyramid {
     }
 
     /// Whether everything up to sample `end` (cut at the grid's end) is built.
-    fn ready(&self, end: u64) -> bool {
+    pub(crate) fn ready(&self, end: u64) -> bool {
         end.min(self.grid.len()) <= self.storage.done()
     }
 

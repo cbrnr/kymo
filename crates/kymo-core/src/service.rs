@@ -7,7 +7,9 @@
 //! watermark passes it.
 //!
 //! Filtered signals ([`TileService::filtered`]) have tiles of their own. Workers filter the
-//! finest levels from the recording, neighboring tiles in one go; coarser ones stay queued.
+//! finest levels from the recording, neighboring tiles in one go; coarser ones come from the
+//! signal's overview ([`TileService::build_overview`]), pyramids of its own that are built
+//! after the recording's, and wait for it as raw ones wait for theirs.
 //!
 //! Workers also compute window means for the viewer's baselines: one at a time, newest request first,
 //! each once the block sums cover enough of its window (see
@@ -22,7 +24,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use crate::filter::Filtering;
-use crate::pyramid::{MemStorage, Pyramid, PyramidBuilder, PyramidStorage, Sidecar, SidecarError};
+use crate::pyramid::{
+    FilteredBuilder, MemStorage, Pyramid, PyramidBuilder, PyramidStorage, Sidecar, SidecarError,
+};
 use crate::tile::{
     ChannelBlock, DEFAULT_BUDGET, Level, MAX_FILTERED_LEVEL, SignalVersion, TILE_LEN, Tile,
     TileCache, TileKey, compute_filtered, compute_raw,
@@ -114,6 +118,19 @@ impl BuildProgress {
     }
 }
 
+/// The overview of a filtered signal, as far as it is built: the levels too coarse to be
+/// filtered when they are looked at.
+#[derive(Clone, Debug)]
+pub struct FilteredOverview {
+    pub version: SignalVersion,
+    /// Its build. Nothing is done while the recording's own pyramids are built, which go first.
+    pub progress: BuildProgress,
+    /// Its sidecar's file, if it lives in one: a temporary name while it builds.
+    pub sidecar_path: Option<PathBuf>,
+    /// Why it is in memory although a sidecar was asked for.
+    pub sidecar_error: Option<Arc<SidecarError>>,
+}
+
 /// A channel's mean over a window of its grid, in physical units.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mean {
@@ -159,6 +176,41 @@ struct Shared {
     means: Mutex<HashMap<ChannelId, Mean>>,
     /// The filtered signals asked for so far; the first is version 1.
     filtered: Mutex<Vec<Arc<Filtering>>>,
+    /// Where the pyramids of filtered signals go.
+    store: PyramidStore,
+    overview: Mutex<Overview>,
+    /// Signalled when another overview is asked for, or the service stops.
+    overview_work: Condvar,
+}
+
+/// The overview of a filtered signal. Locked after the queue where both are.
+#[derive(Default)]
+struct Overview {
+    /// The signal it is asked for.
+    wanted: Option<SignalVersion>,
+    /// The one there is, finished or being built: `wanted`'s, or one before it until the
+    /// build thread turns to `wanted`.
+    current: Option<Arc<FilteredPyramids>>,
+}
+
+/// The pyramids of a filtered signal.
+struct FilteredPyramids {
+    version: SignalVersion,
+    /// One per grid, empty forever where the signal has none.
+    pyramids: Vec<Pyramid>,
+    /// The grids that have one.
+    needed: Vec<bool>,
+    sidecar: Option<Sidecar>,
+    sidecar_error: Option<Arc<SidecarError>>,
+    end: Mutex<BuildEnd>,
+}
+
+/// What a worker can do for a filtered tile that comes from a pyramid.
+enum Coarse {
+    /// Nothing yet.
+    Wait,
+    /// Take it from these pyramids; if it isn't there, it never will be.
+    Take(Arc<FilteredPyramids>),
 }
 
 #[derive(Default)]
@@ -247,6 +299,9 @@ impl TileService {
             mean_decode_limit: options.mean_decode_limit,
             means: Mutex::default(),
             filtered: Mutex::default(),
+            store: options.pyramids,
+            overview: Mutex::default(),
+            overview_work: Condvar::new(),
         });
 
         // Dropped on an error below, which stops the threads started so far.
@@ -268,7 +323,11 @@ impl TileService {
         };
         service.threads.push(spawn(
             "kymo-build".into(),
-            Box::new(move || shared.run_build(build)),
+            Box::new(move || {
+                let (threads, chunk_len) = (build.threads, build.chunk_len);
+                shared.run_build(build);
+                shared.run_overviews(threads, chunk_len);
+            }),
         )?);
         for i in 0..options.workers.max(1) {
             let shared = Arc::clone(&service.shared);
@@ -381,6 +440,36 @@ impl TileService {
         self.shared.filtering(version)
     }
 
+    /// Asks for the overview of the filtered signal `version`, which tiles above
+    /// [`MAX_FILTERED_LEVEL`] wait for: once the recording's own pyramids are built, it is
+    /// opened from its sidecar or built. There is one at a time: another version cancels an
+    /// unfinished build and replaces a finished overview, whose sidecar stays for later.
+    /// `None` cancels an unfinished build but keeps a finished overview.
+    pub fn build_overview(&self, version: Option<SignalVersion>) {
+        let version = version.filter(|&v| self.shared.filtering(v).is_some());
+        lock(&self.shared.overview).wanted = version;
+        self.shared.overview_work.notify_all();
+    }
+
+    /// The overview asked for last (see [`build_overview`](Self::build_overview)), or the
+    /// finished one kept.
+    pub fn overview(&self) -> Option<FilteredOverview> {
+        let (wanted, current) = {
+            let overview = lock(&self.shared.overview);
+            (overview.wanted, overview.current.clone())
+        };
+        match (wanted, current) {
+            (Some(version), Some(current)) if current.version != version => {
+                Some(self.shared.waiting(version))
+            }
+            (Some(version), None) => Some(self.shared.waiting(version)),
+            (Some(_), Some(current)) => Some(self.shared.overview_of(&current)),
+            (None, current) => current
+                .map(|current| self.shared.overview_of(&current))
+                .filter(|overview| overview.progress.complete),
+        }
+    }
+
     pub fn recording(&self) -> &Arc<Recording> {
         &self.shared.recording
     }
@@ -434,6 +523,9 @@ impl Drop for TileService {
         self.shared.stop.store(true, Ordering::Release);
         self.shared.lock_queue().shutdown = true;
         self.shared.work.notify_all();
+        // Under the lock, so the build thread can't miss it between looking and waiting.
+        drop(lock(&self.shared.overview));
+        self.shared.overview_work.notify_all();
         for thread in self.threads.drain(..) {
             // A thread that panicked has nothing left to clean up.
             let _ = thread.join();
@@ -478,11 +570,17 @@ impl Shared {
                         self.ready(k, ended) && !(heavy && self.stretch(k).is_some_and(|s| s.heavy))
                     }) {
                         let key = queue.pending[i];
+                        let coarse = match self.coarse(&key) {
+                            None => None,
+                            Some(Coarse::Take(pyramids)) => Some(pyramids),
+                            // Another overview was asked for since it was found ready.
+                            Some(Coarse::Wait) => continue,
+                        };
                         let Some(stretch) = self.stretch(&key) else {
                             queue.pending.remove(i);
                             queue.queued.remove(&key);
                             queue.running.insert(key);
-                            break Job::Tile(key);
+                            break Job::Tile(key, coarse);
                         };
                         let times = neighbors(&queue.queued, key, stretch.tiles);
                         let taken = |k: &TileKey| {
@@ -507,8 +605,8 @@ impl Shared {
                         .unwrap_or_else(PoisonError::into_inner);
                 }
             };
-            let key = match job {
-                Job::Tile(key) => key,
+            let (key, coarse) = match job {
+                Job::Tile(key, coarse) => (key, coarse),
                 Job::Mean(channel, range) => {
                     self.compute_mean(channel, range);
                     continue;
@@ -518,7 +616,11 @@ impl Shared {
                     continue;
                 }
             };
-            let failure = match self.compute(key) {
+            let tile = match coarse {
+                Some(filtered) => filtered.tile(key),
+                None => self.compute(key),
+            };
+            let failure = match tile {
                 Ok(tile) => {
                     // Cached before it stops running, so no submit in between queues it again.
                     self.cache.insert(Arc::new(tile));
@@ -645,10 +747,14 @@ impl Shared {
 
     /// Whether a worker can compute `key` now: level-0 tiles always, pyramid tiles once the
     /// build has passed them or has ended. Keys outside the recording are ready, to fail.
-    /// Filtered tiles are ready at the levels computed from the recording, never above.
+    /// Filtered tiles are ready at the levels computed from the recording, and above once
+    /// their overview has passed them.
     fn ready(&self, key: &TileKey, build_ended: bool) -> bool {
-        if key.version != SignalVersion::RAW && self.filtering(key.version).is_some() {
-            return key.level <= MAX_FILTERED_LEVEL;
+        match self.coarse(key) {
+            Some(Coarse::Wait) => return false,
+            Some(Coarse::Take(_)) => return true,
+            None if key.version != SignalVersion::RAW => return true,
+            None => {}
         }
         if key.level == Level::RAW || build_ended {
             return true;
@@ -658,6 +764,26 @@ impl Shared {
             (Some(grid), Some(pyramid)) => key.sample_range().end.min(grid.len()) <= pyramid.done(),
             _ => true,
         }
+    }
+
+    /// Where `key`'s tile comes from if that is a filtered signal's pyramid; `None` for other
+    /// tiles.
+    fn coarse(&self, key: &TileKey) -> Option<Coarse> {
+        if key.version == SignalVersion::RAW
+            || key.level <= MAX_FILTERED_LEVEL
+            || self.filtering(key.version).is_none()
+        {
+            return None;
+        }
+        let overview = lock(&self.overview);
+        let current = overview
+            .current
+            .as_ref()
+            .filter(|c| c.version == key.version);
+        Some(match current {
+            Some(current) if current.settled(key) => Coarse::Take(Arc::clone(current)),
+            _ => Coarse::Wait,
+        })
     }
 
     fn compute(&self, key: TileKey) -> Result<Tile, TileError> {
@@ -740,6 +866,161 @@ impl Shared {
         Ok(())
     }
 
+    /// Builds the overviews of filtered signals as they are asked for, until the service
+    /// stops.
+    fn run_overviews(&self, threads: usize, chunk_len: Option<u64>) {
+        loop {
+            let version = {
+                let mut overview = lock(&self.overview);
+                loop {
+                    if self.stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let current = overview.current.as_ref().map(|c| c.version);
+                    match overview.wanted {
+                        Some(version) if current != Some(version) => break version,
+                        _ => {}
+                    }
+                    overview = self
+                        .overview_work
+                        .wait(overview)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            // The one before goes first, and with it its memory.
+            lock(&self.overview).current = None;
+            let Some(filtering) = self.filtering(version) else {
+                return;
+            };
+            let (filtered, storages) =
+                FilteredPyramids::open(&self.recording, &self.store, &filtering, version);
+            let filtered = Arc::new(filtered);
+            {
+                // Keys that failed with an earlier build of this signal get another chance.
+                let mut queue = self.lock_queue();
+                queue
+                    .failed
+                    .retain(|k, _| k.version != version || k.level <= MAX_FILTERED_LEVEL);
+                lock(&self.overview).current = Some(Arc::clone(&filtered));
+            }
+            self.wake();
+            let canceled = || {
+                self.stop.load(Ordering::Acquire) || lock(&self.overview).wanted != Some(version)
+            };
+            let result = self.build_filtered(
+                &filtered, &filtering, storages, threads, chunk_len, &canceled,
+            );
+            match result {
+                Ok(false) => lock(&self.overview).current = None,
+                Ok(true) => lock(&filtered.end).complete = true,
+                Err(error) => lock(&filtered.end).error = Some(Arc::new(error)),
+            }
+            self.wake();
+        }
+    }
+
+    /// Steps the builders of a filtered signal like [`build`](Self::build); false if
+    /// canceled.
+    fn build_filtered(
+        &self,
+        filtered: &FilteredPyramids,
+        filtering: &Arc<Filtering>,
+        storages: Option<Vec<Arc<dyn PyramidStorage>>>,
+        threads: usize,
+        chunk_len: Option<u64>,
+        canceled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, SidecarError> {
+        let recording = &*self.recording;
+        let mut builders = Vec::new();
+        for (g, grid) in recording.grids().iter().enumerate() {
+            if !filtered.needed[g] {
+                continue;
+            }
+            let id = GridId(g as u32);
+            let builder = match (&storages, &filtered.sidecar) {
+                (Some(storages), _) => Some(
+                    FilteredBuilder::new(recording, id, Arc::clone(filtering), filtered.version)?
+                        .with_storage(Arc::clone(&storages[g])),
+                ),
+                (None, Some(sidecar)) => sidecar.filtered_builder(recording, id),
+                (None, None) => None,
+            };
+            let Some(mut builder) = builder else {
+                continue;
+            };
+            builder = builder.with_threads(threads);
+            if let Some(len) = chunk_len {
+                builder = builder.with_chunk_len(len);
+            }
+            builders.push((grid.rate(), builder));
+        }
+        loop {
+            if canceled() {
+                return Ok(false);
+            }
+            let behind = builders
+                .iter_mut()
+                .filter(|(_, b)| b.done() < b.len())
+                .min_by(|(ra, a), (rb, b)| {
+                    (a.done() as f64 / ra).total_cmp(&(b.done() as f64 / rb))
+                });
+            let Some((_, builder)) = behind else {
+                break;
+            };
+            builder.step(canceled)?;
+            self.wake();
+        }
+        drop(builders);
+        if let Some(sidecar) = &filtered.sidecar {
+            sidecar.finish()?;
+        }
+        Ok(true)
+    }
+
+    /// An overview asked for that the build thread hasn't turned to yet.
+    fn waiting(&self, version: SignalVersion) -> FilteredOverview {
+        let filtering = self.filtering(version);
+        let total = self
+            .recording
+            .grids()
+            .iter()
+            .filter(|g| {
+                filtering
+                    .as_ref()
+                    .is_some_and(|f| FilteredBuilder::needed(g, f))
+            })
+            .map(|g| g.len())
+            .sum();
+        FilteredOverview {
+            version,
+            progress: BuildProgress {
+                done: 0,
+                total,
+                complete: false,
+                error: None,
+            },
+            sidecar_path: None,
+            sidecar_error: None,
+        }
+    }
+
+    fn overview_of(&self, filtered: &FilteredPyramids) -> FilteredOverview {
+        let waiting = self.waiting(filtered.version);
+        let end = lock(&filtered.end);
+        let pyramids = filtered.pyramids.iter().zip(&filtered.needed);
+        FilteredOverview {
+            progress: BuildProgress {
+                done: pyramids.filter(|(_, n)| **n).map(|(p, _)| p.done()).sum(),
+                complete: end.complete,
+                error: end.error.clone(),
+                ..waiting.progress
+            },
+            sidecar_path: filtered.sidecar.as_ref().map(Sidecar::path),
+            sidecar_error: filtered.sidecar_error.clone(),
+            ..waiting
+        }
+    }
+
     /// Lets waiting workers recheck the queue, then tells the viewer.
     fn wake(&self) {
         // Taking the lock orders this after any worker's readiness check, so a worker
@@ -747,6 +1028,77 @@ impl Shared {
         drop(self.lock_queue());
         self.work.notify_all();
         (self.notify)();
+    }
+}
+
+impl FilteredPyramids {
+    /// Those of `filtering`'s signal, from their sidecar if it is complete, otherwise empty;
+    /// with the storages to build them into if they are kept in memory, as `store` says or
+    /// because there can't be a sidecar.
+    fn open(
+        recording: &Recording,
+        store: &PyramidStore,
+        filtering: &Arc<Filtering>,
+        version: SignalVersion,
+    ) -> (FilteredPyramids, Option<Vec<Arc<dyn PyramidStorage>>>) {
+        let grids = recording.grids();
+        let needed: Vec<bool> = grids
+            .iter()
+            .map(|g| FilteredBuilder::needed(g, filtering))
+            .collect();
+        // Nothing to keep for short recordings.
+        let (sidecar, sidecar_error) = match store {
+            PyramidStore::Sidecar { dir } if needed.contains(&true) => {
+                match Sidecar::filtered(dir, recording, Arc::clone(filtering), version) {
+                    Ok(sidecar) => (Some(sidecar), None),
+                    Err(error) => (None, Some(Arc::new(error))),
+                }
+            }
+            _ => (None, None),
+        };
+        let ids = (0..grids.len()).map(|g| GridId(g as u32));
+        let (pyramids, storages) = match &sidecar {
+            Some(sidecar) => (ids.filter_map(|g| sidecar.pyramid(g)).collect(), None),
+            None => {
+                let storages: Vec<Arc<dyn PyramidStorage>> = grids
+                    .iter()
+                    .map(|_| Arc::new(MemStorage::new()) as Arc<dyn PyramidStorage>)
+                    .collect();
+                let pyramids = ids
+                    .zip(&storages)
+                    .map(|(g, storage)| {
+                        let grid = recording.grid(g).clone();
+                        Pyramid::filtered(g, grid, version, Arc::clone(storage))
+                    })
+                    .collect();
+                (pyramids, Some(storages))
+            }
+        };
+        let filtered = FilteredPyramids {
+            version,
+            pyramids,
+            needed,
+            sidecar,
+            sidecar_error,
+            end: Mutex::default(),
+        };
+        (filtered, storages)
+    }
+
+    /// Whether `key`'s tile is there or never will be.
+    fn settled(&self, key: &TileKey) -> bool {
+        let g = key.block.grid.0 as usize;
+        let (Some(pyramid), Some(true)) = (self.pyramids.get(g), self.needed.get(g)) else {
+            return true;
+        };
+        pyramid.ready(key.sample_range().end) || lock(&self.end).error.is_some()
+    }
+
+    fn tile(&self, key: TileKey) -> Result<Tile, TileError> {
+        self.pyramids
+            .get(key.block.grid.0 as usize)
+            .and_then(|p| p.tile(key))
+            .ok_or(TileError::NotInPyramid(key))
     }
 }
 
@@ -777,7 +1129,8 @@ fn neighbors(queued: &HashSet<TileKey>, key: TileKey, most: u64) -> Range<u64> {
 }
 
 enum Job {
-    Tile(TileKey),
+    /// A tile, and the pyramids it comes from if it is a filtered signal's.
+    Tile(TileKey, Option<Arc<FilteredPyramids>>),
     /// Filtered tiles: one of them, all their time indices, and whether it is a heavy job.
     Filtered(TileKey, Range<u64>, bool),
     Mean(ChannelId, Range<u64>),

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::{BlockSum, MemStorage, Pyramid, PyramidStorage};
 use crate::stim::Scanner;
-use crate::tile::{LEVEL_FACTOR, Level, TILE_LEN, max_level};
+use crate::tile::{LEVEL_FACTOR, LEVEL1, Level, TILE_LEN, max_level};
 use crate::{ChannelKind, GridId, ReadError, Recording, Sample, SampleType};
 
 /// By default a step reads 10 s of samples or 16 MB, whichever is longer, but at most
@@ -170,11 +170,11 @@ impl<'a> PyramidBuilder<'a> {
     }
 }
 
-/// The level tiles in progress, one per level from 1 to the top.
+/// The levels, sums and stim changes in progress.
 struct Levels<T> {
     channels: usize,
     len: u64,
-    tiles: Vec<Partial<T>>,
+    envelopes: Envelopes<T>,
     /// Sum of the current block so far, per channel.
     carry: Vec<BlockSum>,
     /// The section being processed, channel-major.
@@ -187,35 +187,106 @@ struct Levels<T> {
     stim: Vec<(usize, Scanner)>,
 }
 
+/// The level tiles in progress, one per level from the lowest kept to the top: whoever fills
+/// the lowest one's, in time order, gets the levels above from [`finish_tile`](Self::finish_tile).
+pub(super) struct Envelopes<T> {
+    channels: usize,
+    len: u64,
+    tiles: Vec<Partial<T>>,
+}
+
 /// One level tile being filled: (min, max) pairs, channel-major, `TILE_LEN` per channel.
-struct Partial<T> {
-    level: Level,
-    time: u64,
-    pairs: Vec<T>,
+pub(super) struct Partial<T> {
+    pub(super) level: Level,
+    pub(super) time: u64,
+    pub(super) pairs: Vec<T>,
 }
 
 const TILE: usize = TILE_LEN as usize;
 
-impl<T: Sample> Levels<T> {
-    fn new(channels: usize, len: u64, stim: Vec<(usize, Scanner)>) -> Self {
+impl<T: Sample> Envelopes<T> {
+    /// Empty tiles of the levels from `first` (at least 1) to the top of a grid of `len`
+    /// samples; none if its top is lower.
+    pub(super) fn new(channels: usize, len: u64, first: Level) -> Self {
         let top = max_level(len);
         let mut tiles = Vec::new();
-        let mut level = Level::RAW;
-        while let Some(up) = level.up().filter(|_| level < top) {
+        let mut next = Some(first).filter(|&level| level <= top);
+        while let Some(level) = next {
             let mut pairs = Vec::new();
             pairs.resize(channels * TILE * 2, T::default());
             clear(&mut pairs);
             tiles.push(Partial {
-                level: up,
+                level,
                 time: 0,
                 pairs,
             });
-            level = up;
+            next = level.up().filter(|_| level < top);
         }
-        Levels {
+        Envelopes {
             channels,
             len,
             tiles,
+        }
+    }
+
+    /// The tile of the lowest level to fill now, if any level is kept.
+    pub(super) fn lowest(&mut self) -> Option<&mut Partial<T>> {
+        self.tiles.first_mut()
+    }
+
+    /// Stores the current tile of the lowest level, folds it into the next, and so on up
+    /// while each parent tile is complete.
+    pub(super) fn finish_tile(&mut self, storage: &dyn PyramidStorage) {
+        let mut l = 0;
+        loop {
+            let (lower, upper) = self.tiles.split_at_mut(l + 1);
+            let tile = &mut lower[l];
+            let time = tile.time;
+            let buckets = self.len.div_ceil(tile.level.bucket_len());
+            let len = (buckets - time * TILE_LEN).min(TILE_LEN) as usize;
+
+            let parent = upper.first_mut();
+            let mut out = Vec::with_capacity(self.channels * len * 2);
+            for c in 0..self.channels {
+                let pairs = &tile.pairs[c * TILE * 2..][..len * 2];
+                out.extend_from_slice(pairs);
+            }
+            if let Some(parent) = parent {
+                let base = (time % LEVEL_FACTOR) as usize * (TILE / LEVEL_FACTOR as usize);
+                for c in 0..self.channels {
+                    let pairs = &tile.pairs[c * TILE * 2..][..len * 2];
+                    let up = &mut parent.pairs[c * TILE * 2..][..TILE * 2];
+                    for (j, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
+                        let slot = &mut up[2 * (base + j / LEVEL_FACTOR as usize)..][..2];
+                        if pair[0] < slot[0] {
+                            slot[0] = pair[0];
+                        }
+                        if pair[1] > slot[1] {
+                            slot[1] = pair[1];
+                        }
+                    }
+                }
+            }
+            storage.put_tile(tile.level, time, T::into_data(out.into_boxed_slice()));
+            clear(&mut tile.pairs);
+            tile.time = time + 1;
+
+            let last = time == (buckets - 1) / TILE_LEN;
+            let parent_complete = time % LEVEL_FACTOR == LEVEL_FACTOR - 1 || last;
+            if l + 1 == self.tiles.len() || !parent_complete {
+                break;
+            }
+            l += 1;
+        }
+    }
+}
+
+impl<T: Sample> Levels<T> {
+    fn new(channels: usize, len: u64, stim: Vec<(usize, Scanner)>) -> Self {
+        Levels {
+            channels,
+            len,
+            envelopes: Envelopes::new(channels, len, LEVEL1),
             carry: vec![BlockSum::default(); channels],
             chunk: Vec::new(),
             sums: Vec::new(),
@@ -233,7 +304,7 @@ impl<T: Sample> Levels<T> {
         threads: usize,
     ) -> Result<(), ReadError> {
         let present: Vec<Range<u64>> = recording.grid(grid).present_in(range.clone()).collect();
-        let level1 = self.tiles.first().map(|t| t.level.tile_samples());
+        let level1 = self.envelopes.lowest().map(|t| t.level.tile_samples());
         let mut start = range.start;
         while start < range.end {
             // A section lies inside one level-1 tile, so its channels can be folded
@@ -244,7 +315,7 @@ impl<T: Sample> Levels<T> {
             self.section(recording, grid, start..end, &present, threads)?;
             self.store_sums(start..end, storage);
             if level1.is_some_and(|l| end.is_multiple_of(l) || end == self.len) {
-                self.finish_tile(storage);
+                self.envelopes.finish_tile(storage);
             }
             start = end;
         }
@@ -289,7 +360,7 @@ impl<T: Sample> Levels<T> {
         self.chunk.resize(self.channels * n, T::default());
 
         let per = self.channels.div_ceil(threads.clamp(1, self.channels));
-        let (bucket_len, first_bucket, mut pairs) = match self.tiles.first_mut() {
+        let (bucket_len, first_bucket, mut pairs) = match self.envelopes.lowest() {
             Some(t) => (
                 t.level.bucket_len(),
                 t.time * TILE_LEN,
@@ -400,52 +471,6 @@ impl<T: Sample> Levels<T> {
             } else {
                 row[blocks - 1]
             };
-        }
-    }
-
-    /// Stores the current level-1 tile, folds it into level 2, and so on up while each
-    /// parent tile is complete.
-    fn finish_tile(&mut self, storage: &dyn PyramidStorage) {
-        let mut l = 0;
-        loop {
-            let (lower, upper) = self.tiles.split_at_mut(l + 1);
-            let tile = &mut lower[l];
-            let time = tile.time;
-            let buckets = self.len.div_ceil(tile.level.bucket_len());
-            let len = (buckets - time * TILE_LEN).min(TILE_LEN) as usize;
-
-            let parent = upper.first_mut();
-            let mut out = Vec::with_capacity(self.channels * len * 2);
-            for c in 0..self.channels {
-                let pairs = &tile.pairs[c * TILE * 2..][..len * 2];
-                out.extend_from_slice(pairs);
-            }
-            if let Some(parent) = parent {
-                let base = (time % LEVEL_FACTOR) as usize * (TILE / LEVEL_FACTOR as usize);
-                for c in 0..self.channels {
-                    let pairs = &tile.pairs[c * TILE * 2..][..len * 2];
-                    let up = &mut parent.pairs[c * TILE * 2..][..TILE * 2];
-                    for (j, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
-                        let slot = &mut up[2 * (base + j / LEVEL_FACTOR as usize)..][..2];
-                        if pair[0] < slot[0] {
-                            slot[0] = pair[0];
-                        }
-                        if pair[1] > slot[1] {
-                            slot[1] = pair[1];
-                        }
-                    }
-                }
-            }
-            storage.put_tile(tile.level, time, T::into_data(out.into_boxed_slice()));
-            clear(&mut tile.pairs);
-            tile.time = time + 1;
-
-            let last = time == (buckets - 1) / TILE_LEN;
-            let parent_complete = time % LEVEL_FACTOR == LEVEL_FACTOR - 1 || last;
-            if l + 1 == self.tiles.len() || !parent_complete {
-                break;
-            }
-            l += 1;
         }
     }
 }
