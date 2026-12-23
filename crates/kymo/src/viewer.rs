@@ -32,7 +32,7 @@ use crate::render::{Frame, Scene, faded};
 use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
-use crate::settings::TraceWidth;
+use crate::settings::{Settings, TraceWidth};
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
@@ -814,12 +814,6 @@ impl Viewer {
         }
     }
 
-    /// Whether rows move to their new places when channels are shown, hidden or reordered,
-    /// instead of jumping there (Settings → Animations).
-    pub fn set_animations(&mut self, on: bool) {
-        self.animations = on;
-    }
-
     /// Whether traces are anti-aliased from the next frame on (they are by default; whole
     /// pixels are for tests that check exact pixels).
     pub fn set_antialias(&mut self, on: bool) {
@@ -832,23 +826,6 @@ impl Viewer {
         if density.pixels_per_mm.is_finite() && density.pixels_per_mm > 0.0 {
             self.density = Some(density);
         }
-    }
-
-    /// How wide traces are drawn from the next frame on.
-    pub fn set_trace_width(&mut self, width: TraceWidth) {
-        self.trace_width = width.points();
-    }
-
-    /// Whether times are times of day from the next frame on, where the recording has a
-    /// start time.
-    pub fn set_clock_time(&mut self, on: bool) {
-        self.clock_time = on;
-    }
-
-    /// Whether amplitudes are per millimeter on screen and time a paper speed: from the
-    /// next frame that knows the trace area's size in millimeters on.
-    pub fn set_paper_scale(&mut self, on: bool) {
-        self.paper_scale = on;
     }
 
     /// Whether the recording has a start time, for Show Clock Time.
@@ -871,24 +848,6 @@ impl Viewer {
     pub fn clock(&self) -> Clock {
         self.wall_clock()
             .map_or_else(|| Clock::for_end(self.view.duration()), Clock::Wall)
-    }
-
-    /// Whether scale bars are drawn from the next frame on.
-    pub fn set_scale_bars(&mut self, on: bool) {
-        self.show_scale_bars = on;
-    }
-
-    /// Whether the status line is shown below the traces, from the next frame on.
-    pub fn set_status_bar(&mut self, on: bool) {
-        self.show_status_bar = on;
-    }
-
-    /// Whether the minimap is shown in place of the time scrollbar, its height in points
-    /// (before the window limits it), and whether it shows signals, from the next frame on.
-    pub fn set_minimap(&mut self, on: bool, height: f32, signals: bool) {
-        self.show_minimap = on;
-        self.minimap_height = height;
-        self.minimap_signals = signals;
     }
 
     /// The minimap's state.
@@ -919,23 +878,29 @@ impl Viewer {
         &self.edges
     }
 
+    /// Follows `settings` from the next frame on. The default window and the paper speed
+    /// are for [`Action::DefaultWindow`] and turning on Paper Scale; the window stays.
+    pub fn apply_settings(&mut self, settings: &Settings) {
+        self.view.set_default_span(settings.default_window_s);
+        self.view.set_paper_speed(settings.paper_speed);
+        self.trace_width = settings.trace_width.points();
+        self.animations = settings.animations;
+        self.show_scale_bars = settings.scale_bars;
+        self.show_status_bar = settings.status_bar;
+        self.clock_time = settings.clock_time;
+        self.paper_scale = settings.paper_scale;
+        self.show_minimap = settings.minimap;
+        self.minimap_height = settings.minimap_height;
+        self.minimap_signals = settings.minimap_signals;
+        self.set_type_settings(settings.types.clone());
+    }
+
     /// Draws channel types in the colors picked for them, the others in their defaults.
     /// Which types remove drift and which are scaled each channel on its own, from now
     /// on.
     pub fn set_type_settings(&mut self, types: TypeSettings) {
         self.view.set_type_settings(types.clone());
         self.types = types;
-    }
-
-    /// Seconds [`Action::DefaultWindow`] shows from now on.
-    pub fn set_default_span(&mut self, seconds: f64) {
-        self.view.set_default_span(seconds);
-    }
-
-    /// Millimeters per second [`Action::DefaultWindow`] and turning on Paper Scale show
-    /// from now on.
-    pub fn set_paper_speed(&mut self, mm_per_second: f64) {
-        self.view.set_paper_speed(mm_per_second);
     }
 
     /// The file the recording's pyramids live in, if they live in one.

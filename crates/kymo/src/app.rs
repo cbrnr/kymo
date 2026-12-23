@@ -478,20 +478,7 @@ impl KymoApp {
         self.gpu.set_budget(settings.gpu_memory_bytes());
         if let State::Ready(viewer) = &mut self.state {
             viewer.cache().set_budget(settings.tile_cache_bytes());
-            viewer.set_default_span(settings.default_window_s);
-            viewer.set_paper_speed(settings.paper_speed);
-            viewer.set_trace_width(settings.trace_width);
-            viewer.set_animations(settings.animations);
-            viewer.set_scale_bars(settings.scale_bars);
-            viewer.set_status_bar(settings.status_bar);
-            viewer.set_clock_time(settings.clock_time);
-            viewer.set_paper_scale(settings.paper_scale);
-            viewer.set_minimap(
-                settings.minimap,
-                settings.minimap_height,
-                settings.minimap_signals,
-            );
-            viewer.set_type_settings(settings.types.clone());
+            viewer.apply_settings(&settings);
         }
     }
 
@@ -2006,19 +1993,7 @@ impl KymoApp {
                     self.options.settings.default_channels,
                     self.stim_options,
                 );
-                viewer.set_trace_width(self.options.settings.trace_width);
-                viewer.set_animations(self.options.settings.animations);
-                viewer.set_scale_bars(self.options.settings.scale_bars);
-                viewer.set_status_bar(self.options.settings.status_bar);
-                viewer.set_clock_time(self.options.settings.clock_time);
-                viewer.set_paper_speed(self.options.settings.paper_speed);
-                viewer.set_paper_scale(self.options.settings.paper_scale);
-                viewer.set_minimap(
-                    self.options.settings.minimap,
-                    self.options.settings.minimap_height,
-                    self.options.settings.minimap_signals,
-                );
-                viewer.set_type_settings(self.options.settings.types.clone());
+                viewer.apply_settings(&self.options.settings);
                 State::Ready(Box::new(viewer))
             }
             Err(error) => State::Failed {
