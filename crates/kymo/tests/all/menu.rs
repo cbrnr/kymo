@@ -283,6 +283,7 @@ fn only_command_shortcuts_are_attached() {
                             | Action::ToggleMinimap
                             | Action::ToggleClockTime
                             | Action::TogglePaperScale
+                            | Action::ToggleFilters
                             | Action::StimEveryChange
                             | Action::StimFromZero
                             | Action::StimIncreasing

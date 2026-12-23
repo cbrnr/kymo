@@ -1,6 +1,7 @@
 //! Filtered traces: what a frame is made of, against every channel filtered whole, and the
 //! viewer's readings, centering, waiting and switching.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -17,10 +18,11 @@ use crate::ui::{
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use kymo::app::{KymoApp, Options};
+use kymo::filters::TypeFilters;
 use kymo::render::{Frame, Native, Row, Scene};
 use kymo::scale::{fit, window_edges};
 use kymo::settings::{OFF, Settings};
-use kymo::signal::{Filters, Picture, Signal};
+use kymo::signal::{Picture, Signal};
 use kymo::types::TypeSettings;
 use kymo::ui::gpu::Gpu;
 use kymo::view::ViewState;
@@ -387,16 +389,28 @@ fn scale_and_edges_go_by_filtered_values() {
     }
 }
 
-/// EEG filtered from 1 to 40 Hz.
-fn eeg() -> Filters {
-    let mut filters = Filters::default();
-    filters.set(ChannelKind::EEG, Some(band(Some(1.0), Some(40.0))));
+/// EEG filtered from 1 to 40 Hz, and EOG not.
+fn eeg() -> TypeFilters {
+    let mut filters = TypeFilters::default();
+    filters.set(&ChannelKind::EEG, band(Some(1.0), Some(40.0)));
+    filters.set(&ChannelKind::EOG, band(None, None));
     filters
 }
 
+/// Sets the cutoffs `filters` and applies them, or turns filters off without.
+fn set(harness: &mut Harness<'_, KymoApp>, filters: Option<TypeFilters>) {
+    let app = harness.state_mut();
+    if let Some(filters) = &filters {
+        let mut settings = app.settings().clone();
+        settings.filters = filters.clone();
+        app.set_settings(settings);
+    }
+    app.set_filters_on(filters.is_some());
+}
+
 /// Sets `filters` and waits until the traces show them.
-fn filter(harness: &mut Harness<'_, KymoApp>, filters: Filters) {
-    harness.state_mut().set_filters(filters);
+fn filter(harness: &mut Harness<'_, KymoApp>, filters: Option<TypeFilters>) {
+    set(harness, filters);
     harness.step();
     step_until(harness, "the filtered traces", |app| {
         app.viewer().unwrap().settled()
@@ -447,7 +461,7 @@ fn readings_and_measurements_are_of_filtered_values() {
             .types
             .set_remove_offset(&ChannelKind::EEG, removes_offset);
         harness.state_mut().set_settings(settings);
-        filter(&mut harness, eeg());
+        filter(&mut harness, Some(eeg()));
         assert!(viewer(&harness).signal().high_passed(id));
         assert_eq!(viewer(&harness).baseline(id), 0.0);
         assert!(viewer(&harness).row_values().is_empty());
@@ -468,13 +482,13 @@ fn readings_and_measurements_are_of_filtered_values() {
             hi - lo
         );
         // The means of the recording as it is, with Remove Offset off.
-        filter(&mut harness, Filters::default());
+        filter(&mut harness, None);
         assert_eq!(viewer(&harness).row_values().is_empty(), removes_offset);
     }
     let mut settings = harness.state().settings().clone();
     settings.types.set_remove_offset(&ChannelKind::EEG, true);
     harness.state_mut().set_settings(settings);
-    filter(&mut harness, Filters::default());
+    filter(&mut harness, None);
     let again = (
         settled_measurement(&mut harness),
         settled_details(&mut harness, pos),
@@ -544,7 +558,7 @@ fn switching_keeps_the_traces_then_fades_them_until_they_are_filtered() {
     let baseline = viewer(&harness).baseline(ChannelId(0));
 
     let now = |h: &Harness<'_, KymoApp>| h.ctx.input(|i| i.time);
-    harness.state_mut().set_filters(eeg());
+    set(&mut harness, Some(eeg()));
     harness.step();
     let from = now(&harness);
     harness.key_press_modifiers(command(), Key::R);
@@ -572,14 +586,22 @@ fn switching_keeps_the_traces_then_fades_them_until_they_are_filtered() {
         assert_eq!(amplitude(&harness), before, "{seconds}");
     }
     assert!(seen.iter().all(|&n| n > 5), "{seen:?}");
+    // The status line says how far the overview is.
+    let building = Cell::new(false);
     step_until(&mut harness, "the filtered overview", |app| {
-        app.viewer().unwrap().settled()
+        let viewer = app.viewer().unwrap();
+        building.set(building.get() || viewer.status().right.starts_with("Filtering "));
+        viewer.settled()
+    });
+    assert!(building.get());
+    step_until(&mut harness, "the end of the build", |app| {
+        app.viewer().unwrap().status().right.is_empty()
     });
     assert!(viewer(&harness).signal().is_filtered() && !viewer(&harness).faded());
     assert!(amplitude(&harness) != before);
 
     // Back at once, and to the filtered signal again, whose overview is still there.
-    harness.state_mut().set_filters(Filters::default());
+    set(&mut harness, None);
     harness.step();
     step_until(&mut harness, "the recorded traces", |app| {
         let viewer = app.viewer().unwrap();
@@ -599,7 +621,7 @@ fn the_disk_cache_keeps_the_filtered_overview() {
     let mut harness = zoomed_out(&file, Some(dir.path().to_owned()));
     let recorded = viewer(&harness).overview_bytes();
     assert_eq!(viewer(&harness).sidecar_paths().len(), 1);
-    filter(&mut harness, eeg());
+    filter(&mut harness, Some(eeg()));
     // Under a temporary name until it is finished, which may be after its last tile.
     step_until(&mut harness, "the finished sidecar", |app| {
         app.viewer()
@@ -627,7 +649,7 @@ fn a_new_type_brings_its_filter() {
     let file = typed_preset();
     let mut harness = window(file.path());
     ready(&mut harness);
-    filter(&mut harness, eeg());
+    filter(&mut harness, Some(eeg()));
     let id = channel_named(&harness, "A1");
     assert!(viewer(&harness).signal().filters(id));
     change_type(&mut harness, "A1", &["EOG"]);
@@ -650,9 +672,9 @@ fn high_passed_traces_beyond_their_row_are_marked() {
     harness.key_press(Key::ArrowRight);
     harness.step();
     // Slow enough to stay on one side of 0 for a few samples.
-    let mut slow = Filters::default();
-    slow.set(ChannelKind::EEG, Some(band(Some(0.5), Some(2.0))));
-    filter(&mut harness, slow);
+    let mut slow = TypeFilters::default();
+    slow.set(&ChannelKind::EEG, band(Some(0.5), Some(2.0)));
+    filter(&mut harness, Some(slow));
     let mut presses = 0;
     while viewer(&harness).edges().is_empty() {
         presses += 1;
@@ -664,7 +686,7 @@ fn high_passed_traces_beyond_their_row_are_marked() {
             app.viewer().unwrap().settled()
         });
     }
-    filter(&mut harness, Filters::default());
+    filter(&mut harness, None);
     assert!(viewer(&harness).edges().is_empty());
 }
 

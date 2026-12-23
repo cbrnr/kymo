@@ -6,6 +6,7 @@ use eframe::Storage;
 use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
 use kymo::display::Calibrations;
+use kymo::filters::{OFF as NO_FILTER, TypeFilters, band, starting_band};
 use kymo::settings::{
     DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
     Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
@@ -121,6 +122,12 @@ fn saved_settings_read_back() {
                 ),
             ],
         ),
+        filters: {
+            let mut filters = TypeFilters::default();
+            filters.set(&ChannelKind::EEG, band(Some(1.0), None).unwrap());
+            filters.set(&ChannelKind::named("Gaze"), band(None, Some(30.5)).unwrap());
+            filters
+        },
         theme: Theme::Dark,
         animations: false,
         check_updates: false,
@@ -189,6 +196,12 @@ fn unreadable_values_are_defaults_and_others_kept() {
             &[ChannelKind::MISC],
             &[(ChannelKind::GRAD, Color32::from_rgb(255, 0, 128))],
         ),
+        filters: {
+            let mut filters = TypeFilters::default();
+            filters.set(&ChannelKind::EEG, band(Some(1.0), None).unwrap());
+            filters.set(&ChannelKind::named("Gaze"), band(None, Some(30.5)).unwrap());
+            filters
+        },
         theme: Theme::Light,
         animations: false,
         check_updates: false,
@@ -301,6 +314,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
+            "kymo.channel_type_filters",
+            Settings {
+                filters: TypeFilters::default(),
+                ..saved.clone()
+            },
+        ),
+        (
             "kymo.theme",
             Settings {
                 theme: defaults.theme,
@@ -354,6 +374,7 @@ fn values_out_of_range_are_clamped() {
         clock_time: false,
         paper_scale: false,
         types: TypeSettings::default(),
+        filters: TypeFilters::default(),
         theme: Theme::System,
         animations: false,
         check_updates: true,
@@ -759,4 +780,55 @@ fn type_sensitivities_read_back_apart() {
     assert_eq!(loaded.types.sensitivity(&ChannelKind::EEG), Some(7e-6));
     assert_eq!(loaded.types.sensitivity(&ChannelKind::EOG), Some(1.5e-5));
     assert_eq!(loaded.types.sensitivity(&ChannelKind::ECG), Some(0.001));
+}
+
+proptest! {
+    /// Any names and cutoffs that can be set read back exactly.
+    #[test]
+    fn filters_read_back(
+        set in proptest::collection::vec(
+            (
+                "(?s)\\S.{0,12}",
+                proptest::option::of(0.1..1e6f64),
+                proptest::option::of(0.1..1e6f64),
+            ),
+            0..8,
+        ),
+    ) {
+        let mut filters = TypeFilters::default();
+        for (name, high, low) in &set {
+            if let Ok(band) = band(*high, *low) {
+                filters.set(&ChannelKind::named(name), band);
+            }
+        }
+        let settings = Settings { filters, ..Settings::default() };
+        let mut storage = Memory::default();
+        settings.save(&mut storage);
+        prop_assert_eq!(Settings::load(Some(&storage)), settings);
+    }
+}
+
+/// Lines that can't be read, or hold cutoffs that can't be set, leave their types as they
+/// start; a type set to what it starts with has no line.
+#[test]
+fn filters_skip_unreadable_lines() {
+    let mut storage = Memory::default();
+    storage.set_string(
+        "kymo.channel_type_filters",
+        "garbage\n0.05\t40\tEEG\n40\t1\tEMG\nx\t1\tECG\ninf\t\tMAG\n\t\tEOG\n2\t\t\n\
+         1\t30\tstim\n3\t\tmisc\n"
+            .into(),
+    );
+    let mut filters = Settings::load(Some(&storage)).filters;
+    for kind in ["EEG", "EMG", "ECG", "MAG"].map(ChannelKind::named) {
+        assert_eq!(filters.band(&kind), starting_band(&kind));
+        assert!(!filters.changed(&kind));
+    }
+    assert_eq!(filters.band(&ChannelKind::EOG), NO_FILTER);
+    assert_eq!(filters.band(&ChannelKind::STIM), NO_FILTER);
+    assert_eq!(Ok(filters.band(&ChannelKind::MISC)), band(Some(3.0), None));
+    assert_eq!(filters.entries().count(), 2);
+    filters.set(&ChannelKind::EOG, starting_band(&ChannelKind::EOG));
+    filters.reset(&ChannelKind::MISC);
+    assert_eq!(filters, TypeFilters::default());
 }

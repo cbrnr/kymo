@@ -32,9 +32,9 @@ use crate::settings::{
     Settings, Theme, load_annotation_colors, load_calibrations, save_annotation_colors,
     save_calibrations,
 };
-use crate::signal::Filters;
 use crate::ui::Overlay;
 use crate::ui::calibrate::{Screen, calibrate_window};
+use crate::ui::filters::{self as filters_ui, filters_window};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
 use crate::ui::go_to::{GoToField, go_to_window};
@@ -189,6 +189,10 @@ pub struct KymoApp {
     /// Whether the Channel Types window is open, and what its filter holds.
     channel_types_open: bool,
     channel_types_filter: String,
+    /// Whether the open recording's channels are filtered with their types' cutoffs.
+    filters_on: bool,
+    filters_open: bool,
+    filter_fields: filters_ui::Fields,
     /// Whether the Calibrate Screen window is open.
     calibrate_open: bool,
     /// Go to Time…, and what its field holds.
@@ -305,6 +309,9 @@ impl KymoApp {
             info_open: false,
             channel_types_open: false,
             channel_types_filter: String::new(),
+            filters_on: false,
+            filters_open: false,
+            filter_fields: filters_ui::Fields::default(),
             calibrate_open: false,
             go_to_open: false,
             go_to: GoToField::default(),
@@ -458,6 +465,10 @@ impl KymoApp {
         self.channel_types_open
     }
 
+    pub fn filters_open(&self) -> bool {
+        self.filters_open
+    }
+
     pub fn calibrate_open(&self) -> bool {
         self.calibrate_open
     }
@@ -481,6 +492,28 @@ impl KymoApp {
         if let State::Ready(viewer) = &mut self.state {
             viewer.cache().set_budget(settings.tile_cache_bytes());
             viewer.apply_settings(&settings);
+        }
+        self.sync_filters();
+    }
+
+    /// Whether the open recording's channels are filtered with their types' cutoffs.
+    pub fn filters_on(&self) -> bool {
+        self.filters_on
+    }
+
+    /// Filters the open recording's channels with their types' cutoffs, or shows them as
+    /// recorded.
+    pub fn set_filters_on(&mut self, on: bool) {
+        self.filters_on = on;
+        self.sync_filters();
+    }
+
+    fn sync_filters(&mut self) {
+        let filters = self
+            .filters_on
+            .then(|| self.options.settings.filters.clone());
+        if let State::Ready(viewer) = &mut self.state {
+            viewer.set_filters(filters);
         }
     }
 
@@ -740,6 +773,7 @@ impl KymoApp {
             minimap: self.options.settings.minimap,
             clock_time: self.options.settings.clock_time,
             paper_scale: self.options.settings.paper_scale,
+            filters: self.filters_on && viewer.is_some(),
             start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
             shown: viewer.is_some_and(|v| v.legend().shown_count().0 > 0),
@@ -761,6 +795,7 @@ impl KymoApp {
                 Overlay::GoToTime => self.go_to_open,
                 Overlay::RecordingInfo => self.info_open,
                 Overlay::ChannelTypes => self.channel_types_open,
+                Overlay::Filters => self.filters_open,
                 Overlay::CalibrateScreen => self.calibrate_open,
             })
             .collect()
@@ -791,6 +826,7 @@ impl KymoApp {
             Overlay::GoToTime => &mut self.go_to_open,
             Overlay::RecordingInfo => &mut self.info_open,
             Overlay::ChannelTypes => &mut self.channel_types_open,
+            Overlay::Filters => &mut self.filters_open,
             Overlay::CalibrateScreen => &mut self.calibrate_open,
         }
     }
@@ -908,10 +944,29 @@ impl KymoApp {
         }
     }
 
-    /// Filters the open recording's channels by `filters` (see [`Viewer::set_filters`]).
-    pub fn set_filters(&mut self, filters: Filters) {
-        if let State::Ready(viewer) = &mut self.state {
-            viewer.set_filters(filters);
+    /// The Filters window, applying what it changes at once.
+    fn show_filters(&mut self, ctx: &egui::Context) {
+        let recording = self
+            .viewer()
+            .filter(|_| Overlay::Filters.shows(ctx, self.filters_open))
+            .map(|v| filters_ui::types_of(&v.document().recording, v.view()))
+            .unwrap_or_default();
+        let mut on = self.filters_on;
+        let mut settings = self.options.settings.clone();
+        filters_window(
+            ctx,
+            &mut self.filters_open,
+            &mut on,
+            &mut settings.filters,
+            &settings.types,
+            &recording,
+            &mut self.filter_fields,
+        );
+        if settings.filters != self.options.settings.filters {
+            self.set_settings(settings);
+        }
+        if on != self.filters_on {
+            self.set_filters_on(on);
         }
     }
 
@@ -1009,6 +1064,7 @@ impl KymoApp {
         if self.viewer().is_none() {
             self.go_to_open = false;
             self.info_open = false;
+            self.filters_open = false;
         }
         if let State::Ready(viewer) = &self.state {
             let document = viewer.document();
@@ -1066,15 +1122,21 @@ impl KymoApp {
         );
         let mut settings = self.options.settings.clone();
         let recording_types = self.viewer().map(|v| v.view().kinds()).unwrap_or_default();
+        let high_passed = self
+            .viewer()
+            .filter(|_| Overlay::ChannelTypes.shows(&ctx, self.channel_types_open))
+            .map(Viewer::high_passed_types)
+            .unwrap_or_default();
         if channel_types_window(
             &ctx,
             &mut self.channel_types_open,
             &mut settings.types,
-            &recording_types,
+            (&recording_types, &high_passed),
             &mut self.channel_types_filter,
         ) {
             self.set_settings(settings);
         }
+        self.show_filters(&ctx);
         if self.native_menu.is_some() {
             let state = self.menu_state(&ctx);
             let bar = !self.menu_bar_hidden();
@@ -1146,6 +1208,12 @@ impl KymoApp {
                 asked = shown.action;
                 if shown.channel_types {
                     self.channel_types_open = true;
+                }
+                if let Some(kind) = shown.filter {
+                    self.filters_open = true;
+                    self.filter_fields.focus(kind);
+                    Overlay::Filters.bring_to_front(ui.ctx());
+                    self.windows.activate(Some(Overlay::Filters));
                 }
                 // In front too if it was open, as choosing it again brings a window.
                 if shown.calibrate {
@@ -1305,6 +1373,18 @@ impl KymoApp {
                 paper_scale: !self.options.settings.paper_scale,
                 ..self.options.settings.clone()
             }),
+            Action::ToggleFilters => {
+                let filters = &self.options.settings.filters;
+                if self.filters_on || self.viewer().is_some_and(|v| v.filtered_by(filters)) {
+                    self.set_filters_on(!self.filters_on);
+                } else {
+                    self.perform(ctx, Action::Filters);
+                }
+            }
+            Action::Filters => {
+                self.filters_open = true;
+                self.bring_to_front(ctx, Overlay::Filters);
+            }
             // In front too if it was open, behind Channel Types, which opens over it.
             Action::Settings => {
                 self.settings_open = true;
@@ -2001,6 +2081,7 @@ impl KymoApp {
                     self.stim_options,
                 );
                 viewer.apply_settings(&self.options.settings);
+                self.filters_on = false;
                 State::Ready(Box::new(viewer))
             }
             Err(error) => State::Failed {
@@ -2100,6 +2181,7 @@ struct AppMenuState {
     minimap: bool,
     clock_time: bool,
     paper_scale: bool,
+    filters: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
     /// Whether the recording has stim channels, whose codes the rule annotates.
@@ -2153,6 +2235,7 @@ impl MenuState for AppMenuState {
             // Off where it can't apply.
             Action::ToggleClockTime => Some(self.clock_time && self.start_time),
             Action::TogglePaperScale => Some(self.paper_scale),
+            Action::ToggleFilters => Some(self.filters),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }

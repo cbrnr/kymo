@@ -7,8 +7,8 @@ use kymo::ui::axis::Clock;
 use kymo::ui::readout::Reading;
 use kymo::ui::scrollbar::{MIN_THUMB, start_at, thumb};
 use kymo::ui::status::{
-    annotations_text, build_text, format_value, pointer_text, range_decimals, range_text,
-    reading_text, selection_text, time_decimals,
+    annotations_text, build_text, filtering_text, filters_text, format_value, pointer_text,
+    range_decimals, range_text, reading_text, selection_text, time_decimals,
 };
 use kymo::ui::stepper::{format_number, parse_number, step_by};
 use kymo_core::service::BuildProgress;
@@ -141,6 +141,31 @@ fn annotations_under_the_pointer_are_named_once_each() {
     );
 }
 
+/// Types share the cutoffs without names, and are named as soon as one differs, those that
+/// aren't filtered left out.
+#[test]
+fn cutoffs_in_the_status_line() {
+    let text = |types: &[(&str, Option<f64>, Option<f64>)]| {
+        let types: Vec<_> = types
+            .iter()
+            .map(|&(name, high, low)| (name.to_owned(), kymo::filters::band(high, low).unwrap()))
+            .collect();
+        filters_text(&types)
+    };
+    let eeg = ("EEG", Some(0.5), Some(40.0));
+    assert_eq!(text(&[]), "");
+    assert_eq!(text(&[eeg]), "0.5–40 Hz");
+    assert_eq!(text(&[eeg, ("EOG", Some(0.5), Some(40.0))]), "0.5–40 Hz");
+    assert_eq!(text(&[("EMG", Some(10.0), None)]), "≥ 10 Hz");
+    assert_eq!(text(&[("EMG", None, Some(12.5))]), "≤ 12.5 Hz");
+    assert_eq!(text(&[eeg, ("Misc", None, None)]), "EEG 0.5–40 Hz");
+    assert_eq!(text(&[("Misc", None, None), eeg]), "EEG 0.5–40 Hz");
+    let (eog, emg) = (("EOG", Some(0.5), Some(40.0)), ("EMG", Some(10.0), None));
+    assert_eq!(text(&[eeg, emg]), "EEG 0.5–40 Hz · EMG ≥ 10 Hz");
+    assert_eq!(text(&[eeg, emg, eog]), "EEG, EOG 0.5–40 Hz · EMG ≥ 10 Hz");
+    assert_eq!(text(&[("Misc", None, None)]), "");
+}
+
 #[test]
 fn build_progress_and_memory() {
     let progress = |done, total, complete| BuildProgress {
@@ -159,6 +184,11 @@ fn build_progress_and_memory() {
         "100% only once complete"
     );
     assert_eq!(build_text(&progress(100, 100, true)), None);
+    assert_eq!(
+        filtering_text(&progress(996, 1000, false)).as_deref(),
+        Some("Filtering 99%")
+    );
+    assert_eq!(filtering_text(&progress(100, 100, true)), None);
     let failed = BuildProgress {
         error: Some(Arc::new(kymo_core::pyramid::SidecarError::Io {
             path: "x.kymo".into(),
@@ -166,6 +196,8 @@ fn build_progress_and_memory() {
         })),
         ..progress(10, 100, false)
     };
+    let text = filtering_text(&failed).unwrap();
+    assert!(text.starts_with("Filtering stopped: "), "{text}");
     let text = build_text(&failed).unwrap();
     assert!(text.starts_with("Overview stopped: "), "{text}");
     assert!(text.contains("disk full"), "{text}");

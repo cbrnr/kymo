@@ -9,6 +9,7 @@ use kymo_core::tile::DEFAULT_BUDGET;
 
 use crate::annotations::{AnnotationColors, Rgb};
 use crate::display::Calibrations;
+use crate::filters::{self, TypeFilters};
 use crate::render::DEFAULT_GPU_BUDGET;
 use crate::types::{TypeSet, TypeSettings};
 use crate::ui::minimap;
@@ -58,6 +59,8 @@ const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
 /// The types' Paper Scale sensitivities, a line each (see [`format_sensitivities`]): kept
 /// apart from [`CHANNEL_TYPES_KEY`], whose lines earlier versions read.
 const SENSITIVITIES_KEY: &str = "kymo.channel_type_sensitivities";
+/// The types' filter cutoffs, a line each (see [`format_filters`]).
+const FILTERS_KEY: &str = "kymo.channel_type_filters";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
 
 /// Light or dark: the system's choice, or one of them whatever the system uses. On
@@ -198,6 +201,9 @@ pub struct Settings {
     pub paper_scale: bool,
     /// Per channel type: its color, Remove Offset, and scaling each channel on its own.
     pub types: TypeSettings,
+    /// Per channel type: the cutoffs its channels are filtered with while Apply Filters is
+    /// on, which it isn't for a recording just opened.
+    pub filters: TypeFilters,
     pub theme: Theme,
     /// Whether Kymo's own animations play (for now, rows moving to their new places when
     /// channels are shown, hidden or scrolled to from the sidebar) instead of changes
@@ -227,6 +233,7 @@ impl Default for Settings {
             clock_time: false,
             paper_scale: false,
             types: TypeSettings::default(),
+            filters: TypeFilters::default(),
             theme: Theme::System,
             animations: true,
             check_updates: true,
@@ -295,6 +302,9 @@ impl Settings {
                 }
                 types
             },
+            filters: get(FILTERS_KEY)
+                .map(|text| parse_filters(&text))
+                .unwrap_or_default(),
             theme: get(THEME_KEY)
                 .and_then(|v| Theme::parse(&v))
                 .unwrap_or(defaults.theme),
@@ -327,6 +337,7 @@ impl Settings {
         storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
         storage.set_string(SENSITIVITIES_KEY, format_sensitivities(&self.types));
+        storage.set_string(FILTERS_KEY, format_filters(&self.filters));
         storage.set_string(THEME_KEY, self.theme.key().to_owned());
         storage.set_string(ANIMATIONS_KEY, self.animations.to_string());
         storage.set_string(CHECK_UPDATES_KEY, self.check_updates.to_string());
@@ -373,6 +384,7 @@ impl Settings {
             clock_time: self.clock_time,
             paper_scale: self.paper_scale,
             types: self.types,
+            filters: self.filters,
             theme: self.theme,
             animations: self.animations,
             check_updates: self.check_updates,
@@ -497,6 +509,47 @@ fn parse_sensitivities(text: &str, types: &mut TypeSettings) {
             types.set_sensitivity(&ChannelKind::named(&name), Some(value));
         }
     }
+}
+
+/// The types' filter cutoffs: a line per type whose cutoffs were changed, its high-pass and
+/// low-pass in Hz, each empty where it is off, and the type's name (escaped as in
+/// [`format_types`]), separated by tabs.
+fn format_filters(filters: &TypeFilters) -> String {
+    let cutoff = |c: Option<f64>| c.map_or_else(String::new, |c| c.to_string());
+    filters
+        .entries()
+        .map(|(name, band)| {
+            let (high, low) = (cutoff(band.high_pass()), cutoff(band.low_pass()));
+            format!("{high}\t{low}\t{}\n", escape(name))
+        })
+        .collect()
+}
+
+/// The inverse of [`format_filters`]; unreadable lines and cutoffs that can't be set are
+/// skipped.
+fn parse_filters(text: &str) -> TypeFilters {
+    let cutoff = |text: &str| match text.trim() {
+        "" => Some(None),
+        text => text.parse::<f64>().ok().map(Some),
+    };
+    let mut filters = TypeFilters::default();
+    for line in text.lines() {
+        let mut fields = line.splitn(3, '\t');
+        let (Some(high), Some(low), Some(name)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let (Some(high), Some(low), Some(name)) = (cutoff(high), cutoff(low), unescape(name))
+        else {
+            continue;
+        };
+        if let Ok(band) = filters::band(high, low)
+            && !name.trim().is_empty()
+        {
+            filters.set(&ChannelKind::named(&name), band);
+        }
+    }
+    filters
 }
 
 /// The colors picked for annotation descriptions, kept in `storage`; empty without one.

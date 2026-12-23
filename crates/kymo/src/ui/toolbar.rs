@@ -58,6 +58,8 @@ pub enum Icon {
     AutoScale,
     /// `ruler`
     PaperScale,
+    /// What a band-pass filter lets pass, by frequency: a flat top between two slopes.
+    Filters,
     /// `pencil`
     Pencil,
     /// `rectangle.bottomthird.inset.filled`, with the view in the strip.
@@ -128,6 +130,7 @@ pub const GROUPS: [&[Tool]; 4] = [
             "Paper Scale",
             true,
         ),
+        tool(Action::ToggleFilters, Icon::Filters, "Apply Filters", true),
     ],
     &[
         tool(
@@ -464,6 +467,22 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
                 let length = if i % 2 == 0 { 5.0 } else { 3.0 };
                 painter.vline(x, Rangef::new(ruler.top(), ruler.top() + length), stroke);
             }
+        }
+        Icon::Filters => {
+            // Each slope half a cosine, from the bottom to the top and back.
+            const STEPS: usize = 12;
+            let (top, bottom) = (
+                pixel_center(pixels_per_point, c.y - 5.5),
+                pixel_center(pixels_per_point, c.y + 5.5),
+            );
+            let slope = (0..=STEPS).map(|i| {
+                let t = i as f32 / STEPS as f32;
+                let up = (1.0 - (t * std::f32::consts::PI).cos()) / 2.0;
+                (9.0 - 6.0 * t, bottom + (top - bottom) * up)
+            });
+            let left = slope.clone().map(|(x, y)| pos2(c.x - x, y));
+            let right = slope.rev().map(|(x, y)| pos2(c.x + x, y));
+            painter.add(Shape::line(left.chain(right).collect(), stroke));
         }
         Icon::Pencil => {
             let along = vec2(FRAC_1_SQRT_2, -FRAC_1_SQRT_2);

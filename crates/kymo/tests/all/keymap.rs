@@ -72,6 +72,8 @@ fn looks_up_the_tables_bindings() {
             (Key::W, true, false, false, Action::Close),
             (Key::S, true, false, false, Action::SaveAnnotations),
             (Key::G, true, false, false, Action::GoToTime),
+            (Key::D, true, false, false, Action::ToggleFilters),
+            (Key::D, true, false, true, Action::Filters),
             (Key::Q, true, false, false, Action::Quit),
             (Key::Comma, true, false, false, Action::Settings),
             (Key::Slash, true, false, false, Action::Shortcuts),
@@ -94,7 +96,7 @@ fn looks_up_the_tables_bindings() {
             Some(Action::Shortcuts)
         );
         // Shift isn't ignored elsewhere.
-        assert_eq!(lookup(Key::D, true, false, true), None);
+        assert_eq!(lookup(Key::G, true, false, true), None);
         // Only navigation keys work without a modifier.
         for key in [Key::Plus, Key::Minus, Key::Equals, Key::D, Key::B] {
             assert_eq!(lookup(key, false, false, false), None, "{key:?}");

@@ -257,7 +257,7 @@ pub(crate) fn hover(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
 }
 
 /// A primary click at `pos`.
-fn click(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
+pub(crate) fn click(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
     hover(harness, pos);
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton {
@@ -1077,7 +1077,7 @@ fn an_idle_window_stops_repainting() {
 
 /// Whether `node` is in the toolbar, which these tests show as on Linux (not in the menu
 /// button's menu, below it).
-fn in_toolbar(node: &egui_kittest::Node<'_>) -> bool {
+pub(crate) fn in_toolbar(node: &egui_kittest::Node<'_>) -> bool {
     let mut parent = node.accesskit_node().parent();
     while let Some(p) = parent {
         match p.role() {
@@ -1117,7 +1117,7 @@ fn item_of_open_menu<'h>(
 }
 
 /// Clicks `item` in the egui menu `menu`.
-fn choose(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) {
+pub(crate) fn choose(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) {
     harness.get_by_label(menu).click();
     harness.run_steps(2);
     item_of_open_menu(harness, item).click();
@@ -1190,7 +1190,7 @@ fn menu_items_act_and_disabled_ones_dont() {
 }
 
 /// Whether the checkable `item` in the egui menu `menu` is checked; leaves the menu closed.
-fn checked(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) -> bool {
+pub(crate) fn checked(harness: &mut Harness<'_, KymoApp>, menu: &str, item: &str) -> bool {
     harness.get_by_label(menu).click();
     harness.run_steps(2);
     let checked = item_of_open_menu(harness, item)
@@ -2384,7 +2384,7 @@ pub(crate) fn channel_named(harness: &Harness<'_, KymoApp>, name: &str) -> kymo_
 
 /// Opens the menu ("⋯") of the type row whose controls are named `label` ("EEG channels",
 /// "EEG channels in Amp").
-fn type_options(harness: &mut Harness<'_, KymoApp>, label: &str) {
+pub(crate) fn type_options(harness: &mut Harness<'_, KymoApp>, label: &str) {
     let label = format!("Options for {label}");
     harness
         .ctx
@@ -2396,7 +2396,7 @@ fn type_options(harness: &mut Harness<'_, KymoApp>, label: &str) {
 }
 
 /// Closes an open popup, as Esc does.
-fn close_popup(harness: &mut Harness<'_, KymoApp>) {
+pub(crate) fn close_popup(harness: &mut Harness<'_, KymoApp>) {
     harness.key_press(Key::Escape);
     harness.run_steps(3);
     assert!(
@@ -4935,7 +4935,7 @@ impl eframe::Storage for Memory {
 
 /// The window opening `path` with `options`, with the system fonts the app has: egui's
 /// color picker draws a 📋.
-fn fonts_window(path: &Path, options: Options) -> Harness<'static, KymoApp> {
+pub(crate) fn fonts_window(path: &Path, options: Options) -> Harness<'static, KymoApp> {
     let path = path.to_owned();
     builder()
         .with_size(SIZE)
@@ -5016,7 +5016,7 @@ fn channel_type_colors_are_picked_and_reset() {
 }
 
 /// Opens the Channel Types window from Settings' Channel Types row (Settings stays open).
-fn open_channel_types(harness: &mut Harness<'_, KymoApp>) {
+pub(crate) fn open_channel_types(harness: &mut Harness<'_, KymoApp>) {
     harness.key_press_modifiers(command(), Key::Comma);
     // Until the window has faded in, which takes no clicks before.
     harness.run_steps(10);
@@ -5217,7 +5217,7 @@ fn made(harness: &Harness<'_, KymoApp>) -> Vec<(f64, f64, String)> {
         .collect()
 }
 
-fn press(harness: &mut Harness<'_, KymoApp>, modifiers: Modifiers, key: Key) {
+pub(crate) fn press(harness: &mut Harness<'_, KymoApp>, modifiers: Modifiers, key: Key) {
     harness.key_press_modifiers(modifiers, key);
     harness.step();
 }
@@ -11128,6 +11128,7 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
             Overlay::GoToTime => app.go_to_open(),
             Overlay::RecordingInfo => app.info_open(),
             Overlay::ChannelTypes => app.channel_types_open(),
+            Overlay::Filters => app.filters_open(),
             Overlay::CalibrateScreen => app.calibrate_open(),
         }
     };
@@ -11142,6 +11143,7 @@ fn dialogs_open_in_the_middle_of_the_window_and_close_by_their_button() {
             Overlay::About => Action::About,
             Overlay::GoToTime => Action::GoToTime,
             Overlay::RecordingInfo => Action::RecordingInfo,
+            Overlay::Filters => Action::Filters,
         };
         h.state_mut().perform(&ctx, action);
         h.run_steps(4);
@@ -12140,6 +12142,7 @@ fn toolbar_buttons_perform_their_actions() {
         ("Scale Up", Action::ScaleUp),
         ("Auto Scale", Action::AutoScale),
         ("Paper Scale", Action::TogglePaperScale),
+        ("Apply Filters", Action::ToggleFilters),
         ("Edit Annotations", Action::ToggleEditing),
         ("Minimap", Action::ToggleMinimap),
         ("Recording Info", Action::RecordingInfo),
@@ -12184,9 +12187,13 @@ fn toolbar_buttons_perform_their_actions() {
         last = rect.left();
         let toggle = matches!(
             action,
-            Action::ToggleEditing | Action::ToggleMinimap | Action::TogglePaperScale
+            Action::ToggleEditing
+                | Action::ToggleFilters
+                | Action::ToggleMinimap
+                | Action::TogglePaperScale
         );
-        let on = toggle.then_some(action != Action::ToggleEditing);
+        let on = matches!(action, Action::ToggleMinimap | Action::TogglePaperScale);
+        let on = toggle.then_some(on);
         assert_eq!(
             node.accesskit_node()
                 .toggled()
@@ -12302,7 +12309,7 @@ fn a_narrow_toolbar_panel_leaves_out_its_last_buttons() {
         on: Vec::new(),
     };
     let mut harness = builder()
-        .with_size(egui::vec2(320.0, 200.0))
+        .with_size(egui::vec2(352.0, 200.0))
         .build_ui(|ui| {
             kymo::ui::toolbar::panel(ui, true, None, &tools, Platform::Linux);
         });
@@ -12314,8 +12321,8 @@ fn a_narrow_toolbar_panel_leaves_out_its_last_buttons() {
         sidebar.right() + kymo::ui::toolbar::GROUP_GAP
     );
     // No closer to the right edge than the sidebar button to the left one.
-    let last = harness.get_by_label("Auto Scale").rect();
-    assert!(320.0 - last.right() >= sidebar.left(), "{last:?}");
+    let last = harness.get_by_label("Apply Filters").rect();
+    assert!(352.0 - last.right() >= sidebar.left(), "{last:?}");
     for name in ["Edit Annotations", "Minimap", "Recording Info"] {
         assert!(harness.query_by_label(name).is_none(), "{name}");
     }
@@ -12455,7 +12462,7 @@ fn the_menu_button_is_on_the_start_screen() {
 #[test]
 fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     use kymo::ui::toolbar::{GROUP_GAP, MenuButton};
-    const WIDTH: f32 = 360.0;
+    const WIDTH: f32 = 394.0;
     let tools = ToolState {
         disabled: Vec::new(),
         on: Vec::new(),
@@ -12473,7 +12480,7 @@ fn a_narrow_toolbar_panel_with_its_menu_button_leaves_out_its_last_buttons() {
     assert_eq!(sidebar.left(), menu.right() + GROUP_GAP);
     assert_eq!(zoom_out.left(), sidebar.right() + GROUP_GAP);
     // No closer to the right edge than the menu button to the left one.
-    let last = harness.get_by_label("Paper Scale").rect();
+    let last = harness.get_by_label("Apply Filters").rect();
     assert!(WIDTH - last.right() >= menu.left(), "{last:?}");
     for name in ["Edit Annotations", "Minimap", "Recording Info"] {
         assert!(harness.query_by_label(name).is_none(), "{name}");
