@@ -30,7 +30,8 @@ pub use spread::Spread;
 
 use crate::stim::{Change, StimChanges};
 use crate::tile::{
-    CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileData, TileKey, max_level,
+    CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileData, TileKey,
+    max_level, valid_items,
 };
 use crate::{ChannelId, ChannelKind, Grid, GridId, ReadError, Recording, lock};
 
@@ -228,7 +229,7 @@ impl Pyramid {
         if data.len() != channels * len * 2 || data.sample_type() != self.grid.sample_type() {
             return None;
         }
-        let valid = self.valid(level, first, len as u64);
+        let valid = valid_items(&self.grid, level, first, len as u64);
         Some(Tile::new(key, channels as u32, len as u32, data, valid).with_times(&self.grid))
     }
 
@@ -268,24 +269,6 @@ impl Pyramid {
                 StimChanges { channel, changes }
             })
             .collect()
-    }
-
-    /// The buckets `first..first + len` of `level` that hold at least one present sample,
-    /// relative to `first`.
-    fn valid(&self, level: Level, first: u64, len: u64) -> Vec<Range<u32>> {
-        let bucket = level.bucket_len();
-        let samples = first * bucket..((first + len) * bucket).min(self.grid.len());
-        let mut valid: Vec<Range<u32>> = Vec::new();
-        for p in self.grid.present_in(samples) {
-            // Offsets within one tile fit in u32.
-            let a = (p.start / bucket - first) as u32;
-            let b = (p.end.div_ceil(bucket) - first) as u32;
-            match valid.last_mut() {
-                Some(last) if last.end >= a => last.end = last.end.max(b),
-                _ => valid.push(a..b),
-            }
-        }
-        valid
     }
 
     /// Sum of the native values of `channel` over the present samples of block `block`

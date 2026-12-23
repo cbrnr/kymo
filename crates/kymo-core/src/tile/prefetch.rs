@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{
-    CHANNEL_BLOCK, Level, Tile, TileKey, View, cover, level_for, max_level, samples_in,
-    tiles_for_view, tiles_over, view_blocks,
+    CHANNEL_BLOCK, Level, SignalVersion, Tile, TileKey, View, cover, level_for, max_level,
+    samples_in, tiles_for_view, tiles_over, view_blocks,
 };
-use crate::{Grid, Recording};
+use crate::{Grid, Recording, SampleType};
 
 /// The way the view last moved in time; prefetching looks further ahead that way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,7 +151,12 @@ pub fn tile_bytes(recording: &Recording, key: &TileKey) -> usize {
     } else {
         0
     };
-    size_of::<Tile>() + channels * items * per_bucket * grid.sample_type().size() + times
+    let sample_type = if key.version == SignalVersion::RAW {
+        grid.sample_type()
+    } else {
+        SampleType::F32
+    };
+    size_of::<Tile>() + channels * items * per_bucket * sample_type.size() + times
 }
 
 /// Seconds covered by the tile `key` of `grid`, cut at the grid's end.

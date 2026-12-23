@@ -6,6 +6,9 @@
 //! pyramid tile the build hasn't reached stays queued in its place until the build's
 //! watermark passes it.
 //!
+//! Filtered signals ([`TileService::filtered`]) have tiles of their own. Workers filter the
+//! finest levels from the recording, neighboring tiles in one go; coarser ones stay queued.
+//!
 //! Workers also compute window means for the viewer's baselines: one at a time, newest request first,
 //! each once the block sums cover enough of its window (see
 //! [`ServiceOptions::mean_decode_limit`]).
@@ -18,9 +21,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
+use crate::filter::Filtering;
 use crate::pyramid::{MemStorage, Pyramid, PyramidBuilder, PyramidStorage, Sidecar, SidecarError};
 use crate::tile::{
-    DEFAULT_BUDGET, Level, SignalVersion, TILE_LEN, Tile, TileCache, TileKey, compute_raw,
+    ChannelBlock, DEFAULT_BUDGET, Level, MAX_FILTERED_LEVEL, SignalVersion, TILE_LEN, Tile,
+    TileCache, TileKey, compute_filtered, compute_raw,
 };
 use crate::{ChannelId, GridId, Recording, TileError, lock};
 
@@ -55,6 +60,10 @@ pub struct ServiceOptions {
 
 /// Default [`ServiceOptions::mean_decode_limit`]: 64 blocks, about 2 min at 2 kHz.
 pub const DEFAULT_MEAN_DECODE_LIMIT: u64 = 64 * TILE_LEN;
+
+/// Samples per channel from which filtering a stretch of tiles takes so much memory (64 MB
+/// or more) that only one worker does so at a time: with a cutoff far below 1 Hz.
+const HEAVY_STRETCH: u64 = 1 << 20;
 
 impl ServiceOptions {
     /// Defaults: one worker per CPU up to 4, the default cache budget, half the CPUs for
@@ -148,6 +157,8 @@ struct Shared {
     mean_decode_limit: u64,
     /// The last mean computed per channel that had a value.
     means: Mutex<HashMap<ChannelId, Mean>>,
+    /// The filtered signals asked for so far; the first is version 1.
+    filtered: Mutex<Vec<Arc<Filtering>>>,
 }
 
 #[derive(Default)]
@@ -162,6 +173,8 @@ struct Queue {
     failed: HashMap<TileKey, Arc<TileError>>,
     /// Means of the newest request still to compute, in its order.
     means: Vec<(ChannelId, Range<u64>)>,
+    /// Whether a worker is filtering a stretch of [`HEAVY_STRETCH`] samples or more.
+    heavy_running: bool,
     /// The mean a worker is computing.
     mean_running: Option<(ChannelId, Range<u64>)>,
     /// The window of each channel's last computed mean, whatever came of it.
@@ -233,6 +246,7 @@ impl TileService {
             notify: Box::new(notify),
             mean_decode_limit: options.mean_decode_limit,
             means: Mutex::default(),
+            filtered: Mutex::default(),
         });
 
         // Dropped on an error below, which stops the threads started so far.
@@ -344,6 +358,29 @@ impl TileService {
         lock(&self.shared.means).get(&channel).cloned()
     }
 
+    /// The version of the signal `filtering` gives, for the keys of its tiles: the same for an
+    /// equal one, and [`SignalVersion::RAW`] if it filters no channel. `filtering` must be
+    /// made for this service's recording.
+    pub fn filtered(&self, filtering: Filtering) -> SignalVersion {
+        if filtering.is_empty() {
+            return SignalVersion::RAW;
+        }
+        let mut all = lock(&self.shared.filtered);
+        let index = all
+            .iter()
+            .position(|f| **f == filtering)
+            .unwrap_or_else(|| {
+                all.push(Arc::new(filtering));
+                all.len() - 1
+            });
+        SignalVersion(index as u32 + 1)
+    }
+
+    /// What makes the signal `version`; `None` for the recording as stored.
+    pub fn filtering(&self, version: SignalVersion) -> Option<Arc<Filtering>> {
+        self.shared.filtering(version)
+    }
+
     pub fn recording(&self) -> &Arc<Recording> {
         &self.shared.recording
     }
@@ -436,11 +473,33 @@ impl Shared {
                         queue.mean_running = Some(mean.clone());
                         break Job::Mean(mean.0, mean.1);
                     }
-                    if let Some(i) = queue.pending.iter().position(|k| self.ready(k, ended)) {
-                        let key = queue.pending.remove(i);
-                        queue.queued.remove(&key);
-                        queue.running.insert(key);
-                        break Job::Tile(key);
+                    let heavy = queue.heavy_running;
+                    if let Some(i) = queue.pending.iter().position(|k| {
+                        self.ready(k, ended) && !(heavy && self.stretch(k).is_some_and(|s| s.heavy))
+                    }) {
+                        let key = queue.pending[i];
+                        let Some(stretch) = self.stretch(&key) else {
+                            queue.pending.remove(i);
+                            queue.queued.remove(&key);
+                            queue.running.insert(key);
+                            break Job::Tile(key);
+                        };
+                        let times = neighbors(&queue.queued, key, stretch.tiles);
+                        let taken = |k: &TileKey| {
+                            TileKey {
+                                time: key.time,
+                                ..*k
+                            } == key
+                                && times.contains(&k.time)
+                        };
+                        queue.pending.retain(|k| !taken(k));
+                        for time in times.clone() {
+                            let key = TileKey { time, ..key };
+                            queue.queued.remove(&key);
+                            queue.running.insert(key);
+                        }
+                        queue.heavy_running |= stretch.heavy;
+                        break Job::Filtered(key, times, stretch.heavy);
                     }
                     queue = self
                         .work
@@ -452,6 +511,10 @@ impl Shared {
                 Job::Tile(key) => key,
                 Job::Mean(channel, range) => {
                     self.compute_mean(channel, range);
+                    continue;
+                }
+                Job::Filtered(key, times, heavy) => {
+                    self.compute_stretch(key, times, heavy);
                     continue;
                 }
             };
@@ -471,6 +534,76 @@ impl Shared {
             drop(queue);
             (self.notify)();
         }
+    }
+
+    fn filtering(&self, version: SignalVersion) -> Option<Arc<Filtering>> {
+        let index = version.0.checked_sub(1)?;
+        lock(&self.filtered).get(index as usize).cloned()
+    }
+
+    /// How `key`'s tile is computed if it is filtered from the recording: with up to so many
+    /// neighbors that what is filtered for each tile is at most half padding; `None` for
+    /// other tiles, and for keys that will fail.
+    fn stretch(&self, key: &TileKey) -> Option<Stretch> {
+        if key.version == SignalVersion::RAW || key.level > MAX_FILTERED_LEVEL {
+            return None;
+        }
+        let filtering = self.filtering(key.version)?;
+        let grid = self.recording.grids().get(key.block.grid.0 as usize)?;
+        if key.block.index >= ChannelBlock::count(grid) || key.sample_range().start >= grid.len() {
+            return None;
+        }
+        let padding = filtering.padding(key.block.channels(grid));
+        let tile = key.level.tile_samples();
+        let tiles = (2 * padding).div_ceil(tile).max(1);
+        let samples = (tiles * tile + 2 * padding).min(grid.len());
+        Some(Stretch {
+            tiles,
+            heavy: samples >= HEAVY_STRETCH,
+        })
+    }
+
+    /// Computes and caches the tiles `times` of `key`'s version, level and block in one go,
+    /// then tells the viewer. If that fails, each on its own, so only those that can't be
+    /// read fail.
+    fn compute_stretch(&self, key: TileKey, times: Range<u64>, heavy: bool) {
+        let compute = |times: Range<u64>| match self.filtering(key.version) {
+            Some(filtering) => compute_filtered(&self.recording, &filtering, key, times),
+            None => Err(TileError::UnknownVersion(key)),
+        };
+        let mut failed = Vec::new();
+        match compute(times.clone()) {
+            Ok(tiles) => {
+                for tile in tiles {
+                    self.cache.insert(Arc::new(tile));
+                }
+            }
+            Err(_) => {
+                for time in times.clone() {
+                    match compute(time..time + 1) {
+                        Ok(tiles) => {
+                            for tile in tiles {
+                                self.cache.insert(Arc::new(tile));
+                            }
+                        }
+                        Err(error) => failed.push((TileKey { time, ..key }, Arc::new(error))),
+                    }
+                }
+            }
+        }
+        let mut queue = self.lock_queue();
+        for time in times {
+            queue.running.remove(&TileKey { time, ..key });
+        }
+        queue.failed.extend(failed);
+        if heavy {
+            queue.heavy_running = false;
+        }
+        drop(queue);
+        if heavy {
+            self.work.notify_all();
+        }
+        (self.notify)();
     }
 
     /// Computes and stores one mean, then tells the viewer.
@@ -512,7 +645,11 @@ impl Shared {
 
     /// Whether a worker can compute `key` now: level-0 tiles always, pyramid tiles once the
     /// build has passed them or has ended. Keys outside the recording are ready, to fail.
+    /// Filtered tiles are ready at the levels computed from the recording, never above.
     fn ready(&self, key: &TileKey, build_ended: bool) -> bool {
+        if key.version != SignalVersion::RAW && self.filtering(key.version).is_some() {
+            return key.level <= MAX_FILTERED_LEVEL;
+        }
         if key.level == Level::RAW || build_ended {
             return true;
         }
@@ -524,11 +661,20 @@ impl Shared {
     }
 
     fn compute(&self, key: TileKey) -> Result<Tile, TileError> {
+        if key.version != SignalVersion::RAW {
+            // Filtered tiles are computed as stretches, but for keys outside the recording.
+            let grid = self.recording.grids().get(key.block.grid.0 as usize);
+            return Err(match (self.filtering(key.version), grid) {
+                (None, _) => TileError::UnknownVersion(key),
+                (Some(_), Some(grid)) if key.block.index < ChannelBlock::count(grid) => {
+                    let len = grid.len();
+                    TileError::PastEnd { key, len }
+                }
+                (Some(_), _) => TileError::UnknownBlock(key),
+            });
+        }
         if key.level == Level::RAW {
             return compute_raw(&self.recording, key);
-        }
-        if key.version != SignalVersion::RAW {
-            return Err(TileError::UnknownVersion(key));
         }
         self.pyramids
             .get(key.block.grid.0 as usize)
@@ -604,7 +750,35 @@ impl Shared {
     }
 }
 
+/// How a filtered tile is computed.
+struct Stretch {
+    /// Tiles computed in one go at most.
+    tiles: u64,
+    heavy: bool,
+}
+
+/// The time indices of up to `most` tiles around `key` that follow each other in `queued`,
+/// `key`'s among them.
+fn neighbors(queued: &HashSet<TileKey>, key: TileKey, most: u64) -> Range<u64> {
+    let mut times = key.time..key.time + 1;
+    let is_queued = |time: u64| queued.contains(&TileKey { time, ..key });
+    loop {
+        let before = times.clone();
+        if times.end - times.start < most && is_queued(times.end) {
+            times.end += 1;
+        }
+        if times.end - times.start < most && times.start > 0 && is_queued(times.start - 1) {
+            times.start -= 1;
+        }
+        if times == before {
+            return times;
+        }
+    }
+}
+
 enum Job {
     Tile(TileKey),
+    /// Filtered tiles: one of them, all their time indices, and whether it is a heavy job.
+    Filtered(TileKey, Range<u64>, bool),
     Mean(ChannelId, Range<u64>),
 }

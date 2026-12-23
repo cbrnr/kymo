@@ -302,6 +302,11 @@ impl Probe {
         }
     }
 
+    /// How many worker reads are held now.
+    pub fn held(&self) -> usize {
+        self.hold.lock().unwrap().waiting
+    }
+
     /// Slows every read of the pyramid build down by `delay`.
     pub fn slow_build(&self, delay: std::time::Duration) {
         self.build_delay_us

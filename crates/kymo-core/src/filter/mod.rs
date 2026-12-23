@@ -5,11 +5,14 @@
 //! its ends by odd reflection. Part of a run can be filtered from the samples around it alone
 //! ([`Filter::context`]): what lies further away no longer matters for display.
 
+mod bands;
 mod design;
 
 use std::f64::consts::TAU;
 use std::ops::Range;
 
+pub use bands::Filtering;
+pub(crate) use bands::run_of;
 use design::{Section, butterworth, gain_sqr};
 
 /// The lowest cutoff, in Hz: lower ones ring for longer than a view can wait for.
@@ -81,6 +84,7 @@ impl Band {
 /// A [`Band`]'s filter at one sampling rate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filter {
+    band: Band,
     sections: Vec<Section>,
     rate: f64,
     padding: u64,
@@ -97,10 +101,16 @@ impl Filter {
         let share = |cutoff: f64| cutoff / rate;
         let (sections, radius) = butterworth(band.high_pass.map(share), band.low_pass.map(share));
         Some(Filter {
+            band,
             sections,
             rate,
             padding: (DECAY / -radius.ln()).ceil().max(1.0) as u64,
         })
+    }
+
+    /// The band as it applies at the filter's rate (see [`Band::at_rate`]).
+    pub fn band(&self) -> Band {
+        self.band
     }
 
     /// Samples on each side of a sample that its filtered value depends on; what lies beyond
@@ -146,23 +156,39 @@ impl Filter {
         if span.is_empty() {
             return Vec::new();
         }
-        let n = samples.len();
-        let reflected = (self.padding).min(n as u64 - 1) as usize;
-        let before = if context.start == 0 { reflected } else { 0 };
-        let after = if context.end == run_len { reflected } else { 0 };
-        let mirror =
-            |end: usize, i: usize| std::array::from_fn(|l| 2.0 * samples[end][l] - samples[i][l]);
+        let ends = [context.start == 0, context.end == run_len];
+        let first = (span.start - context.start) as usize;
+        let keep = first..first + (span.end - span.start) as usize;
+        self.filter(samples.len(), |i| samples[i], ends, keep)
+    }
+
+    /// The filtered samples `keep` of `n` samples (at least one), given by `sample`: a whole
+    /// run or part of one. At the ends in `ends` (the first and the last sample) the run
+    /// ends too, and is reflected.
+    pub(crate) fn filter<const L: usize>(
+        &self,
+        n: usize,
+        sample: impl Fn(usize) -> [f64; L],
+        ends: [bool; 2],
+        keep: Range<usize>,
+    ) -> Vec<[f64; L]> {
+        let reflected = self.padding.min(n as u64 - 1) as usize;
+        let [before, after] = ends.map(|end| if end { reflected } else { 0 });
+        let mirror = |end: [f64; L], i: usize| {
+            let v = sample(i);
+            std::array::from_fn(|l| 2.0 * end[l] - v[l])
+        };
+        let (first, last) = (sample(0), sample(n - 1));
         let mut x: Vec<[f64; L]> = Vec::with_capacity(before + n + after);
-        x.extend((1..=before).rev().map(|i| mirror(0, i)));
-        x.extend_from_slice(samples);
-        x.extend((1..=after).map(|i| mirror(n - 1, n - 1 - i)));
+        x.extend((1..=before).rev().map(|i| mirror(first, i)));
+        x.extend((0..n).map(&sample));
+        x.extend((1..=after).map(|i| mirror(last, n - 1 - i)));
 
         self.pass(&mut x, false);
         self.pass(&mut x, true);
 
-        let first = before + (span.start - context.start) as usize;
-        x.truncate(first + (span.end - span.start) as usize);
-        x.drain(..first);
+        x.truncate(before + keep.end);
+        x.drain(..before + keep.start);
         x
     }
 
