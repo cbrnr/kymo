@@ -1429,17 +1429,27 @@ impl Viewer {
         let rec = &self.document.recording;
         let view = &self.view;
         // A stim channel given another type has no annotations, until it is stim again.
+        let mut too_many = Vec::new();
         let changes = || -> Vec<kymo_core::stim::StimChanges> {
-            (0..rec.grids().len() as u32)
+            let changes: Vec<_> = (0..rec.grids().len() as u32)
                 .filter_map(|grid| service.pyramid(GridId(grid)))
                 .flat_map(|pyramid| pyramid.stim_changes(rec))
                 .filter(|changes| view.kind_of(changes.channel).is_stim())
-                .collect()
+                .collect();
+            too_many.extend(changes.iter().filter(|c| c.too_many()).map(|c| c.channel));
+            changes
         };
         let progress = (service.progress().done, view.kinds_revision());
         let now = ctx.input(|i| i.time);
         match stim.update(&mut self.document.annotations, rec, progress, now, changes) {
-            Update::Changed => self.legend.sync(&self.document.annotations),
+            Update::Changed => {
+                self.legend.sync(&self.document.annotations);
+                self.summary.warnings = rec.warnings().to_vec();
+                self.summary.warnings.extend(too_many.into_iter().map(|c| {
+                    let name = &rec.channel(c).name;
+                    format!("{name} changes too often to hold event codes and gives no events")
+                }));
+            }
             Update::Wait(seconds) => ctx.request_repaint_after(Duration::from_secs_f64(seconds)),
             Update::Unchanged => {}
         }

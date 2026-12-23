@@ -35,7 +35,7 @@ use map::SharedMap;
 
 use super::{BlockSum, Pyramid, PyramidBuilder, PyramidStorage};
 use crate::mapped::allocate;
-use crate::stim::Change;
+use crate::stim::{Change, MAX_CHANGES};
 use crate::tile::{Level, TILE_LEN, TileData, max_level};
 use crate::{Grid, GridId, ReadError, Recording, SampleType, lock};
 
@@ -455,7 +455,8 @@ fn encode_trailer(changes: &[Changes]) -> Vec<u8> {
 }
 
 /// Parses a trailer that must fill `bytes` exactly; `None` unless every entry fits the
-/// layouts (known grid and row, once each, samples increasing inside the grid).
+/// layouts (known grid and row, once each, samples increasing inside the grid). Of a row
+/// with more changes than are recorded today, as older sidecars hold, only as many are kept.
 fn parse_trailer(bytes: &[u8], layouts: &[GridLayout]) -> Option<Vec<Changes>> {
     let u64_at = |b: &[u8], at: usize| -> Option<u64> {
         Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
@@ -478,7 +479,7 @@ fn parse_trailer(bytes: &[u8], layouts: &[GridLayout]) -> Option<Vec<Changes>> {
         if row >= layout.channels || end > bytes.len() || changes[grid].contains_key(&row) {
             return None;
         }
-        let mut list = Vec::with_capacity(count);
+        let mut list = Vec::with_capacity(count.min(MAX_CHANGES + 1));
         let mut previous: Option<u64> = None;
         for entry in bytes[at..end].as_chunks::<CHANGE>().0 {
             let sample = u64_at(entry, 0)?;
@@ -487,7 +488,9 @@ fn parse_trailer(bytes: &[u8], layouts: &[GridLayout]) -> Option<Vec<Changes>> {
                 return None;
             }
             previous = Some(sample);
-            list.push(Change { sample, value });
+            if list.len() <= MAX_CHANGES {
+                list.push(Change { sample, value });
+            }
         }
         changes[grid].insert(row, list);
         at = end;

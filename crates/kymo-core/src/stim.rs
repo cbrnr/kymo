@@ -27,11 +27,24 @@ pub struct Event {
     pub value: i32,
 }
 
-/// The changes of one stim channel found so far, in sample order.
+/// Most changes of a channel that can be event codes. A channel with more (an analog or
+/// noisy one typed as stim) has no events, so memory and the work of deriving them don't
+/// grow with the recording. Eight hours with four triggers a second stay below it.
+pub const MAX_CHANGES: usize = 1 << 18;
+
+/// The changes of one stim channel found so far, in sample order; of a channel with more
+/// than [`MAX_CHANGES`], only the first ones, one more than that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StimChanges {
     pub channel: ChannelId,
     pub changes: Vec<Change>,
+}
+
+impl StimChanges {
+    /// Whether the channel changes too often to hold event codes (see [`MAX_CHANGES`]).
+    pub fn too_many(&self) -> bool {
+        self.changes.len() > MAX_CHANGES
+    }
 }
 
 /// Which changes are events. Changes to 0 never are. The names follow the `consecutive`
@@ -88,7 +101,8 @@ pub fn events(changes: &[Change], options: EventOptions) -> Vec<Event> {
 }
 
 /// The events of `stim` as zero-duration annotations, ordered by onset: the code as the
-/// description, the stim channel as the only channel, [`Origin::Stim`] as the origin.
+/// description, the stim channel as the only channel, [`Origin::Stim`] as the origin. None
+/// for channels with [too many](StimChanges::too_many) changes.
 pub fn annotations(
     recording: &Recording,
     stim: &[StimChanges],
@@ -96,6 +110,7 @@ pub fn annotations(
 ) -> Vec<AnnotationData> {
     let mut annotations: Vec<AnnotationData> = stim
         .iter()
+        .filter(|s| !s.too_many())
         .flat_map(|s| {
             let grid = recording.grid(recording.channel(s.channel).grid);
             let stream = recording.stream_of(s.channel);
@@ -115,12 +130,15 @@ pub fn annotations(
     annotations
 }
 
-/// Records the changes of one channel from its masked values, chunk by chunk.
+/// Records the changes of one channel from its masked values, chunk by chunk, up to one
+/// more than [`MAX_CHANGES`].
 #[derive(Clone, Debug)]
 pub(crate) struct Scanner {
     mask: i32,
     last: Option<i32>,
     found: Vec<Change>,
+    /// How many more changes to record.
+    left: usize,
 }
 
 impl Scanner {
@@ -130,14 +148,19 @@ impl Scanner {
             mask: mask.map_or(-1, |m| m as i32),
             last: None,
             found: Vec::new(),
+            left: MAX_CHANGES + 1,
         }
     }
 
     /// Scans `codes`, the raw values of the present samples from `start` on.
     pub(crate) fn scan(&mut self, start: u64, codes: impl IntoIterator<Item = i32>) {
         for (sample, code) in (start..).zip(codes) {
+            if self.left == 0 {
+                return;
+            }
             let value = code & self.mask;
             if self.last != Some(value) {
+                self.left -= 1;
                 self.found.push(Change { sample, value });
                 self.last = Some(value);
             }
