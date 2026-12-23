@@ -500,16 +500,23 @@ fn samples(
         ));
         return;
     };
-    let Some(info) = stream.info.clone() else {
+    // Only what is needed: copying the whole header (a label per channel) for each chunk
+    // would dominate the scan.
+    let Some(&Info {
+        format,
+        count: channels,
+        ..
+    }) = stream.info.as_ref()
+    else {
         return;
     };
-    match (&stream.mode, info.format) {
+    match (&stream.mode, format) {
         (Mode::Channels | Mode::Irregular, ValueFormat::Numeric(encoding)) => {
-            let payload = info.count * encoding.size();
+            let payload = channels * encoding.size();
             index_chunk(stream, data, start, count, payload, truncated, warnings);
         }
-        (Mode::Annotations, format) => {
-            decode_events(stream, &info, format, data, start, count, warnings);
+        (Mode::Annotations, _) => {
+            decode_events(stream, data, start, count, warnings);
         }
         _ => stream.len = stream.len.saturating_add(count),
     }
@@ -665,21 +672,24 @@ fn walk(data: &[u8], start: usize, count: u64, frame: usize, stamped: Option<u64
 /// of a numeric stream with its values (NaN left out) joined by commas.
 fn decode_events(
     stream: &mut Stream,
-    info: &Info,
-    format: ValueFormat,
     data: &[u8],
     start: usize,
     count: u64,
     warnings: &mut Vec<String>,
 ) {
-    let step = if info.rate > 0.0 {
-        1.0 / info.rate
-    } else {
-        0.0
+    let Some(&Info {
+        format,
+        count: channels,
+        rate,
+        ..
+    }) = stream.info.as_ref()
+    else {
+        return;
     };
+    let step = if rate > 0.0 { 1.0 / rate } else { 0.0 };
     let mut pos = start;
     let mut i = 0;
-    let mut texts = Vec::with_capacity(info.count);
+    let mut texts = Vec::with_capacity(channels);
     while i < count {
         let Some(&flag) = data.get(pos) else { break };
         let stamp = match flag {
@@ -702,7 +712,7 @@ fn decode_events(
         pos += if flag == 8 { 9 } else { 1 };
         texts.clear();
         let mut complete = true;
-        for _ in 0..info.count {
+        for _ in 0..channels {
             match format {
                 ValueFormat::String => match varlen(data, pos) {
                     Some((n, after)) => {
