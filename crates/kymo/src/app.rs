@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::future::Future;
-use std::io::{BufReader, BufWriter, Write as _};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -27,6 +27,7 @@ use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::opened::Inbox;
 use crate::recent::Recent;
+use crate::save::write_file;
 use crate::settings::{
     Settings, Theme, load_annotation_colors, load_calibrations, save_annotation_colors,
     save_calibrations,
@@ -2206,7 +2207,6 @@ pub fn text_field_key(action: Action) -> Option<Event> {
     })
 }
 
-/// `path` with the extension `.tsv`, unless it has it (in any case).
 /// Whether `path` is named as a BIDS `channels.tsv` (`…_channels.tsv`, in any case).
 fn is_channels_file(path: &Path) -> bool {
     path.file_name()
@@ -2215,6 +2215,7 @@ fn is_channels_file(path: &Path) -> bool {
         .is_some_and(|n| n == "channels.tsv" || n.ends_with("_channels.tsv"))
 }
 
+/// `path` with the extension `.tsv`, unless it has it (in any case).
 fn with_tsv(path: &Path) -> PathBuf {
     if Format::of(path) == Some(Format::Table) {
         path.to_owned()
@@ -2231,16 +2232,6 @@ fn export_path(saved: &Path) -> PathBuf {
         .file_stem()
         .map_or("annotations".into(), |s| s.to_string_lossy());
     saved.with_file_name(format!("{stem}-shown.tsv"))
-}
-
-/// Writes a file with `write`, then flushes it.
-fn write_file(
-    path: &Path,
-    write: impl FnOnce(&mut BufWriter<File>) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let mut out = BufWriter::new(File::create(path)?);
-    write(&mut out)?;
-    out.flush()
 }
 
 /// Starts the window and runs until it closes.
