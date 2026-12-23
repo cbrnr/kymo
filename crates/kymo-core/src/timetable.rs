@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use memmap2::MmapMut;
 
+use crate::mapped::allocate;
 use crate::tile::{Level, TILE_LEN, max_level};
 
 /// Times that can't form a table.
@@ -356,7 +357,7 @@ fn scratch_map(dir: &Path, size: usize) -> Option<MmapMut> {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(format!("times.{}-{n}.tmp", std::process::id()));
     let file = create_private(&path).ok()?;
-    let mapped = file.set_len(size as u64).and_then(|()| {
+    let mapped = allocate(&file, size as u64).and_then(|()| {
         // SAFETY: the file was just created under a unique name (`create_new`), and is
         // removed below (Unix) or opened for deletion on close (Windows), so no other
         // process can open it, and this one maps it only here. Nothing else changes or

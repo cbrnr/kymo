@@ -1,4 +1,5 @@
-//! Source files mapped read-only, and reading ahead into the operating system's cache.
+//! Source files mapped read-only, reading ahead into the operating system's cache, and disk
+//! space for the files Kymo writes through a mapping.
 
 use std::fs::File;
 use std::ops::Range;
@@ -13,6 +14,45 @@ pub(crate) fn map_read_only(file: &File) -> std::io::Result<Mmap> {
     // like every viewer that maps its input, we accept that (design: source files are
     // memory-mapped read-only and never modified). All reads go through bounds-checked slices.
     unsafe { Mmap::map(file) }
+}
+
+/// Makes the empty `file` `len` bytes long, all zero, with its disk space allocated. Needed
+/// before writing through a mapping: in a sparse file, a write that finds the disk full ends
+/// the process (SIGBUS) rather than failing. Fails with [`StorageFull`] if there isn't
+/// enough space.
+///
+/// Where the file system can't allocate ahead (some network and FUSE ones), the space is only
+/// checked, so another program can still use it up.
+///
+/// [`StorageFull`]: std::io::ErrorKind::StorageFull
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn allocate(file: &File, len: u64) -> std::io::Result<()> {
+    use rustix::fs::{FallocateFlags, fallocate, fstatvfs};
+    use rustix::io::{Errno, retry_on_intr};
+
+    if len == 0 {
+        return Ok(());
+    }
+    // Checked first: allocating more than there is can fill the disk before it fails. File
+    // systems without a size (0 blocks) don't tell.
+    if let Ok(disk) = fstatvfs(file)
+        && disk.f_blocks > 0
+        && disk.f_bavail.saturating_mul(disk.f_frsize) < len
+    {
+        return Err(std::io::ErrorKind::StorageFull.into());
+    }
+    let unsupported = [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOSYS, Errno::INVAL];
+    match retry_on_intr(|| fallocate(file, FallocateFlags::empty(), 0, len)) {
+        Err(e) if unsupported.contains(&e) => file.set_len(len),
+        result => Ok(result?),
+    }
+}
+
+/// Makes the empty `file` `len` bytes long, all zero. Windows allocates the disk space with
+/// the length, as files aren't sparse unless asked for, and fails if there isn't enough.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn allocate(file: &File, len: u64) -> std::io::Result<()> {
+    file.set_len(len)
 }
 
 /// Bytes read per call when prefetching.

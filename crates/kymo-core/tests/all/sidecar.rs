@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::common::{TempDir, TempFile, len_and_segments, mem_opened, sample_types};
-use kymo_core::pyramid::{Pyramid, PyramidBuilder, Sidecar};
+use kymo_core::pyramid::{Pyramid, PyramidBuilder, Sidecar, SidecarError};
+use kymo_core::testing::NoReader;
 use kymo_core::tile::{ChannelBlock, Level, SignalVersion, TILE_LEN, TileKey};
-use kymo_core::{GridId, Opened, Recording, SampleType};
+use kymo_core::{Channel, ChannelId, Grid, GridId, Opened, Recording, SampleType, Timebase};
 use kymo_testgen::Spec;
 use proptest::prelude::*;
 
@@ -383,6 +384,46 @@ fn unfinished_sidecars_leave_no_file() {
     assert_eq!(dir.files().len(), 1);
     drop(builder);
     drop(sidecar);
+    assert!(dir.files().is_empty(), "{:?}", dir.files());
+}
+
+/// A sidecar has its disk space from the start: written through a mapping, a sparse file on
+/// a disk that fills up would end the process.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unfinished_sidecar_has_its_disk_space() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (_file, rec) = generated("bdf+c-small");
+    let dir = TempDir::new();
+    let sidecar = Sidecar::open_or_create(dir.path(), &rec).unwrap();
+    let meta = std::fs::metadata(sidecar.path()).unwrap();
+    assert!(meta.len() > kymo_core::pyramid::pyramid_bytes(&rec));
+    assert!(meta.blocks() * 512 >= meta.len(), "{meta:?}");
+}
+
+#[test]
+fn a_sidecar_larger_than_the_disk_is_an_error() {
+    let (file, _) = generated("bdf+c-small");
+    // An exabyte of samples, whose pyramid takes over 100 petabytes.
+    let grid = Grid::continuous(
+        Timebase::Regular {
+            rate: 1000.0,
+            start: 0.0,
+        },
+        1 << 59,
+        SampleType::I16,
+        vec![ChannelId(0)],
+    )
+    .unwrap();
+    let channels = vec![Channel::new("ch", GridId(0))];
+    let mut opened = kymo_core::open(file.path()).unwrap();
+    (opened.header.channels, opened.header.grids) = (channels, vec![grid]);
+    (opened.annotations, opened.reader) = (vec![], Box::new(NoReader));
+    let rec = with_sources(opened, &[file.path()]);
+    let dir = TempDir::new();
+    let error = Sidecar::open_or_create(dir.path(), &rec).unwrap_err();
+    assert!(matches!(error, SidecarError::Io { .. }), "{error}");
     assert!(dir.files().is_empty(), "{:?}", dir.files());
 }
 

@@ -34,6 +34,7 @@ use std::time::UNIX_EPOCH;
 use map::SharedMap;
 
 use super::{BlockSum, Pyramid, PyramidBuilder, PyramidStorage};
+use crate::mapped::allocate;
 use crate::stim::Change;
 use crate::tile::{Level, TILE_LEN, TileData, max_level};
 use crate::{Grid, GridId, ReadError, Recording, SampleType, lock};
@@ -531,7 +532,7 @@ fn open_complete(
     Some((map, changes))
 }
 
-/// Creates a sidecar file of `total` bytes under a unique temporary name, with the
+/// Creates a sidecar file of `total` bytes, their disk space allocated, under a unique temporary name, with the
 /// `expected` header but not yet marked complete.
 fn create(
     dir: &Path,
@@ -553,9 +554,7 @@ fn create(
     // can lock, those whose builder is gone. A file system without locks keeps the build
     // unprotected rather than failing it.
     let _ = file.try_lock();
-    let mapped = file
-        .set_len(total)
-        .and_then(|()| SharedMap::writable(&file));
+    let mapped = allocate(&file, total).and_then(|()| SharedMap::writable(&file));
     let map = match mapped {
         Ok(map) => map,
         Err(e) => {
