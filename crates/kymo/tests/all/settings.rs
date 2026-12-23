@@ -61,7 +61,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(Settings::load(Some(&Memory::default())), defaults);
 }
 
-/// The default per-type settings with Remove Drift off for `no_dc`, scaling each channel on
+/// The default per-type settings with Remove Offset off for `no_dc`, scaling each channel on
 /// its own flipped for `flipped` and the colors `picked`.
 fn types(
     no_dc: &[ChannelKind],
@@ -70,7 +70,7 @@ fn types(
 ) -> TypeSettings {
     let mut types = TypeSettings::default();
     for kind in no_dc {
-        types.set_remove_drift(kind, false);
+        types.set_remove_offset(kind, false);
     }
     for kind in flipped {
         let own = types.own_scale(kind);
@@ -130,7 +130,7 @@ fn saved_settings_read_back() {
     assert_eq!(Settings::load(Some(&storage)), settings);
     // The types by name, a type kymo doesn't know as first given.
     let loaded = Settings::load(Some(&storage)).types;
-    assert!(!loaded.remove_drift(&ChannelKind::named("GAZE")));
+    assert!(!loaded.remove_offset(&ChannelKind::named("GAZE")));
     let names: Vec<&str> = loaded.entries().map(|t| t.name.as_str()).collect();
     assert!(
         names.contains(&"Gaze") && names.contains(&"tab\there"),
@@ -585,7 +585,7 @@ fn recent_recordings_are_kept_in_storage() {
     assert_eq!(Recent::load(Some(&storage)).paths().len(), 1);
 }
 
-/// Brain signals, EOG, ECG and EMG remove drift, not respiration, misc, other
+/// Brain signals, EOG, ECG and EMG remove the offset, not respiration, misc, other
 /// biological signals, MNE's other types and types kymo doesn't know (and never stim);
 /// those are centered on the whole recording and scaled each channel on its own.
 #[test]
@@ -606,7 +606,7 @@ fn per_type_defaults() {
         ChannelKind::DBS,
     ];
     for kind in &shared {
-        assert!(types.remove_drift(kind), "{kind:?}");
+        assert!(types.remove_offset(kind), "{kind:?}");
         assert!(!types.own_scale(kind), "{kind:?}");
     }
     for kind in [
@@ -617,15 +617,15 @@ fn per_type_defaults() {
         named("Temperature"),
         named("Gaze"),
     ] {
-        assert!(!types.remove_drift(&kind), "{kind:?}");
+        assert!(!types.remove_offset(&kind), "{kind:?}");
         assert!(types.own_scale(&kind), "{kind:?}");
     }
-    assert!(!types.remove_drift(&ChannelKind::STIM) && types.own_scale(&ChannelKind::STIM));
+    assert!(!types.remove_offset(&ChannelKind::STIM) && types.own_scale(&ChannelKind::STIM));
     // Whatever is set, stim stays as it is.
     let mut ticked = TypeSettings::default();
-    ticked.set_remove_drift(&ChannelKind::STIM, true);
+    ticked.set_remove_offset(&ChannelKind::STIM, true);
     ticked.set_own_scale(&ChannelKind::STIM, false);
-    assert!(!ticked.remove_drift(&ChannelKind::STIM) && ticked.own_scale(&ChannelKind::STIM));
+    assert!(!ticked.remove_offset(&ChannelKind::STIM) && ticked.own_scale(&ChannelKind::STIM));
 }
 
 #[test]
@@ -640,13 +640,13 @@ fn channel_types_skip_unreadable_lines_and_values() {
     let types = Settings::load(Some(&storage)).types;
     let gaze = ChannelKind::named("gaze");
     assert_eq!(types.color(&gaze), Some(Color32::from_rgb(0, 0, 255)));
-    assert!(types.remove_drift(&gaze));
+    assert!(types.remove_offset(&gaze));
     assert!(types.own_scale(&gaze));
-    assert!(!types.remove_drift(&ChannelKind::ECG));
+    assert!(!types.remove_offset(&ChannelKind::ECG));
     assert!(!types.own_scale(&ChannelKind::ECG));
     let pupil = ChannelKind::named("Pupil");
     assert_eq!(types.color(&pupil), None);
-    assert!(!types.remove_drift(&pupil) && types.own_scale(&pupil));
+    assert!(!types.remove_offset(&pupil) && types.own_scale(&pupil));
     let names: Vec<&str> = types.entries().map(|t| t.name.as_str()).collect();
     assert_eq!(names.len(), 3, "{names:?}");
 }
@@ -664,7 +664,7 @@ proptest! {
         for (name, color, dc, own) in &set {
             let kind = ChannelKind::named(name);
             types.set_color(&kind, color.map(|[r, g, b]| Color32::from_rgb(r, g, b)));
-            types.set_remove_drift(&kind, *dc);
+            types.set_remove_offset(&kind, *dc);
             types.set_own_scale(&kind, *own);
         }
         let settings = Settings { types, ..Settings::default() };

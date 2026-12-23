@@ -1183,11 +1183,11 @@ impl ViewState {
         !std::mem::take(&mut self.selected).is_empty()
     }
 
-    /// Whether `channel` removes drift, centered on its mean over the window and read from
-    /// it: its type's Remove Drift (never stim). Other channels but stim ones are centered on their mean
+    /// Whether `channel` removes the offset, centered on its mean over the window and read from
+    /// it: its type's Remove Offset (never stim). Other channels but stim ones are centered on their mean
     /// over the whole recording.
-    pub fn removes_drift(&self, channel: ChannelId) -> bool {
-        self.types.remove_drift(self.kind_of(channel))
+    pub fn removes_offset(&self, channel: ChannelId) -> bool {
+        self.types.remove_offset(self.kind_of(channel))
     }
 
     pub fn type_settings(&self) -> &TypeSettings {
@@ -1696,7 +1696,7 @@ impl ViewState {
 
     /// The windows to ask for baseline means over when they changed since the last call:
     /// each visible channel's, top to bottom, except stim channels, which keep a baseline
-    /// of 0. Channels centered on the window ([`removes_drift`](Self::removes_drift))
+    /// of 0. Channels centered on the window ([`removes_offset`](Self::removes_offset))
     /// ask for their samples in view; the others for all their samples once `whole` (the
     /// pyramid build has ended, so the mean of a whole recording is quick), their samples
     /// in view until then. `None` while nothing changed.
@@ -1712,7 +1712,7 @@ impl ViewState {
             .filter(|&&c| !self.kind_of(c).is_stim())
             .map(|&c| {
                 let grid = recording.grid(recording.channel(c).grid);
-                if whole && !self.removes_drift(c) {
+                if whole && !self.removes_offset(c) {
                     (c, 0..grid.len())
                 } else {
                     (c, samples_in(grid, &time))

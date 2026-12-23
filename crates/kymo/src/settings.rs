@@ -196,7 +196,7 @@ pub struct Settings {
     pub clock_time: bool,
     /// Whether amplitudes are per millimeter on screen and time a paper speed, as on paper.
     pub paper_scale: bool,
-    /// Per channel type: its color, Remove Drift, and scaling each channel on its own.
+    /// Per channel type: its color, Remove Offset, and scaling each channel on its own.
     pub types: TypeSettings,
     pub theme: Theme,
     /// Whether Kymo's own animations play (for now, rows moving to their new places when
@@ -423,7 +423,7 @@ pub fn nearest(mb: u32, offered: &[u32]) -> u32 {
 }
 
 /// The settings per channel type as kept: a line per type, its color (`#rrggbb`), whether it
-/// removes drift and whether each of its channels is scaled on its own (`true` or
+/// removes the offset and whether each of its channels is scaled on its own (`true` or
 /// `false`), each empty where nothing was set, then its name with backslashes and line
 /// breaks escaped, separated by tabs.
 fn format_types(types: &TypeSettings) -> String {
@@ -433,7 +433,7 @@ fn format_types(types: &TypeSettings) -> String {
         .entries()
         .filter(|t| {
             t.color.is_some()
-                || t.remove_drift.is_some()
+                || t.remove_offset.is_some()
                 || t.own_scale.is_some()
                 || ChannelKind::named(&t.name).known().is_none()
         })
@@ -443,7 +443,7 @@ fn format_types(types: &TypeSettings) -> String {
                 .map_or_else(String::new, |c| format_rgb([c.r(), c.g(), c.b()]));
             format!(
                 "{color}\t{}\t{}\t{}\n",
-                flag(t.remove_drift),
+                flag(t.remove_offset),
                 flag(t.own_scale),
                 escape(&t.name)
             )
@@ -467,7 +467,7 @@ fn parse_types(text: &str) -> TypeSettings {
         types.insert(TypeSet {
             name,
             color: parse_rgb(color).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
-            remove_drift: dc.trim().parse().ok(),
+            remove_offset: dc.trim().parse().ok(),
             own_scale: own.trim().parse().ok(),
             sensitivity: None,
         });

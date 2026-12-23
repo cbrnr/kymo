@@ -2,6 +2,7 @@
 
 ## [UNRELEASED] · 2026-12-23
 ### 🌀 Changed
+- Rename Remove Drift to Remove Offset ([#108](https://github.com/cbrnr/kymo/pull/108) by [Clemens Brunner](https://github.com/cbrnr)).
 - Show a warning instead of events for trigger (stim) channels that change too often to hold event codes ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed

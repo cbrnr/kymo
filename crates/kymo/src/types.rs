@@ -2,7 +2,7 @@
 //!
 //! A type is a name ([`ChannelKind`]); kymo knows some names ([`kymo_core::KNOWN_KINDS`])
 //! and gives them starting values, and any other name starts as misc does. What is set for a
-//! type (its color, whether it removes drift, whether each of its channels is scaled on
+//! type (its color, whether it removes the offset, whether each of its channels is scaled on
 //! its own) is kept under its name and applies wherever the name appears.
 
 use std::collections::{BTreeMap, HashMap};
@@ -21,10 +21,10 @@ pub struct Start {
     /// The quantity the amplitude is in (volts for EEG); `None` for types of any quantity
     /// (misc, respiration), whose channels start at the amplitude in whatever unit.
     pub quantity: Option<Quantity>,
-    /// Whether its channels remove drift: centered on their mean over the window and read
+    /// Whether its channels remove the offset: centered on their mean over the window and read
     /// from it (else centered on their mean over the whole recording and read as they
     /// are).
-    pub remove_drift: bool,
+    pub remove_offset: bool,
     /// Whether each of its channels is scaled on its own.
     pub own_scale: bool,
 }
@@ -43,13 +43,13 @@ pub fn start(kind: &ChannelKind) -> Start {
     let shared = |amplitude, quantity| Start {
         amplitude,
         quantity: Some(quantity),
-        remove_drift: true,
+        remove_offset: true,
         own_scale: false,
     };
     let level = |amplitude, quantity| Start {
         amplitude,
         quantity,
-        remove_drift: false,
+        remove_offset: false,
         own_scale: true,
     };
     match kind.key() {
@@ -65,7 +65,7 @@ pub fn start(kind: &ChannelKind) -> Start {
         "stim" => Start {
             amplitude: 1.0,
             quantity: None,
-            remove_drift: false,
+            remove_offset: false,
             own_scale: true,
         },
         "chpi" => level(1e-4, None),
@@ -121,7 +121,7 @@ pub struct TypeSet {
     /// The type's name as first set (how a type kymo doesn't know is shown).
     pub name: String,
     pub color: Option<Color32>,
-    pub remove_drift: Option<bool>,
+    pub remove_offset: Option<bool>,
     pub own_scale: Option<bool>,
     /// The sensitivity its channels start at with Paper Scale, per millimeter: SI units in
     /// the type's quantity (V/mm for EEG), or the channels' own units for a type without
@@ -132,7 +132,7 @@ pub struct TypeSet {
 impl TypeSet {
     /// Whether anything but the color was set.
     fn options_set(&self) -> bool {
-        self.remove_drift.is_some() || self.own_scale.is_some() || self.sensitivity.is_some()
+        self.remove_offset.is_some() || self.own_scale.is_some() || self.sensitivity.is_some()
     }
 }
 
@@ -144,14 +144,14 @@ pub struct TypeSettings {
 }
 
 impl TypeSettings {
-    /// Whether `kind`'s channels remove drift: as set, or as it starts; never stim
+    /// Whether `kind`'s channels remove the offset: as set, or as it starts; never stim
     /// channels.
-    pub fn remove_drift(&self, kind: &ChannelKind) -> bool {
+    pub fn remove_offset(&self, kind: &ChannelKind) -> bool {
         !kind.is_stim()
             && self
                 .get(kind)
-                .and_then(|s| s.remove_drift)
-                .unwrap_or_else(|| start(kind).remove_drift)
+                .and_then(|s| s.remove_offset)
+                .unwrap_or_else(|| start(kind).remove_offset)
     }
 
     /// Whether each of `kind`'s channels is scaled on its own: as set, or as it starts;
@@ -193,9 +193,9 @@ impl TypeSettings {
         self.get(kind).and_then(|s| s.color)
     }
 
-    pub fn set_remove_drift(&mut self, kind: &ChannelKind, on: bool) {
-        let differs = on != start(kind).remove_drift;
-        self.update(kind, |s| s.remove_drift = differs.then_some(on));
+    pub fn set_remove_offset(&mut self, kind: &ChannelKind, on: bool) {
+        let differs = on != start(kind).remove_offset;
+        self.update(kind, |s| s.remove_offset = differs.then_some(on));
     }
 
     pub fn set_own_scale(&mut self, kind: &ChannelKind, on: bool) {
@@ -208,14 +208,14 @@ impl TypeSettings {
         self.update(kind, |s| s.color = color);
     }
 
-    /// Whether anything set for `kind` differs from its start (its color, Remove Drift,
+    /// Whether anything set for `kind` differs from its start (its color, Remove Offset,
     /// scaling or Paper Scale sensitivity).
     pub fn changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind)
             .is_some_and(|s| s.color.is_some() || s.options_set())
     }
 
-    /// Whether `kind`'s Remove Drift, scaling or Paper Scale sensitivity differs from its
+    /// Whether `kind`'s Remove Offset, scaling or Paper Scale sensitivity differs from its
     /// start (not its color, which its swatch shows).
     pub fn options_changed(&self, kind: &ChannelKind) -> bool {
         self.get(kind).is_some_and(TypeSet::options_set)
@@ -232,7 +232,7 @@ impl TypeSettings {
     pub fn reset(&mut self, kind: &ChannelKind) {
         self.update(kind, |s| {
             s.color = None;
-            s.remove_drift = None;
+            s.remove_offset = None;
             s.own_scale = None;
             s.sensitivity = None;
         });

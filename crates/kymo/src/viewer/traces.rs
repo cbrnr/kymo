@@ -645,7 +645,7 @@ impl Viewer {
         scene
     }
 
-    /// The rows of `scene` with absolute values, neither stim nor removing drift.
+    /// The rows of `scene` with absolute values, neither stim nor removing the offset.
     fn absolute_rows(&self, scene: &Scene, slots: &[(ChannelId, Slot)]) -> Vec<AbsoluteRow> {
         scene
             .rows
@@ -653,7 +653,7 @@ impl Viewer {
             .zip(slots)
             .filter(|(row, _)| {
                 let c = row.channel;
-                !self.view.kind_of(c).is_stim() && !self.view.removes_drift(c)
+                !self.view.kind_of(c).is_stim() && !self.view.removes_offset(c)
             })
             .map(|(row, &(channel, slot))| AbsoluteRow {
                 channel,
