@@ -20,6 +20,7 @@ mod edf_plus;
 mod edf_reader;
 mod eeglab;
 mod fiff;
+mod filter;
 mod gdf;
 mod grid;
 mod irregular;
