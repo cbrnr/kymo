@@ -17,13 +17,13 @@ use kymo_core::{
 };
 use proptest::prelude::*;
 
-const FILTERED: SignalVersion = SignalVersion(1);
+pub const FILTERED: SignalVersion = SignalVersion(1);
 
-fn band(high_pass: Option<f64>, low_pass: Option<f64>) -> Option<Band> {
+pub fn band(high_pass: Option<f64>, low_pass: Option<f64>) -> Option<Band> {
     Some(Band::new(high_pass, low_pass).unwrap())
 }
 
-fn key(version: SignalVersion, level: u8, block: u32, time: u64) -> TileKey {
+pub fn key(version: SignalVersion, level: u8, block: u32, time: u64) -> TileKey {
     TileKey {
         version,
         level: Level::new(level).unwrap(),
@@ -36,7 +36,7 @@ fn key(version: SignalVersion, level: u8, block: u32, time: u64) -> TileKey {
 }
 
 /// A drifting signal with noise and steps around an offset, about ±3000 in size.
-fn signal(seed: u64, c: usize, len: u64) -> Vec<f64> {
+pub fn signal(seed: u64, c: usize, len: u64) -> Vec<f64> {
     let unit = |i: u64| (value(seed, c, i) >> 8) as f64 / 2f64.powi(55);
     let mut walk = 5000.0 * c as f64;
     (0..len)
@@ -51,7 +51,7 @@ fn signal(seed: u64, c: usize, len: u64) -> Vec<f64> {
 }
 
 /// `rows` as samples of `sample_type`; in floats, those at `missing` are NaN or infinite.
-fn data(sample_type: SampleType, rows: &[Vec<f64>], missing: &[Range<u64>]) -> MemData {
+pub fn data(sample_type: SampleType, rows: &[Vec<f64>], missing: &[Range<u64>]) -> MemData {
     let cut = |x: f64, lo: f64, hi: f64| x.clamp(lo, hi);
     match sample_type {
         SampleType::I16 => MemData::I16(
@@ -89,7 +89,7 @@ fn data(sample_type: SampleType, rows: &[Vec<f64>], missing: &[Range<u64>]) -> M
 
 /// The filtered values of row `row`, NaN where there are none: every one of `runs` filtered
 /// whole, with short stretches of missing samples replaced by a line and longer ones ending it.
-fn reference(
+pub fn reference(
     filter: &Filter,
     data: &MemData,
     row: usize,
@@ -410,7 +410,7 @@ fn channels_that_cannot_be_filtered() {
 }
 
 /// 3 int32 channels at 1 kHz with a gap, about 20 min.
-fn recording() -> Opened {
+pub fn recording() -> Opened {
     let len = 300 * TILE_LEN;
     let ids: Vec<ChannelId> = (0..3).map(ChannelId).collect();
     let channels = (0..3)

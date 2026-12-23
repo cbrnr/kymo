@@ -13,7 +13,9 @@
 //! a file that is being written. Builders publish a watermark after every step; readers on
 //! other threads only read tiles below it, which are never written again. Once every grid is
 //! built, the trailer is appended, the completion flag is set and the file is renamed into
-//! place. Opening accepts a file only if its whole header matches what the recording
+//! place. A filtered signal's pyramids lie in a file of their own ([`Sidecar::filtered`]), with
+//! no sums and no levels below [`FIRST_FILTERED_LEVEL`], named after the filters as well.
+//! Opening accepts a file only if its whole header matches what the recording
 //! expects and its trailer is well-formed and ends the file; anything else (another
 //! version, a changed source, truncation, corruption) is rebuilt.
 
@@ -33,11 +35,14 @@ use std::time::UNIX_EPOCH;
 
 use map::SharedMap;
 
-use super::{BlockSum, Pyramid, PyramidBuilder, PyramidStorage};
+use super::{BlockSum, FilteredBuilder, Pyramid, PyramidBuilder, PyramidStorage};
+use crate::filter::{Filter, Filtering};
 use crate::mapped::allocate;
 use crate::stim::{Change, MAX_CHANGES};
-use crate::tile::{Level, TILE_LEN, TileData, max_level};
-use crate::{Grid, GridId, ReadError, Recording, SampleType, lock};
+use crate::tile::{
+    FIRST_FILTERED_LEVEL, LEVEL1, Level, SignalVersion, TILE_LEN, TileData, max_level,
+};
+use crate::{ChannelId, Grid, GridId, ReadError, Recording, SampleType, lock};
 
 const MAGIC: &[u8; 8] = b"KYMOPYR\0";
 /// Bump whenever the layout or the meaning of the contents changes: it is part of the file
@@ -45,6 +50,9 @@ const MAGIC: &[u8; 8] = b"KYMOPYR\0";
 const VERSION: u32 = 5;
 /// Bytes per stored block sum: the sum (f64) and the count of missing samples (u64).
 const SUM: usize = 16;
+/// Bump whenever filters or how they are applied (padding, missing samples) change what a
+/// filtered signal's sidecar holds.
+const FILTER_VERSION: u32 = 1;
 const TRAILER_MAGIC: &[u8; 8] = b"KYMOSTIM";
 /// Bytes per stored change: sample (u64), value (i32), padding.
 const CHANGE: usize = 16;
@@ -79,16 +87,21 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> SidecarError + '_ {
     }
 }
 
-/// Where one grid's pyramid lies in the file.
+/// Where one grid's pyramid lies in the file; for a grid of a filtered signal that needs none,
+/// a layout of no samples.
 #[derive(Clone, Debug, PartialEq)]
 struct GridLayout {
     len: u64,
     channels: usize,
     sample_type: SampleType,
+    /// The lowest level stored.
+    first: Level,
     top: Level,
-    /// Offset of each level from 1 to `top`.
+    /// Offset of each level from `first` to `top`.
     levels: Vec<u64>,
+    /// Offset of the block sums, and how many blocks have one.
     sums: u64,
+    blocks: u64,
     end: u64,
 }
 
@@ -96,33 +109,47 @@ fn align(x: u64) -> u64 {
     x.div_ceil(64) * 64
 }
 
-/// The layout of all grids, the header length and the file size.
-fn layout(grids: &[Grid]) -> (Vec<GridLayout>, usize, u64) {
+/// The layout of all grids, as recorded or `filtered`, the header length and the file size.
+fn layout(grids: &[Grid], filtered: Option<&Filtering>) -> (Vec<GridLayout>, usize, u64) {
     let header_len = (FIXED + ENTRY * grids.len()).div_ceil(4096) * 4096;
     let mut cursor = header_len as u64;
     let mut layouts = Vec::with_capacity(grids.len());
     for grid in grids {
-        let (len, channels) = (grid.len(), grid.channels().len() as u64);
-        let size = grid.sample_type().size() as u64;
+        let channels = grid.channels().len() as u64;
+        let (len, first, sample_type) = match filtered {
+            None => (grid.len(), LEVEL1, grid.sample_type()),
+            Some(filtering) => {
+                let needed = FilteredBuilder::needed(grid, filtering);
+                let len = if needed { grid.len() } else { 0 };
+                (len, FIRST_FILTERED_LEVEL, SampleType::F32)
+            }
+        };
+        let size = sample_type.size() as u64;
         let top = max_level(len);
         let mut levels = Vec::new();
-        let mut level = Level::RAW;
-        while let Some(up) = level.up().filter(|_| level < top) {
-            level = up;
+        let mut next = Some(first).filter(|&level| level <= top);
+        while let Some(level) = next {
             cursor = align(cursor);
             levels.push(cursor);
             cursor += len.div_ceil(level.bucket_len()) * channels * 2 * size;
+            next = level.up().filter(|_| level < top);
         }
         cursor = align(cursor);
         let sums = cursor;
-        cursor += len.div_ceil(TILE_LEN) * channels * SUM as u64;
+        let blocks = match filtered {
+            None => len.div_ceil(TILE_LEN),
+            Some(_) => 0,
+        };
+        cursor += blocks * channels * SUM as u64;
         layouts.push(GridLayout {
             len,
             channels: channels as usize,
-            sample_type: grid.sample_type(),
+            sample_type,
+            first,
             top,
             levels,
             sums,
+            blocks,
             end: cursor,
         });
     }
@@ -132,7 +159,7 @@ fn layout(grids: &[Grid]) -> (Vec<GridLayout>, usize, u64) {
 /// The bytes of the envelopes and block sums of every grid of `recording`: its sidecar
 /// without header and trailer, about what its pyramids take in memory.
 pub fn pyramid_bytes(recording: &Recording) -> u64 {
-    let (_, header_len, total) = layout(recording.grids());
+    let (_, header_len, total) = layout(recording.grids(), None);
     total - header_len as u64
 }
 
@@ -187,6 +214,26 @@ fn source_key(sources: &[PathBuf]) -> Result<blake3::Hash, (PathBuf, io::Error)>
     Ok(hasher.finalize())
 }
 
+/// The key of the sidecar of the signal `filtering` makes of the sources with the key
+/// `source`: every channel's band as it applies.
+fn filtered_key(source: &blake3::Hash, filtering: &Filtering, channels: usize) -> blake3::Hash {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(source.as_bytes());
+    hasher.update(b"FILTERED");
+    hasher.update(&FILTER_VERSION.to_le_bytes());
+    for c in 0..channels as u32 {
+        let band = filtering.filter(ChannelId(c)).map(Filter::band);
+        for cutoff in [
+            band.and_then(|b| b.high_pass()),
+            band.and_then(|b| b.low_pass()),
+        ] {
+            // No cutoff is 0 Hz.
+            hasher.update(&cutoff.unwrap_or(0.0).to_le_bytes());
+        }
+    }
+    hasher.finalize()
+}
+
 fn hash_source(hasher: &mut blake3::Hasher, source: &Path) -> io::Result<()> {
     let path = fs::canonicalize(source)?;
     let mut file = File::open(&path)?;
@@ -226,6 +273,8 @@ pub struct Sidecar {
 }
 
 struct Inner {
+    /// What makes the signal, if it is a filtered one, and the version its tiles get.
+    filtered: Option<(Arc<Filtering>, SignalVersion)>,
     map: SharedMap,
     layouts: Vec<GridLayout>,
     grids: Vec<Grid>,
@@ -274,13 +323,38 @@ impl Sidecar {
     /// [source files](Recording::sources); or, if there is none or it is invalid, creates an
     /// empty one to build.
     pub fn open_or_create(dir: &Path, recording: &Recording) -> Result<Sidecar, SidecarError> {
+        Sidecar::open_or_create_as(dir, recording, None)
+    }
+
+    /// Like [`open_or_create`](Self::open_or_create), for the signal `filtering` makes of
+    /// `recording`: found by its sources and every channel's band. Its tiles get the version
+    /// `version`.
+    pub fn filtered(
+        dir: &Path,
+        recording: &Recording,
+        filtering: Arc<Filtering>,
+        version: SignalVersion,
+    ) -> Result<Sidecar, SidecarError> {
+        Sidecar::open_or_create_as(dir, recording, Some((filtering, version)))
+    }
+
+    fn open_or_create_as(
+        dir: &Path,
+        recording: &Recording,
+        filtered: Option<(Arc<Filtering>, SignalVersion)>,
+    ) -> Result<Sidecar, SidecarError> {
         if recording.sources().is_empty() {
             return Err(SidecarError::NoSources);
         }
         let key = source_key(recording.sources())
             .map_err(|(path, source)| SidecarError::Io { path, source })?;
+        let filtering = filtered.as_ref().map(|(filtering, _)| &**filtering);
+        let key = match filtering {
+            Some(filtering) => filtered_key(&key, filtering, recording.channels().len()),
+            None => key,
+        };
         let grids = recording.grids().to_vec();
-        let (layouts, header_len, total) = layout(&grids);
+        let (layouts, header_len, total) = layout(&grids, filtering);
         let size = usize::try_from(total).map_err(|_| SidecarError::TooLarge(total))?;
         let expected = header(&key, &layouts, header_len, total);
         let final_path = dir.join(format!("{}.{EXTENSION}", key.to_hex()));
@@ -299,9 +373,14 @@ impl Sidecar {
             .iter()
             .map(|l| AtomicU64::new(if complete { l.len } else { 0 }))
             .collect();
-        let claimed = layouts.iter().map(|_| AtomicBool::new(complete)).collect();
+        // Nothing to build for a grid without a pyramid.
+        let claimed = layouts
+            .iter()
+            .map(|l| AtomicBool::new(complete || filtered.is_some() && l.len == 0))
+            .collect();
         Ok(Sidecar {
             inner: Arc::new(Inner {
+                filtered,
                 map,
                 layouts,
                 grids,
@@ -328,22 +407,50 @@ impl Sidecar {
 
     /// The pyramid of `grid`: tiles appear as its build passes them.
     pub fn pyramid(&self, grid: GridId) -> Option<Pyramid> {
-        let g = self.inner.grids.get(grid.0 as usize)?;
-        let storage = GridStorage {
+        let g = self.inner.grids.get(grid.0 as usize)?.clone();
+        let storage = Arc::new(GridStorage {
             inner: Arc::clone(&self.inner),
             grid: grid.0 as usize,
             writer: false,
-        };
-        Some(Pyramid::new(grid, g.clone(), Arc::new(storage)))
+        });
+        Some(match self.inner.filtered {
+            Some((_, version)) => Pyramid::filtered(grid, g, version, storage),
+            None => Pyramid::new(grid, g, storage),
+        })
     }
 
     /// A builder that writes `grid`'s pyramid into the sidecar. `None` if the grid is built
-    /// or a builder for it was already handed out, or if `recording`'s grid does not match.
+    /// or a builder for it was already handed out, if `recording`'s grid does not match, or if
+    /// this is a filtered signal's sidecar.
     pub fn builder<'a>(
         &self,
         recording: &'a Recording,
         grid: GridId,
     ) -> Option<PyramidBuilder<'a>> {
+        if self.inner.filtered.is_some() {
+            return None;
+        }
+        let storage = self.claim(recording, grid)?;
+        let builder = PyramidBuilder::new(recording, grid).ok()?;
+        Some(builder.with_storage(storage))
+    }
+
+    /// Like [`builder`](Self::builder), for a filtered signal's sidecar.
+    pub fn filtered_builder<'a>(
+        &self,
+        recording: &'a Recording,
+        grid: GridId,
+    ) -> Option<FilteredBuilder<'a>> {
+        let (filtering, version) = self.inner.filtered.as_ref()?;
+        let storage = self.claim(recording, grid)?;
+        let builder =
+            FilteredBuilder::new(recording, grid, Arc::clone(filtering), *version).ok()?;
+        Some(builder.with_storage(storage))
+    }
+
+    /// The storage the one builder of `grid` writes into; `None` if it was handed out, or
+    /// there is nothing to build.
+    fn claim(&self, recording: &Recording, grid: GridId) -> Option<Arc<dyn PyramidStorage>> {
         let g = grid.0 as usize;
         let ours = self.inner.grids.get(g)?;
         if recording.grids().get(g) != Some(ours) {
@@ -352,13 +459,11 @@ impl Sidecar {
         if self.inner.claimed[g].swap(true, Ordering::AcqRel) {
             return None;
         }
-        let storage = GridStorage {
+        Some(Arc::new(GridStorage {
             inner: Arc::clone(&self.inner),
             grid: g,
             writer: true,
-        };
-        let builder = PyramidBuilder::new(recording, grid).ok()?;
-        Some(builder.with_storage(Arc::new(storage)))
+        }))
     }
 
     /// Builds every grid no builder was handed out for, then [`finish`](Self::finish)es.
@@ -366,6 +471,9 @@ impl Sidecar {
     pub fn build(&self, recording: &Recording) -> Result<bool, SidecarError> {
         for g in 0..self.inner.grids.len() {
             if let Some(builder) = self.builder(recording, GridId(g as u32)) {
+                builder.finish()?;
+            }
+            if let Some(builder) = self.filtered_builder(recording, GridId(g as u32)) {
                 builder.finish()?;
             }
         }
@@ -602,10 +710,10 @@ impl GridStorage {
     /// Tile `time` of `level`, and its number of pairs per channel.
     fn tile_place(&self, level: Level, time: u64) -> Option<(Place, usize)> {
         let l = self.layout();
-        if level == Level::RAW || level > l.top {
+        if level < l.first || level > l.top {
             return None;
         }
-        let base = l.levels[usize::from(level.get()) - 1];
+        let base = l.levels[usize::from(level.get() - l.first.get())];
         let buckets = l.len.div_ceil(level.bucket_len());
         let first = time.checked_mul(TILE_LEN)?;
         if first >= buckets {
@@ -627,7 +735,7 @@ impl GridStorage {
     /// The sums of block `block`.
     fn sums_place(&self, block: u64) -> Option<Place> {
         let l = self.layout();
-        if block >= l.len.div_ceil(TILE_LEN) {
+        if block >= l.blocks {
             return None;
         }
         let channels = l.channels as u64;

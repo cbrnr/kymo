@@ -15,11 +15,20 @@ use crate::{ChannelId, Grid, GridId, ReadError, Recording, SampleType, TileError
 /// The coarsest level filtered tiles are computed at from the recording.
 pub const MAX_FILTERED_LEVEL: Level = Level(1);
 
-/// A channel and its row in the tiles.
-type Row = (usize, ChannelId);
+/// The finest level a filtered signal's pyramid holds, above those.
+pub const FIRST_FILTERED_LEVEL: Level = Level(MAX_FILTERED_LEVEL.0 + 1);
 
-/// Channels filtered at once, as one vector.
-const LANES: usize = 8;
+/// A channel and its row in the tiles.
+pub(crate) type Row = (usize, ChannelId);
+
+/// Channels filtered at once at most, as one vector.
+pub(crate) const LANES: usize = 8;
+
+/// Filtered samples handed on at once.
+const BLOCK: usize = 1024;
+
+/// The most memory filtering takes per sample and channel: the sample as read and as f64.
+pub(crate) const BYTES_PER_SAMPLE: u64 = 12;
 
 /// The tiles of `key`'s block and level at the time indices `times`, filtered as `filtering`
 /// says, up to [`MAX_FILTERED_LEVEL`]: values in the grid's native unit as float32 (see
@@ -61,11 +70,7 @@ pub fn compute_filtered(
         }
         tiles.push(Out::new(key, span.start..span.end.min(grid.len()), grid));
     }
-    match grid.sample_type() {
-        SampleType::I16 => fill::<i16>(recording, filtering, grid, key.block, &mut tiles)?,
-        SampleType::I32 => fill::<i32>(recording, filtering, grid, key.block, &mut tiles)?,
-        SampleType::F32 => fill::<f32>(recording, filtering, grid, key.block, &mut tiles)?,
-    }
+    fill(recording, filtering, grid, key.block, &mut tiles)?;
     Ok(tiles.into_iter().map(|out| out.finish(grid)).collect())
 }
 
@@ -131,7 +136,7 @@ impl Out {
 }
 
 /// Filters every run in the stretch `tiles`, whose samples follow each other.
-fn fill<T: Sample>(
+fn fill(
     recording: &Recording,
     filtering: &Filtering,
     grid: &Grid,
@@ -142,9 +147,35 @@ fn fill<T: Sample>(
         return Ok(());
     };
     let stretch = first.samples.start..last.samples.end;
-    // The rows of each filter: a few, one per type in the block.
+    let mut scratch = Vec::new();
+    for (filter, rows) in by_filter(filtering, block.channels(grid)) {
+        for rows in rows.chunks(LANES) {
+            filter_rows(
+                recording,
+                block.grid,
+                filter,
+                rows,
+                &stretch,
+                &mut scratch,
+                |row, start, values| {
+                    for tile in tiles.iter_mut() {
+                        tile.put(row, start, values);
+                    }
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The filtered ones of `channels`, whose positions are their rows, by filter: a few, one per
+/// channel type.
+pub(crate) fn by_filter<'a>(
+    filtering: &'a Filtering,
+    channels: &[ChannelId],
+) -> Vec<(&'a Filter, Vec<Row>)> {
     let mut groups: Vec<(&Arc<Filter>, Vec<Row>)> = Vec::new();
-    for (row, &id) in block.channels(grid).iter().enumerate() {
+    for (row, &id) in channels.iter().enumerate() {
         let Some(filter) = filtering.shared(id) else {
             continue;
         };
@@ -153,24 +184,59 @@ fn fill<T: Sample>(
             None => groups.push((filter, vec![(row, id)])),
         }
     }
-    let mut scratch = Vec::new();
-    for present in grid.present_in(stretch) {
+    groups
+        .into_iter()
+        .map(|(filter, rows)| (&**filter, rows))
+        .collect()
+}
+
+/// Filters the samples `stretch` of up to [`LANES`] channels of `grid`, whose rows are
+/// `rows`, and hands them to `put` in parts without a gap: a row, the first sample, and
+/// values, NaN where a sample is missing. Samples in gaps are left out.
+///
+/// This takes memory for the stretch and the filter's padding on both sides:
+/// [`BYTES_PER_SAMPLE`] for each sample of each channel.
+pub(crate) fn filter_rows(
+    recording: &Recording,
+    grid: GridId,
+    filter: &Filter,
+    rows: &[Row],
+    stretch: &Range<u64>,
+    scratch: &mut Vec<f32>,
+    put: impl FnMut(usize, u64, &[f32]),
+) -> Result<(), ReadError> {
+    match recording.grid(grid).sample_type() {
+        SampleType::I16 => {
+            filter_rows_as::<i16>(recording, grid, filter, rows, stretch, scratch, put)
+        }
+        SampleType::I32 => {
+            filter_rows_as::<i32>(recording, grid, filter, rows, stretch, scratch, put)
+        }
+        SampleType::F32 => {
+            filter_rows_as::<f32>(recording, grid, filter, rows, stretch, scratch, put)
+        }
+    }
+}
+
+fn filter_rows_as<T: Sample>(
+    recording: &Recording,
+    id: GridId,
+    filter: &Filter,
+    rows: &[Row],
+    stretch: &Range<u64>,
+    scratch: &mut Vec<f32>,
+    mut put: impl FnMut(usize, u64, &[f32]),
+) -> Result<(), ReadError> {
+    let grid = recording.grid(id);
+    for present in grid.present_in(stretch.clone()) {
         let mut at = present.start;
         while at < present.end {
             let Some(run) = run_of(grid, at) else {
                 return Ok(());
             };
             let span = at..present.end.min(run.end);
-            for (filter, rows) in &groups {
-                for rows in rows.chunks(LANES) {
-                    let part = Part::<T>::read(recording, block.grid, filter, &run, &span, rows)?;
-                    part.filter(rows, &mut scratch, |row, start, values| {
-                        for tile in tiles.iter_mut() {
-                            tile.put(row, start, values);
-                        }
-                    });
-                }
-            }
+            Part::<T>::read(recording, id, filter, &run, &span, rows)?
+                .filter(rows, scratch, &mut put);
             at = span.end;
         }
     }
@@ -237,30 +303,52 @@ impl<'a, T: Sample> Part<'a, T> {
                     .all(|x| x.to_f64().is_finite())
         };
         let (together, alone): (Vec<usize>, Vec<usize>) = (0..rows.len()).partition(complete);
-        if !together.is_empty() {
-            let first = (self.context.start - self.read.start) as usize;
-            let out = self.filter.filter::<LANES>(
-                (self.context.end - self.context.start) as usize,
-                |i| {
-                    let mut lanes = [0.0; LANES];
-                    for (lane, k) in lanes.iter_mut().zip(&together) {
-                        *lane = self.samples[k * n + first + i].to_f64();
-                    }
-                    lanes
-                },
-                self.ends,
-                local(&self.span, self.context.start),
-            );
-            for (lane, &k) in together.iter().enumerate() {
-                scratch.clear();
-                scratch.extend(out.iter().map(|v| v[lane] as f32));
-                put(rows[k].0, self.span.start, scratch);
-            }
+        match together.len() {
+            0 => {}
+            1 => self.filter_together::<1>(&together, rows, scratch, &mut put),
+            2 => self.filter_together::<2>(&together, rows, scratch, &mut put),
+            3..=4 => self.filter_together::<4>(&together, rows, scratch, &mut put),
+            _ => self.filter_together::<LANES>(&together, rows, scratch, &mut put),
         }
         for k in alone {
             self.filter_with_missing(&self.samples[k * n..][..n], scratch, |start, values| {
                 put(rows[k].0, start, values);
             });
+        }
+    }
+
+    /// Filters the span of the channels `together` (up to `L` positions in `rows`), which
+    /// miss no sample, as one vector.
+    fn filter_together<const L: usize>(
+        &self,
+        together: &[usize],
+        rows: &[Row],
+        scratch: &mut Vec<f32>,
+        put: &mut impl FnMut(usize, u64, &[f32]),
+    ) {
+        let n = (self.read.end - self.read.start) as usize;
+        let first = (self.context.start - self.read.start) as usize;
+        let out = self.filter.filter::<L>(
+            (self.context.end - self.context.start) as usize,
+            |i| {
+                let mut lanes = [0.0; L];
+                for (lane, k) in lanes.iter_mut().zip(together) {
+                    *lane = self.samples[k * n + first + i].to_f64();
+                }
+                lanes
+            },
+            self.ends,
+            local(&self.span, self.context.start),
+        );
+        // In blocks that fit the processor's caches, not channel by channel over all of it.
+        let mut start = self.span.start;
+        for block in out.chunks(BLOCK) {
+            for (lane, &k) in together.iter().enumerate() {
+                scratch.clear();
+                scratch.extend(block.iter().map(|v| v[lane] as f32));
+                put(rows[k].0, start, scratch);
+            }
+            start += block.len() as u64;
         }
     }
 

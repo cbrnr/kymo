@@ -195,37 +195,72 @@ impl Filter {
     /// Runs the sections over `x`, from its end if `backward`, starting as if its first
     /// value had always been there.
     fn pass<const L: usize>(&self, x: &mut [[f64; L]], backward: bool) {
-        for section in &self.sections {
-            if backward {
-                run(section, x.iter_mut().rev());
-            } else {
-                run(section, x.iter_mut());
+        // As many sections as a filter of one or two cutoffs has, so the loop over them is
+        // unrolled; see `run`.
+        let mut rest = &self.sections[..];
+        while let Some((now, later)) = rest
+            .split_first_chunk::<4>()
+            .map(|(now, later)| (Now::Four(now), later))
+            .or_else(|| {
+                let (now, later) = rest.split_first_chunk::<2>()?;
+                Some((Now::Two(now), later))
+            })
+            .or_else(|| {
+                let (now, later) = rest.split_first_chunk::<1>()?;
+                Some((Now::One(now), later))
+            })
+        {
+            match (now, backward) {
+                (Now::Four(s), false) => run(s, x.iter_mut()),
+                (Now::Four(s), true) => run(s, x.iter_mut().rev()),
+                (Now::Two(s), false) => run(s, x.iter_mut()),
+                (Now::Two(s), true) => run(s, x.iter_mut().rev()),
+                (Now::One(s), false) => run(s, x.iter_mut()),
+                (Now::One(s), true) => run(s, x.iter_mut().rev()),
             }
+            rest = later;
         }
     }
 }
 
-/// Runs one section over `x` (transposed direct form II).
-fn run<'a, const L: usize>(
-    section: &Section,
-    x: impl ExactSizeIterator<Item = &'a mut [f64; L]> + DoubleEndedIterator,
+/// Sections run in one go.
+enum Now<'a> {
+    Four(&'a [Section; 4]),
+    Two(&'a [Section; 2]),
+    One(&'a [Section; 1]),
+}
+
+/// Runs `sections`, one after the other, over `x` (transposed direct form II). All in one
+/// go over `x`, which may be much larger than the processor's caches.
+fn run<'a, const S: usize, const L: usize>(
+    sections: &[Section; S],
+    mut x: impl Iterator<Item = &'a mut [f64; L]>,
 ) {
-    let Section { b, a1, a2 } = *section;
-    let gain = (b[0] + b[1] + b[2]) / (1.0 + a1 + a2);
-    let mut state: Option<([f64; L], [f64; L])> = None;
-    for v in x {
-        let (s1, s2) = state.get_or_insert_with(|| {
-            // Where a constant input settles.
-            let s2 = v.map(|u| (b[2] - a2 * gain) * u);
-            let s1 = std::array::from_fn(|l| (b[1] - a1 * gain) * v[l] + s2[l]);
-            (s1, s2)
-        });
-        for l in 0..L {
-            let u = v[l];
-            let y = b[0] * u + s1[l];
-            s1[l] = b[1] * u - a1 * y + s2[l];
-            s2[l] = b[2] * u - a2 * y;
-            v[l] = y;
+    let mut state = [([0.0; L], [0.0; L]); S];
+    let step = |v: &mut [f64; L], state: &mut [([f64; L], [f64; L]); S]| {
+        for (Section { b, a1, a2 }, (s1, s2)) in sections.iter().zip(state) {
+            for l in 0..L {
+                let u = v[l];
+                let y = b[0] * u + s1[l];
+                s1[l] = b[1] * u - a1 * y + s2[l];
+                s2[l] = b[2] * u - a2 * y;
+                v[l] = y;
+            }
         }
+    };
+    let Some(first) = x.next() else {
+        return;
+    };
+    // Where a constant input settles, from section to section.
+    let mut constant = *first;
+    for (Section { b, a1, a2 }, (s1, s2)) in sections.iter().zip(&mut state) {
+        let gain = (b[0] + b[1] + b[2]) / (1.0 + a1 + a2);
+        *s2 = constant.map(|u| (b[2] - a2 * gain) * u);
+        *s1 = std::array::from_fn(|l| (b[1] - a1 * gain) * constant[l] + s2[l]);
+        constant = constant.map(|u| gain * u);
+    }
+    step(first, &mut state);
+    for v in x {
+        step(v, &mut state);
     }
 }
