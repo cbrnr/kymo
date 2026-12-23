@@ -8,7 +8,7 @@ use super::{
     ChannelBlock, LEVEL1_BUCKET, Level, SignalVersion, TILE_LEN, Tile, TileData, TileKey,
     valid_items,
 };
-use crate::filter::{Filter, Filtering, run_of};
+use crate::filter::{Filter, Filtering, buffer, run_of};
 use crate::sample::Sample;
 use crate::{ChannelId, Grid, GridId, ReadError, Recording, SampleType, TileError};
 
@@ -276,7 +276,9 @@ impl<'a, T: Sample> Part<'a, T> {
         let read = context.start.saturating_sub(around).max(run.start)
             ..context.end.saturating_add(around).min(run.end);
         let ids: Vec<ChannelId> = rows.iter().map(|&(_, id)| id).collect();
-        let mut samples = vec![T::default(); ids.len() * (read.end - read.start) as usize];
+        let len = ids.len() * (read.end - read.start) as usize;
+        let mut samples = buffer(len);
+        samples.resize(len, T::default());
         recording.read_native(grid, &ids, read.clone(), T::as_samples_mut(&mut samples))?;
         Ok(Part {
             filter,

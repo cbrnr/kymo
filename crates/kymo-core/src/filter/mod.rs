@@ -185,7 +185,7 @@ impl Filter {
             std::array::from_fn(|l| 2.0 * end[l] - v[l])
         };
         let (first, last) = (sample(0), sample(n - 1));
-        let mut x: Vec<[f64; L]> = Vec::with_capacity(before + n + after);
+        let mut x: Vec<[f64; L]> = buffer(before + n + after);
         x.extend((1..=before).rev().map(|i| mirror(first, i)));
         x.extend((0..n).map(&sample));
         x.extend((1..=after).map(|i| mirror(last, n - 1 - i)));
@@ -227,6 +227,13 @@ impl Filter {
             rest = later;
         }
     }
+}
+
+/// An empty vector with room for `len` values and more, up to a power of two. What filtering
+/// needs is large and varies with the cutoffs; in a few sizes, the allocator can reuse what
+/// was freed before, instead of keeping it beside each new one, as macOS's does.
+pub(crate) fn buffer<T>(len: usize) -> Vec<T> {
+    Vec::with_capacity(len.next_power_of_two())
 }
 
 /// Sections run in one go.
