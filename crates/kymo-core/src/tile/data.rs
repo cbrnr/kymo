@@ -56,6 +56,29 @@ impl TileData {
     }
 }
 
+/// The items (samples at level 0, buckets above) `first..first + len` of `level` that hold at
+/// least one present sample of `grid`, relative to `first`.
+pub(crate) fn valid_items(
+    grid: &crate::Grid,
+    level: super::Level,
+    first: u64,
+    len: u64,
+) -> Vec<Range<u32>> {
+    let bucket = level.bucket_len();
+    let samples = first * bucket..((first + len) * bucket).min(grid.len());
+    let mut valid: Vec<Range<u32>> = Vec::new();
+    for p in grid.present_in(samples) {
+        // Offsets within one tile fit in u32.
+        let a = (p.start / bucket - first) as u32;
+        let b = (p.end.div_ceil(bucket) - first) as u32;
+        match valid.last_mut() {
+            Some(last) if last.end >= a => last.end = last.end.max(b),
+            _ => valid.push(a..b),
+        }
+    }
+    valid
+}
+
 /// Masks the rows (`len` values each) of the channels in `channels` that have a
 /// [`trigger_mask`](crate::Channel::trigger_mask).
 pub(crate) fn mask_rows<T: Sample>(

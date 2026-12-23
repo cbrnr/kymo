@@ -11,6 +11,7 @@ Usage:
     scripts/compare_mne.py --testgen           # files from kymo-testgen presets
     scripts/compare_mne.py --annotations ...   # also annotation files, both ways
     scripts/compare_mne.py --channels ...      # also channels.tsv files, both ways
+    scripts/compare_mne.py --filter 0.5 40 ... # also filtered values (- for no cutoff)
 
 Needs numpy, mne, pandas (only with --annotations), mne-bids (only with --channels), pyxdf and mnextend (only for XDF), and pybvrf
 (only for BVRF). The dependencies are
@@ -261,6 +262,7 @@ import argparse
 import datetime
 import json
 import logging
+import math
 import subprocess
 import sys
 import tempfile
@@ -423,8 +425,10 @@ def cargo(*args):
     subprocess.run(["cargo", *args], check=True, cwd=REPO)
 
 
-def dump(path, out, max_values):
+def dump(path, out, max_values, band=None):
     extra = ["--max-values", str(max_values)] if max_values else []
+    if band:
+        extra += ["--filter", *("-" if f is None else str(f) for f in band)]
     cargo(
         "run",
         "-q",
@@ -1196,14 +1200,86 @@ def compare_xdf_csv(path, raw, tmp, duration, notes):
     return problems
 
 
-def compare(path, max_values=None, annotation_files=False, channel_files=False):
+def compare_filtered(tmp, header, windows, band):
+    """Kymo's filtered tiles against MNE's filter as `raw.plot` uses it, applied to the values
+    Kymo reads (which are compared with MNE's on their own), each segment on its own as Kymo
+    does. MNE gets Kymo's padding: its own estimate is much shorter, which changes the values
+    at the ends of a segment (with a 0.1 Hz high-pass by up to 4% of a channel's range in the
+    first and last 20 s). Returns problems and notes. Left out: grids too large to be dumped
+    whole and channels with missing samples."""
+    problems, notes = [], []
+    worst = compared = 0
+    for g, grid in enumerate(header["grids"]):
+        path = tmp / f"grid{g}.filtered"
+        if not path.exists():
+            notes.append(f"grid {g} is too large to compare its filtered values")
+            continue
+        high, low = (f if f is not None and f < grid["rate"] / 2 else None for f in band)
+        n = len(grid["channels"])
+        ours = np.fromfile(path, dtype="<f4").reshape(n, -1)
+        x = np.fromfile(tmp / f"grid{g}.f32", dtype="<f4").reshape(n, -1).astype(float)
+        filtered = [k for k in range(n) if np.isfinite(ours[k]).any()]
+        if (high is None and low is None) or not filtered:
+            continue
+        cuts = [p[0] for p in grid["pieces"] or []]
+        for start, stop in grid["segments"]:
+            edges = [start, *(c for c in cuts if start < c < stop), stop]
+            for a, b in zip(edges, edges[1:]):
+                rows = [k for k in filtered if np.isfinite(x[k, a:b]).all()]
+                params = dict(order=4, ftype="butter", output="sos")
+                params = mne.filter.construct_iir_filter(
+                    params,
+                    [f for f in (high, low) if f is not None],
+                    None,
+                    grid["rate"],
+                    "bandpass" if high and low else "highpass" if high else "lowpass",
+                    return_copy=False,
+                    verbose="error",
+                )
+                if not rows or b - a < 2:
+                    continue
+                poles = np.concatenate([np.roots(s[3:]) for s in params["sos"]])
+                params["padlen"] = math.ceil(9.62 / -np.log(np.abs(poles).max()))
+                theirs = mne.filter.filter_data(
+                    x[rows, a:b],
+                    grid["rate"],
+                    high,
+                    low,
+                    method="iir",
+                    iir_params=params,
+                    verbose="error",
+                )
+                size = np.ptp(x[rows, a:b], axis=1, keepdims=True)
+                # Float32 holds an offset's last digits only roughly.
+                size += 1e-3 * np.abs(x[rows, a:b]).max(axis=1, keepdims=True) + 1e-30
+                error = np.abs(ours[rows, a:b] - theirs) / size
+                compared += error.size
+                worst = max(worst, error.max())
+                for k in np.flatnonzero(error.max(axis=1) > FILTER_TOLERANCE):
+                    problems.append(
+                        f"filtered values of channel {grid['channels'][rows[k]]} differ in "
+                        f"samples {a} to {b} by up to {error[k].max():.1e} of its range"
+                    )
+    notes.append(
+        f"{compared} filtered samples compared, max error {worst:.1e} of a channel's range"
+    )
+    return problems, notes
+
+
+# The largest error of a filtered value, as a share of the channel's peak-to-peak range.
+FILTER_TOLERANCE = 1e-4
+
+
+def compare(
+    path, max_values=None, annotation_files=False, channel_files=False, band=None
+):
     """Returns a list of problems (empty if the readers agree), or None for a file
     neither reader reads, and prints a summary."""
     problems, notes = [], []
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         try:
-            dump(path, tmp, max_values)
+            dump(path, tmp, max_values, band)
         except subprocess.CalledProcessError as e:
             if path.suffix.lower() in (".set", ".fif") and refused_by_mne(path):
                 print(f"SKIPPED: {path}\n  neither Kymo nor MNE reads it")
@@ -1218,8 +1294,17 @@ def compare(path, max_values=None, annotation_files=False, channel_files=False):
             return None
         annotations = json.loads((tmp / "annotations.json").read_text())
         windows = json.loads((tmp / "windows.json").read_text())
+        if band:
+            problems, notes = compare_filtered(tmp, header, windows, band)
         if header["format"] == "XDF":
-            return compare_xdf(path, tmp, header, annotations, windows, annotation_files)
+            result = compare_xdf(
+                path, tmp, header, annotations, windows, annotation_files
+            )
+            for n in notes:
+                print(f"  note: {n}")
+            for p in problems:
+                print(f"  PROBLEM: {p}")
+            return None if result is None else result + problems
 
         brainvision = header["format"] == "BrainVision"
         bvrf = header["format"] == "BVRF"
@@ -2161,7 +2246,14 @@ def main():
         help="compare windows of at most this many values per grid "
         "(default: Kymo's dump default)",
     )
+    parser.add_argument(
+        "--filter",
+        nargs=2,
+        metavar=("HIGH_PASS", "LOW_PASS"),
+        help="also check values filtered with these cutoffs in Hz (- for none)",
+    )
     args = parser.parse_args()
+    band = args.filter and [None if f == "-" else float(f) for f in args.filter]
     if not args.paths and not args.testgen:
         parser.error("give files, directories or --testgen")
 
@@ -2179,7 +2271,9 @@ def main():
                 print(f"SKIPPED: {path}\n  MAT v7.3 (HDF5), which Kymo doesn't read")
                 skipped += 1
                 continue
-            problems = compare(path, args.max_values, args.annotations, args.channels)
+            problems = compare(
+                path, args.max_values, args.annotations, args.channels, band
+            )
             if problems is None:
                 skipped += 1
             else:

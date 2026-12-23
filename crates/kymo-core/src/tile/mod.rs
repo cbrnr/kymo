@@ -6,6 +6,7 @@
 
 mod cache;
 mod data;
+mod filtered;
 mod prefetch;
 mod query;
 mod raw;
@@ -13,8 +14,9 @@ mod raw;
 use std::ops::Range;
 
 pub use cache::{DEFAULT_BUDGET, TileCache};
-pub(crate) use data::mask_rows;
 pub use data::{Tile, TileData};
+pub(crate) use data::{mask_rows, valid_items};
+pub use filtered::{MAX_FILTERED_LEVEL, compute_filtered};
 pub use prefetch::{Direction, prefetch, tile_bytes};
 pub use query::{Loading, Placed, Query, query};
 pub use raw::compute_raw;
@@ -150,8 +152,8 @@ pub fn exact_cover(samples: Range<u64>, top: Level) -> Vec<(Level, Range<u64>)> 
     out
 }
 
-/// Identifies a derived signal (filters, references, projections); 0 is the raw recording.
-/// Tiles of different versions never mix.
+/// Identifies a derived signal (a [`Filtering`](crate::filter::Filtering), as a tile service
+/// numbers them); 0 is the raw recording. Tiles of different versions never mix.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SignalVersion(pub u32);
 

@@ -63,11 +63,13 @@ cargo run -p kymo-testgen -- --help
 cargo run -p kymo --release -- file.bdf
 cargo bench -p kymo-core                   # build and decode benches on generated files
 KYMO_BENCH_BDF=big.bdf cargo bench -p kymo-core --bench query   # big.bdf from `kymo-testgen bdf-256ch-8h`
+cargo bench -p kymo-core --bench filter    # time until a filtered view's tiles are there
 cargo run --release -p kymo-core --example pyramid -- file.bdf [--sidecar DIR]   # build speed
 cargo bench -p kymo --bench frames -- file.bdf [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure]   # viewer frame times, kymo's work per frame and memory; --thin/--thick set the trace width (Medium by default), --minimap shows the minimap with its signal rows, --edit adds annotation editing (on `kymo-testgen edf+c-annotations`), --measure a measurement on screen
 scripts/compare_mne.py file.bdf      # validation against MNE (needs uv); EDF, BDF, BrainVision (.vhdr), EEGLAB (.set), GDF, FIFF, XDF (against pyxdf and mnextend) and BVRF (.bvrh, against pybvrf); also takes directories
 scripts/compare_mne.py --testgen     # check kymo-testgen presets against MNE
 scripts/compare_mne.py --annotations ...   # also annotation files both ways
+scripts/compare_mne.py --filter 0.5 40 ...   # also filtered values (- for no cutoff)
 scripts/compare_mne.py --channels ...      # also channels.tsv files both ways, against MNE-BIDS
 scripts/icons.sh                       # builds every icon from crates/kymo/assets/kymo.svg (written by scripts/icon-svg.py), then macOS's Kymo.icon layers (macOS, needs Icon Composer)
 git tag vX.Y.Z && git push origin vX.Y.Z   # on main after the release PR is merged; release.yml: checks version and changelog, runs CI and binaries.yml, creates a draft release (the user tags and publishes)

@@ -2,7 +2,7 @@
 //! (`scripts/compare_mne.py`).
 //!
 //! ```text
-//! cargo run --release -p kymo-core --example dump -- FILE OUTDIR [--max-values N]
+//! cargo run --release -p kymo-core --example dump -- FILE OUTDIR [--max-values N] [--filter HP LP]
 //! ```
 //!
 //! Writes to OUTDIR:
@@ -21,6 +21,9 @@
 //! - `grid{g}.i32`: for integer grids, the same samples as raw digital values (little-endian
 //!   i32, 0 in gaps); float grids have none
 //! - `grid{g}.times`: for an irregular grid, every slot's time (little-endian f64)
+//! - `grid{g}.filtered`: with `--filter` (two cutoffs in Hz, `-` for none), for each grid
+//!   dumped whole, the physical values of its filtered level-0 tiles as in `grid{g}.f32`, NaN
+//!   also for channels that can't be filtered
 //! - `events.json`: per stim channel, its events (sample and code) under the default rule
 //!   (every change to a non-zero code, none at the first sample), and its value changes
 //!   (sample and new value, starting with the first sample's), from a pyramid build
@@ -35,21 +38,39 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use kymo_core::filter::{Band, Filtering};
 use kymo_core::pyramid::Pyramid;
 use kymo_core::stim::{self, EventOptions};
+use kymo_core::tile::{ChannelBlock, Level, SignalVersion, TILE_LEN, TileKey, compute_filtered};
 use kymo_core::{GridId, Recording, SampleType, SamplesMut, StreamContent};
 
 const WINDOWS: u64 = 16;
+const USAGE: &str = "usage: dump FILE OUTDIR [--max-values N] [--filter HP LP]";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (file, out, max_values) = match args.as_slice() {
-        [file, out] => (file, out, 20_000_000),
-        [file, out, flag, n] if flag == "--max-values" => {
-            (file, out, n.parse().context("invalid --max-values")?)
-        }
-        _ => bail!("usage: dump FILE OUTDIR [--max-values N]"),
+    let [file, out, options @ ..] = args.as_slice() else {
+        bail!("{USAGE}");
     };
+    let mut max_values = 20_000_000;
+    let mut band = None;
+    let mut options = options.iter().map(String::as_str);
+    while let Some(option) = options.next() {
+        let mut value = || options.next().context(USAGE);
+        match option {
+            "--max-values" => max_values = value()?.parse().context("invalid --max-values")?,
+            "--filter" => {
+                let mut cutoff = || -> Result<Option<f64>> {
+                    match value()? {
+                        "-" => Ok(None),
+                        hz => Ok(Some(hz.parse().context("invalid --filter")?)),
+                    }
+                };
+                band = Some(Band::new(cutoff()?, cutoff()?)?);
+            }
+            _ => bail!("{USAGE}"),
+        }
+    }
     let out = PathBuf::from(out);
     fs::create_dir_all(&out)?;
 
@@ -107,6 +128,15 @@ fn main() -> Result<()> {
             _ => Some(create("i32")?),
         };
         let id = GridId(g as u32);
+        if let Some(band) = band
+            && windows.len() == 1
+        {
+            let mut out = create("filtered")?;
+            for v in filtered(&rec, id, &Filtering::new(&rec, |_| Some(band)))? {
+                out.write_all(&v.to_le_bytes())?;
+            }
+            out.flush()?;
+        }
         for w in windows {
             let n = grid.channels().len() * (w.end - w.start) as usize;
             let mut values = vec![0.0f32; n];
@@ -143,6 +173,41 @@ fn main() -> Result<()> {
     fs::write(out.join("windows.json"), windows_json)?;
     fs::write(out.join("events.json"), events_json(&rec)?)?;
     Ok(())
+}
+
+/// The physical values of the filtered level-0 tiles of grid `id`, channel-major, NaN where
+/// they have none.
+fn filtered(rec: &Recording, id: GridId, filtering: &Filtering) -> Result<Vec<f32>> {
+    let grid = rec.grid(id);
+    let len = grid.len() as usize;
+    let mut values = vec![f32::NAN; grid.channels().len() * len];
+    for index in 0..ChannelBlock::count(grid) {
+        let block = ChannelBlock { grid: id, index };
+        let first = index as usize * kymo_core::tile::CHANNEL_BLOCK;
+        let key = TileKey {
+            version: SignalVersion(1),
+            level: Level::RAW,
+            block,
+            time: 0,
+        };
+        // A few tiles at a time, as a viewer asks for them.
+        let tiles = grid.len().div_ceil(TILE_LEN);
+        for start in (0..tiles).step_by(5) {
+            for tile in compute_filtered(rec, filtering, key, start..(start + 5).min(tiles))? {
+                let at = tile.key().sample_range().start as usize;
+                for (row, &c) in block.channels(grid).iter().enumerate() {
+                    let (gain, offset) = filtering.tile_scaling(c, rec.channel(c));
+                    for valid in tile.valid() {
+                        for i in valid.start as usize..valid.end as usize {
+                            let value = tile.extremes(row, i).0 * gain + offset;
+                            values[(first + row) * len + at + i] = value as f32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(values)
 }
 
 /// The events of every stim channel, from a pyramid build of each grid that has one.
