@@ -7,6 +7,7 @@ pub mod axis;
 pub mod calibrate;
 pub mod color;
 pub mod dotted;
+pub mod filters;
 pub mod focus;
 pub mod fonts;
 pub mod go_to;
@@ -263,17 +264,19 @@ pub enum Overlay {
     GoToTime,
     RecordingInfo,
     ChannelTypes,
+    Filters,
     CalibrateScreen,
 }
 
 impl Overlay {
-    pub const ALL: [Overlay; 7] = [
+    pub const ALL: [Overlay; 8] = [
         Overlay::Settings,
         Overlay::Shortcuts,
         Overlay::About,
         Overlay::GoToTime,
         Overlay::RecordingInfo,
         Overlay::ChannelTypes,
+        Overlay::Filters,
         Overlay::CalibrateScreen,
     ];
 

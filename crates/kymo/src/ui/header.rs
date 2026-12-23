@@ -178,7 +178,7 @@ pub fn header_panel(
         legend_rect = Some(panel.response.rect);
     }
     let mut marks = None;
-    let all_types = channel_list(
+    let windows = channel_list(
         ui,
         (recording, platform),
         document,
@@ -201,7 +201,7 @@ pub fn header_panel(
     HeaderResponse {
         relabel,
         info,
-        all_types,
+        windows,
         marks,
     }
 }
@@ -212,10 +212,19 @@ pub struct HeaderResponse {
     pub relabel: Option<String>,
     /// Whether the Recording Info window was asked for.
     pub info: bool,
-    /// Whether a type's menu asked for the Channel Types window.
-    pub all_types: bool,
+    /// The windows a type's menu asked for.
+    pub windows: TypeWindows,
     /// Channels to mark bad (`true`) or good, which the viewer does so it can be undone.
     pub marks: Marks,
+}
+
+/// The windows a type's menu asks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypeWindows {
+    /// The Channel Types window.
+    pub all_types: bool,
+    /// The Filters window, at this type's cutoffs.
+    pub filter: Option<ChannelKind>,
 }
 
 /// Channels to mark bad (`true`) or good, if any.
@@ -1100,7 +1109,7 @@ fn visibility_hint(response: Response, shown: bool, name: &str) -> Response {
 ///
 /// A type's row has the type's swatch and menu, which set `types` (see [`type_swatch`] and
 /// [`type_menu`]).
-/// Returns whether one asked for the Channel Types window.
+/// Returns the windows one asked for.
 fn channel_list(
     ui: &mut Ui,
     (recording, platform): (u64, Platform),
@@ -1108,7 +1117,7 @@ fn channel_list(
     (view, marks): (&mut ViewState, &mut Marks),
     types: &mut TypeSettings,
     rule: f32,
-) -> bool {
+) -> TypeWindows {
     let rec = &document.recording;
     let streams = rec.streams();
     let grouped = streams
@@ -1120,7 +1129,7 @@ fn channel_list(
     let mut closed: Vec<Fold> = ui.data(|d| d.get_temp(closed_key)).unwrap_or_default();
     let items = list_items(document, view, grouped, &closed);
     let mut toggled = None;
-    let mut all_types = false;
+    let mut windows = TypeWindows::default();
     let shared = shared_units(document, view);
     let columns = Columns::of(ui, document, view, grouped, &shared);
     let row_height = ui.spacing().interact_size.y;
@@ -1288,7 +1297,10 @@ fn channel_list(
                             if folded {
                                 toggled = Some(fold);
                             }
-                            all_types |= asked;
+                            windows.all_types |= asked.all_types;
+                            if asked.filter.is_some() {
+                                windows.filter = asked.filter;
+                            }
                             continue;
                         }
                         Item::NotShown(s) => {
@@ -1481,7 +1493,7 @@ fn channel_list(
                     if let Some(bad) = choice.bad {
                         *marks = Some((vec![id], bad));
                     }
-                    all_types |= choice.all_types;
+                    windows.all_types |= choice.all_types;
                     if let Some(full) = full {
                         for response in cells {
                             response.on_hover_text(&full);
@@ -1539,7 +1551,7 @@ fn channel_list(
         }
         ui.data_mut(|d| d.insert_temp(closed_key, closed));
     }
-    all_types
+    windows
 }
 
 /// The selection bar below the channel list, while channels are selected: how many, then
@@ -1890,7 +1902,7 @@ fn kind_row(
     spec: KindRow,
     types: &mut TypeSettings,
     row: Response,
-) -> (bool, bool) {
+) -> (bool, TypeWindows) {
     let KindRow {
         group,
         unit,
@@ -2035,12 +2047,17 @@ fn kind_row(
     if choice.select {
         view.select_group(stream, &kind);
     }
-    (clicked, choice.all_types)
+    let asked = TypeWindows {
+        all_types: choice.all_types,
+        filter: choice.filter.then_some(kind),
+    };
+    (clicked, asked)
 }
 
 /// What a [`change_type_menu`](crate::ui::types::change_type_menu) for `ids` needs: their
 /// types (`kinds`, all of them or the one they share), the file's type where they share
-/// one, whether any type differs from the file's, and whether any is scaled on its own.
+/// one, whether any type differs from the file's, whether any is scaled on its own, how many
+/// are bad and whether a high-pass filter applies to them all.
 pub fn targets_of<'a>(
     view: &ViewState,
     ids: &[ChannelId],
@@ -2054,6 +2071,7 @@ pub fn targets_of<'a>(
         retyped: ids.iter().any(|&c| view.retyped(c)),
         scaled_alone: ids.iter().any(|&c| view.scaled_alone(c)),
         bad: ids.iter().filter(|&&c| view.is_bad(c)).count(),
+        high_passed: ids.iter().all(|&c| view.signal().high_passed(c)),
     }
 }
 

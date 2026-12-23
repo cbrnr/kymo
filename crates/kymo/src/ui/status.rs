@@ -2,10 +2,14 @@
 
 use std::collections::HashMap;
 
+use kymo_core::filter::Band;
 use kymo_core::service::BuildProgress;
 
 use super::axis::{Clock, decimals, format_time};
 use super::readout::{Reading, format_sensitivity, per_mm};
+#[cfg(doc)]
+use crate::filters::OFF;
+use crate::filters::cutoff_text;
 
 /// Significant digits of values under the pointer.
 const DIGITS: i32 = 4;
@@ -18,9 +22,49 @@ pub fn build_text(progress: &BuildProgress) -> Option<String> {
     if progress.complete {
         return None;
     }
-    // Floored, so 100% only shows when complete.
-    let percent = (progress.fraction() * 100.0).floor().clamp(0.0, 99.0);
-    Some(format!("Building overview {percent:.0}%"))
+    Some(format!("Building overview {:.0}%", percent(progress)))
+}
+
+/// The build of a filtered signal's overview, or `None` once it is complete.
+pub fn filtering_text(progress: &BuildProgress) -> Option<String> {
+    if let Some(error) = &progress.error {
+        return Some(format!("Filtering stopped: {error}"));
+    }
+    (!progress.complete).then(|| format!("Filtering {:.0}%", percent(progress)))
+}
+
+/// How much of a build is done, rounded down, so 100% only shows when it is complete.
+fn percent(progress: &BuildProgress) -> f64 {
+    (progress.fraction() * 100.0).floor().clamp(0.0, 99.0)
+}
+
+/// The cutoffs channels on screen are filtered with, for the status line: "EEG, EOG
+/// 0.5–40 Hz · EMG ≥ 10 Hz", without the types' names if every type on screen has the same.
+/// `types` are the types on screen with their cutoffs, [`OFF`] for those not filtered, which
+/// are left out.
+pub fn filters_text(types: &[(String, Band)]) -> String {
+    let mut groups: Vec<(Band, Vec<&str>)> = Vec::new();
+    for (name, band) in types {
+        match groups.iter_mut().find(|(b, _)| b == band) {
+            Some((_, names)) => names.push(name),
+            None => groups.push((*band, vec![name])),
+        }
+    }
+    let named = groups.len() > 1;
+    let parts = groups.iter().filter_map(|(band, names)| {
+        let cutoffs = match (band.high_pass(), band.low_pass()) {
+            (Some(high), Some(low)) => format!("{}–{} Hz", cutoff_text(high), cutoff_text(low)),
+            (Some(high), None) => format!("≥ {} Hz", cutoff_text(high)),
+            (None, Some(low)) => format!("≤ {} Hz", cutoff_text(low)),
+            (None, None) => return None,
+        };
+        Some(if named {
+            format!("{} {cutoffs}", names.join(", "))
+        } else {
+            cutoffs
+        })
+    });
+    parts.collect::<Vec<_>>().join(" · ")
 }
 
 /// `value` with [`DIGITS`] significant digits (whole numbers in full), and its unit.

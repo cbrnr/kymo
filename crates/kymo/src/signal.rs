@@ -1,6 +1,6 @@
 //! What the traces show of each channel: its signal as recorded, or filtered for display.
 //!
-//! [`Filters`] are what is set, a band per channel type. For a recording they give a
+//! [`TypeFilters`] are what is set, a band per channel type. For a recording they give a
 //! [`Signal`], in which some channels are filtered and the others are as recorded; tiles of
 //! both can lie in the same channel block, each drawn only for its own channels. A
 //! [`Picture`] is what the tile cache holds of a signal for a view. Where a filtered channel
@@ -8,7 +8,6 @@
 //! filtered.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use kymo_core::filter::{Band, Filtering};
@@ -16,48 +15,11 @@ use kymo_core::service::TileService;
 use kymo_core::tile::{Loading, Placed, Query, SignalVersion, TileCache, View, query};
 use kymo_core::{ChannelId, ChannelKind, Recording};
 
+use crate::filters::{OFF, TypeFilters};
 use crate::render::{Frame, Scene, faded};
 
 /// How opaque the recorded signal is drawn where the filtered one isn't there yet.
 pub const FADED: f64 = 0.35;
-
-/// The band each channel type is filtered with; types without one aren't filtered.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Filters {
-    bands: HashMap<ChannelKind, Band>,
-}
-
-impl Filters {
-    /// Filters channels of type `kind` with `band`, or not at all.
-    pub fn set(&mut self, kind: ChannelKind, band: Option<Band>) {
-        match band {
-            Some(band) => self.bands.insert(kind, band),
-            None => self.bands.remove(&kind),
-        };
-    }
-
-    pub fn band(&self, kind: &ChannelKind) -> Option<Band> {
-        self.bands.get(kind).copied()
-    }
-
-    /// The signal these give for the recording of `service`, whose channels have the types
-    /// `kind_of`. Channels that can't be filtered stay as recorded (see [`Filtering::new`]).
-    pub fn signal<'a>(
-        &self,
-        service: &TileService,
-        kind_of: impl Fn(ChannelId) -> &'a ChannelKind,
-    ) -> Signal {
-        if self.bands.is_empty() {
-            return Signal::default();
-        }
-        let filtering = Filtering::new(service.recording(), |c| self.band(kind_of(c)));
-        let version = service.filtered(filtering);
-        Signal {
-            version,
-            filtering: service.filtering(version),
-        }
-    }
-}
 
 /// The signal of every channel of a recording, as recorded by default.
 #[derive(Clone, Debug, Default)]
@@ -74,6 +36,25 @@ impl PartialEq for Signal {
 }
 
 impl Signal {
+    /// The signal of the recording of `service`, whose channels have the types `kind_of`,
+    /// with `filters` applied. Channels that can't be filtered stay as recorded (see
+    /// [`Filtering::new`]), as all do without `filters`.
+    pub fn of<'a>(
+        service: &TileService,
+        filters: Option<&TypeFilters>,
+        kind_of: impl Fn(ChannelId) -> &'a ChannelKind,
+    ) -> Signal {
+        let Some(filters) = filters else {
+            return Signal::default();
+        };
+        let band = |c| Some(filters.band(kind_of(c))).filter(|band| *band != OFF);
+        let version = service.filtered(Filtering::new(service.recording(), band));
+        Signal {
+            version,
+            filtering: service.filtering(version),
+        }
+    }
+
     /// The signal whose filtered channels have tiles of `version`, filtered as `filtering`.
     pub fn new(version: SignalVersion, filtering: Arc<Filtering>) -> Signal {
         Signal {

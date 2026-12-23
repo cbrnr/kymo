@@ -91,6 +91,12 @@ pub enum Action {
     /// Fixes amplitudes per millimeter on screen and time as a paper speed in mm/s, as on
     /// paper (a setting, off by default; see [`crate::view::ViewState::set_paper_scale`]).
     TogglePaperScale,
+    /// Shows the channels filtered with their types' cutoffs, or as recorded (off for a
+    /// recording just opened); opens the Filters window instead while no channel would be
+    /// filtered.
+    ToggleFilters,
+    /// Opens the Filters window: the cutoffs of the recording's channel types.
+    Filters,
     /// Stim events at every change to a non-zero code (see [`EventRule`]).
     StimEveryChange,
     /// Stim annotations only at changes from 0.
@@ -120,7 +126,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 61] = [
+    pub const ALL: [Action; 63] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -169,6 +175,8 @@ impl Action {
         Action::ToggleMinimap,
         Action::ToggleClockTime,
         Action::TogglePaperScale,
+        Action::ToggleFilters,
+        Action::Filters,
         Action::StimEveryChange,
         Action::StimFromZero,
         Action::StimIncreasing,
@@ -236,6 +244,8 @@ impl Action {
             Action::ToggleMinimap => "Show Minimap",
             Action::ToggleClockTime => "Show Clock Time",
             Action::TogglePaperScale => "Paper Scale",
+            Action::ToggleFilters => "Apply Filters",
+            Action::Filters => "Filters…",
             Action::StimEveryChange => "Every Change",
             Action::StimFromZero => "From Zero",
             Action::StimIncreasing => "Increasing",
@@ -263,6 +273,7 @@ impl Action {
                 | Action::ToggleMinimap
                 | Action::ToggleClockTime
                 | Action::TogglePaperScale
+                | Action::ToggleFilters
                 | Action::StimEveryChange
                 | Action::StimFromZero
                 | Action::StimIncreasing

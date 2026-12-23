@@ -43,6 +43,10 @@ pub const SENSITIVITIES: [f64; 6] = [1.0, 1.5, 2.0, 3.0, 5.0, 7.0];
 /// 15, 20, 30, 60 mm/s …), in millimeters per second.
 const SPEEDS: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
 
+/// The filter cutoffs that arrow keys step through: these times powers of ten (0.1, 0.2,
+/// 0.3, 0.5, 0.7, 1 Hz …), in Hz.
+const CUTOFFS: [f64; 5] = [1.0, 2.0, 3.0, 5.0, 7.0];
+
 /// Which value of a series [`snap_sensitivity`] and [`snap_speed`] take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Snap {
@@ -66,6 +70,12 @@ pub fn snap_sensitivity(value: f64, snap: Snap) -> f64 {
 /// `snap` picks for `value`; `value` itself if it isn't positive and finite.
 pub fn snap_speed(value: f64, snap: Snap) -> f64 {
     snap_to(&SPEEDS, value, snap)
+}
+
+/// The filter cutoff of the series arrow keys step through (0.1, 0.2, 0.3, 0.5, 0.7, 1 Hz …)
+/// `snap` picks for `value`; `value` itself if it isn't positive and finite.
+pub fn snap_cutoff(value: f64, snap: Snap) -> f64 {
+    snap_to(&CUTOFFS, value, snap)
 }
 
 /// The value of the series `mantissas` (in [1, 10), times powers of ten) `snap` picks for
@@ -1360,6 +1370,8 @@ impl ViewState {
             | Action::ToggleMinimap
             | Action::ToggleClockTime
             | Action::TogglePaperScale
+            | Action::ToggleFilters
+            | Action::Filters
             | Action::AutoScale
             | Action::StimEveryChange
             | Action::StimFromZero

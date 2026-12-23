@@ -14,6 +14,7 @@ mod axis;
 mod display;
 mod dotted;
 mod elastic;
+mod filter_controls;
 mod filters;
 mod fonts;
 mod frame;

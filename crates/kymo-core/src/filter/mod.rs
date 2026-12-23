@@ -41,6 +41,12 @@ pub enum BandError {
 }
 
 impl Band {
+    /// No cutoffs: everything passes.
+    pub const OPEN: Band = Band {
+        high_pass: None,
+        low_pass: None,
+    };
+
     /// The band above `high_pass` and below `low_pass`; `None` leaves that side open.
     pub fn new(high_pass: Option<f64>, low_pass: Option<f64>) -> Result<Band, BandError> {
         for cutoff in [high_pass, low_pass].into_iter().flatten() {

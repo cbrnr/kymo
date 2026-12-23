@@ -28,6 +28,9 @@ pub const CHANNEL_TYPES: &str = "Channel Types";
 /// What opens the window from a type's popup.
 pub const ALL_TYPES: &str = "All Types\u{2026}";
 
+/// What opens a type's row of the Filters window from its popup.
+pub const FILTER: &str = "Filter\u{2026}";
+
 /// What a type's Remove Offset checkbox is named, for screen readers.
 pub fn remove_offset_label(kind: &ChannelKind) -> String {
     format!("Remove Offset of {}", kind.name())
@@ -124,6 +127,8 @@ pub struct MenuChoice {
     pub bad: Option<bool>,
     /// The type's channels selected (a type's menu only).
     pub select: bool,
+    /// The type's cutoffs, in the Filters window (a type's menu only).
+    pub filter: bool,
 }
 
 /// A change of channels' types picked in a [`change_type_menu`].
@@ -147,6 +152,9 @@ pub struct Targets<'a> {
     pub scaled_alone: bool,
     /// How many are bad, for a channel menu's Mark as Bad and Mark as Good.
     pub bad: usize,
+    /// Whether a high-pass filter removes the offset of them all, for a type menu's Remove
+    /// Offset.
+    pub high_passed: bool,
 }
 
 /// What the Change Type To menu is called, and its items.
@@ -325,7 +333,8 @@ fn new_type(ui: &mut Ui) -> Option<ChannelKind> {
 /// A "⋯" button `height` high at the end of a type's row, named "Options for {label}" for
 /// screen readers: gray, or in the text color while `kind`'s Remove Offset or scaling
 /// differs from its start. A click opens a menu (no title, as it opens at the type's row):
-/// Remove Offset and Scale Each Channel as checkable items (neither for stim channels), Select (its
+/// Remove Offset (checked and grayed out while a high-pass filter removes it) and Scale Each
+/// Channel as checkable items and Filter… (none for stim channels), Select (its
 /// `channels` channels, in the channel list), Change Type To (see [`change_type_menu`]; its
 /// channels are `targets`), Reset, enabled while anything differs from the type's start (its
 /// color too; a custom type keeps its entry), and All Types…, which asks for the Channel
@@ -357,7 +366,10 @@ pub fn type_menu(
         contained(ui, |ui| {
             if !kind.is_stim() {
                 let (remove_offset, own_scale) = (types.remove_offset(kind), types.own_scale(kind));
-                let item = check_item(ui, true, remove_offset, false, REMOVE_OFFSET, None);
+                let filtered = targets.high_passed;
+                let on = remove_offset || filtered;
+                let item = check_item(ui, !filtered, on, false, REMOVE_OFFSET, None)
+                    .on_disabled_hover_text(HIGH_PASSED_TIP);
                 label_for(ui, &item, remove_offset_label(kind));
                 if item.clicked() {
                     types.set_remove_offset(kind, !remove_offset);
@@ -366,6 +378,9 @@ pub fn type_menu(
                 label_for(ui, &item, own_scale_label(kind));
                 if item.clicked() {
                     types.set_own_scale(kind, !own_scale);
+                }
+                if ui.button(FILTER).clicked() {
+                    choice.filter = true;
                 }
                 ui.separator();
             }
@@ -546,7 +561,7 @@ fn parse_sensitivity(text: &str) -> Option<f64> {
 const CUSTOM: &str = "Custom";
 
 /// Names a widget for screen readers (and tests), whatever its text says.
-fn label_for(ui: &Ui, response: &egui::Response, label: String) {
+pub(super) fn label_for(ui: &Ui, response: &egui::Response, label: String) {
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(label));
 }
@@ -596,13 +611,14 @@ pub fn matches(kind: &ChannelKind, filter: &str) -> bool {
 /// another type something was set for (which removes it from the list unless the recording
 /// has it). The recording's types come first, in the sidebar's order, then the custom ones,
 /// then the others folded under Other Types, alphabetically. The rows scroll beyond most
-/// of the screen, under the headers. Returns whether a setting changed; the caller applies
-/// it at once.
+/// of the screen, under the headers. Remove Offset is checked and grayed out for the types
+/// `high_passed`, whose offset a high-pass filter removes. Returns whether a setting
+/// changed; the caller applies it at once.
 pub fn channel_types_window(
     ctx: &egui::Context,
     open: &mut bool,
     types: &mut TypeSettings,
-    recording: &[ChannelKind],
+    (recording, high_passed): (&[ChannelKind], &[ChannelKind]),
     filter: &mut String,
 ) -> bool {
     let before = types.clone();
@@ -688,6 +704,7 @@ pub fn channel_types_window(
             // rings counting (egui adds the spacing after an item as it is allocated).
             ui.spacing_mut().item_spacing.y = (spacing - RING_ROOM).max(0.0);
             header_row(ui, &columns);
+            let size = Vec2::new(columns.total(), columns.row);
             // At its full height from the first frame when it scrolls, rather than growing
             // into it over several, so the window opens centered.
             egui::ScrollArea::vertical()
@@ -699,13 +716,13 @@ pub fn channel_types_window(
                     ui.spacing_mut().item_spacing.y = spacing;
                     let mut index = 0;
                     for &kind in &top {
-                        table_row(ui, &columns, index, |ui| {
-                            type_row(ui, kind, types, &columns)
+                        table_row(ui, size, index, |ui| {
+                            type_row(ui, kind, types, high_passed.contains(kind), &columns)
                         });
                         index += 1;
                     }
                     if folds {
-                        table_row(ui, &columns, index, |ui| {
+                        table_row(ui, size, index, |ui| {
                             if fold_row(ui, unfolded, columns.row) && !filtering {
                                 ui.data_mut(|d| d.insert_temp(fold_id, !unfolded));
                             }
@@ -714,8 +731,8 @@ pub fn channel_types_window(
                     }
                     if unfolded {
                         for &kind in &others {
-                            table_row(ui, &columns, index, |ui| {
-                                type_row(ui, kind, types, &columns);
+                            table_row(ui, size, index, |ui| {
+                                type_row(ui, kind, types, high_passed.contains(kind), &columns);
                             });
                             index += 1;
                         }
@@ -727,7 +744,7 @@ pub fn channel_types_window(
 
 /// Room above the first row and below the last, inside the scroll area, which clips there:
 /// the focus ring of a control in them reaches that far outside it.
-const RING_ROOM: f32 = focus::RING_WIDTH;
+pub(super) const RING_ROOM: f32 = focus::RING_WIDTH;
 
 /// Where the window keeps which types it lists first while it is open.
 fn first_types_id() -> egui::Id {
@@ -748,6 +765,9 @@ fn first_types(listed: &[ChannelKind], recording: &[ChannelKind]) -> Vec<String>
         .collect()
 }
 
+/// Why Remove Offset is grayed out.
+const HIGH_PASSED_TIP: &str = "The high-pass filter removes the offset.";
+
 /// What the column headers explain when pointed at.
 const REMOVE_OFFSET_TIP: &str = "Centers traces on their mean over the window and reads values \
      from it. Without it the mean is over the whole recording.";
@@ -757,7 +777,7 @@ const PAPER_SCALE_TIP: &str = "The sensitivity with Paper Scale on. \
 const TYPE_TIP: &str = "Click a color to change it.";
 
 /// Space between the window's columns.
-const GAP: f32 = 12.0;
+pub(super) const GAP: f32 = 12.0;
 
 /// The widths of the window's columns, fitting every type listed, so they stay put as the
 /// filter changes what shows, and its rows' height, as the sidebar's.
@@ -811,13 +831,13 @@ impl Columns {
 /// What the Other Types row's chevron and the gap after it take, as the sidebar's.
 const CHEVRON_ROOM: f32 = 10.0 + LIST_GAP;
 
-/// A row of the window: the table's width and a row high, striped as the sidebar's rows
-/// are (every other one, from the second, by `index`), laid out left to right with the
+/// A row of a window's table, `size` large (the table's width and a row high), striped as
+/// the sidebar's rows are (every other one, from the second, by `index`), laid out left to right with the
 /// columns' gaps. On whole pixels, as egui draws its controls, so that they are centered
 /// in the row at any scale.
-fn table_row(ui: &mut Ui, columns: &Columns, index: usize, add: impl FnOnce(&mut Ui)) {
+pub(super) fn table_row(ui: &mut Ui, size: Vec2, index: usize, add: impl FnOnce(&mut Ui)) {
     use egui::emath::GuiRounding;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(columns.total(), columns.row), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let rect = rect.round_to_pixels(ui.pixels_per_point());
     if index % 2 == 1 {
         stripe(ui, rect);
@@ -832,7 +852,12 @@ fn table_row(ui: &mut Ui, columns: &Columns, index: usize, add: impl FnOnce(&mut
 }
 
 /// A cell `width` wide and `height` high, its contents aligned so.
-fn fixed(ui: &mut Ui, (width, height): (f32, f32), align: Align, add: impl FnOnce(&mut Ui)) {
+pub(super) fn fixed(
+    ui: &mut Ui,
+    (width, height): (f32, f32),
+    align: Align,
+    add: impl FnOnce(&mut Ui),
+) {
     // A row's main alignment only applies when it justifies: centered as a column across
     // the cell, at its end from right to left.
     let layout = match align {
@@ -886,7 +911,13 @@ fn fold_row(ui: &mut Ui, open: bool, height: f32) -> bool {
 }
 
 /// One type's row in the window.
-fn type_row(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, columns: &Columns) {
+fn type_row(
+    ui: &mut Ui,
+    kind: &ChannelKind,
+    types: &mut TypeSettings,
+    high_passed: bool,
+    columns: &Columns,
+) {
     let name = kind.name();
     fixed(ui, (columns.name, columns.row), Align::Min, |ui| {
         ui.spacing_mut().item_spacing.x = LIST_GAP;
@@ -908,24 +939,32 @@ fn type_row(ui: &mut Ui, kind: &ChannelKind, types: &mut TypeSettings, columns: 
         ui.add_space(columns.remove_offset + columns.own_scale + columns.paper + 2.0 * GAP);
     } else {
         // Each checkbox centered under its header.
-        let mut remove_offset = types.remove_offset(kind);
+        let set = types.remove_offset(kind);
+        let mut remove_offset = set || high_passed;
         let mut own_scale = types.own_scale(kind);
-        for (flag, width, label) in [
+        for (flag, enabled, width, label) in [
             (
                 &mut remove_offset,
+                !high_passed,
                 columns.remove_offset,
                 remove_offset_label(kind),
             ),
-            (&mut own_scale, columns.own_scale, own_scale_label(kind)),
+            (
+                &mut own_scale,
+                true,
+                columns.own_scale,
+                own_scale_label(kind),
+            ),
         ] {
             fixed(ui, (width, columns.row), Align::Center, |ui| {
                 let response = focus::control(ui, Ring::Checkbox, |ui| {
-                    ui.add(Checkbox::without_text(flag))
-                });
+                    ui.add_enabled(enabled, Checkbox::without_text(flag))
+                })
+                .on_disabled_hover_text(HIGH_PASSED_TIP);
                 label_for(ui, &response, label);
             });
         }
-        if remove_offset != types.remove_offset(kind) {
+        if !high_passed && remove_offset != set {
             types.set_remove_offset(kind, remove_offset);
         }
         if own_scale != types.own_scale(kind) {

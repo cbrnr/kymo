@@ -12,6 +12,7 @@ use eframe::egui::{
     MouseWheelSource, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, TextFormat, TextStyle,
     TouchPhase, Ui, pos2, text::LayoutJob, vec2,
 };
+use kymo_core::filter::Band;
 use kymo_core::pyramid;
 use kymo_core::service::TileService;
 use kymo_core::stim::EventOptions;
@@ -25,6 +26,7 @@ use crate::annotations::{AnnotationColor, AnnotationColors};
 use crate::display::{Density, Source};
 use crate::document::{Document, Summary, format_duration};
 use crate::elastic::Elastic;
+use crate::filters::{self, TypeFilters};
 use crate::history::{self, Change, History, Mark};
 use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
@@ -34,7 +36,7 @@ use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
 use crate::scale_bar::{ScaleBar, reading_unit, scale_bars};
 use crate::settings::{Settings, TraceWidth};
-use crate::signal::{Filters, Picture, Signal};
+use crate::signal::{Picture, Signal};
 use crate::stim_annotations::{StimAnnotations, Update};
 use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
@@ -42,8 +44,8 @@ use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::dotted::{self, Dots};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
-    AnnotationPanel, DescriptionField, HeaderSource, description_field_id, header_panel, retype,
-    targets_of, within_width,
+    AnnotationPanel, DescriptionField, HeaderSource, TypeWindows, description_field_id,
+    header_panel, retype, targets_of, within_width,
 };
 use crate::ui::minimap::{self, Minimap};
 use crate::ui::palette::{annotation_color, bad_color, type_color};
@@ -126,6 +128,9 @@ pub struct StatusLine {
     pub widest_range: String,
     /// The paper scale (see [`status::paper_text`]); empty without one.
     pub paper: String,
+    /// The cutoffs of the types on screen (see [`status::filters_text`]); empty while the
+    /// traces are as recorded.
+    pub filters: String,
 }
 
 /// What a row's values come from: its baseline, amplitude and label room (as bits) and
@@ -150,6 +155,8 @@ pub struct Shown {
     pub action: Option<Action>,
     /// Whether a type's popup asked for the Channel Types window.
     pub channel_types: bool,
+    /// The type whose popup asked for its cutoffs in the Filters window.
+    pub filter: Option<ChannelKind>,
     /// Whether the status line's paper scale asked for the Calibrate Screen window.
     pub calibrate: bool,
     /// The type settings, if a type's popup changed them (they apply to the viewer at
@@ -192,7 +199,7 @@ pub struct Viewer {
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
     /// them at, and since when its overview has been waiting to be asked for.
-    filters: Filters,
+    filters: Option<TypeFilters>,
     filters_at: Option<u64>,
     overview_from: Option<f64>,
     /// The signal drawn: the view's, or the one before while the view's isn't there yet.
@@ -341,7 +348,7 @@ impl Viewer {
             motion: RowMotion::new(),
             animations: true,
             missing: 0,
-            filters: Filters::default(),
+            filters: None,
             filters_at: None,
             overview_from: None,
             signal: Signal::default(),
@@ -754,13 +761,41 @@ impl Viewer {
         self.types = types;
     }
 
-    /// Filters channels by `filters` from the next frame on. What was drawn stays until the
+    /// Filters channels by their types' cutoffs in `filters` from the next frame on, or shows
+    /// them as recorded without. What was drawn stays until the
     /// new signal can be drawn whole, but for [`SWITCH_WAIT`] at most.
-    pub fn set_filters(&mut self, filters: Filters) {
+    pub fn set_filters(&mut self, filters: Option<TypeFilters>) {
         if self.filters != filters {
             self.filters = filters;
             self.filters_at = None;
         }
+    }
+
+    /// Whether `filters` would filter any channel.
+    pub fn filtered_by(&self, filters: &TypeFilters) -> bool {
+        let rec = &self.document.recording;
+        let mut channels = self.view.order().iter();
+        channels.any(|&c| {
+            let band = filters.band(self.view.kind_of(c));
+            filters::applied(rec, c, band).is_some()
+        })
+    }
+
+    /// The types whose offset a high-pass filter removes in all their channels, whatever
+    /// their Remove Offset says.
+    pub fn high_passed_types(&self) -> Vec<ChannelKind> {
+        let signal = self.view.signal();
+        if !signal.is_filtered() {
+            return Vec::new();
+        }
+        let mut kinds = self.view.kinds();
+        for &c in self.view.order() {
+            if !signal.high_passed(c) {
+                let kind = self.view.kind_of(c);
+                kinds.retain(|k| k != kind);
+            }
+        }
+        kinds
     }
 
     /// The signal the last frame drew.
@@ -838,7 +873,8 @@ impl Viewer {
         let mut signal = self.view.signal().clone();
         if self.filters_at != Some(revision) {
             self.filters_at = Some(revision);
-            signal = self.filters.signal(service, |c| self.view.kind_of(c));
+            let filters = self.filters.as_ref();
+            signal = Signal::of(service, filters, |c| self.view.kind_of(c));
             if signal != *self.view.signal() {
                 service.build_overview(None);
                 self.overview_from = Some(now + OVERVIEW_WAIT);
@@ -1155,7 +1191,7 @@ impl Viewer {
         }
         let mut relabel = None;
         let mut info = false;
-        let mut channel_types = false;
+        let mut windows = TypeWindows::default();
         let mut marks = None;
         let types_before = self.types.clone();
         // Dragging the sidebar's edge past its narrowest, close to the window's edge, hides
@@ -1215,7 +1251,7 @@ impl Viewer {
             });
             relabel = header.relabel;
             info = header.info;
-            channel_types = header.all_types;
+            windows = header.windows;
             marks = header.marks;
         });
         if let Some((channels, bad)) = marks {
@@ -1232,12 +1268,12 @@ impl Viewer {
         if let Some(bar) = &mut top_bar {
             (bar.draw)(ui, 1.0 - shown);
         }
-        let (go_to, calibrate) = self.status_line_panel(ui, keymap, content);
+        let (asked, calibrate) = self.status_line_panel(ui, keymap, content);
         let minimap = egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(content))
             .show(ui, |ui| self.trace_region(ui, gpu, keymap))
             .inner;
-        channel_types |= std::mem::take(&mut self.menu_all_types);
+        windows.all_types |= std::mem::take(&mut self.menu_all_types);
         self.sync_draft(ui.ctx());
 
         // The status line was laid out before the traces moved; show the new texts in the
@@ -1249,8 +1285,8 @@ impl Viewer {
         }
         let action = if hide {
             Some(Action::ToggleSidebar)
-        } else if go_to {
-            Some(Action::GoToTime)
+        } else if asked.is_some() {
+            asked
         } else if info {
             Some(Action::RecordingInfo)
         } else if minimap.hide {
@@ -1264,7 +1300,8 @@ impl Viewer {
         });
         Shown {
             action,
-            channel_types,
+            channel_types: windows.all_types,
+            filter: windows.filter,
             calibrate,
             types,
             minimap_height: minimap.height,
@@ -1273,26 +1310,46 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
-    /// hidden; whether its range was clicked, for Go to Time, and whether its paper scale
-    /// was, for Calibrate Screen.
+    /// hidden; the action of a click on its range (Go to Time) or its cutoffs (Filters), and
+    /// whether its paper scale was clicked, for Calibrate Screen.
     ///
-    /// The range is always whole. The paper scale gets at most half of the rest, so it
-    /// doesn't change as the texts on the left do; those get what then remains. What is
+    /// The range is always whole. The paper scale gets at most half of the rest and the
+    /// cutoffs half of what it leaves, so they don't change as the texts on the left do;
+    /// those get what then remains. What is
     /// too long is shortened, and hovering it shows it in full.
-    fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> (bool, bool) {
-        let mut go_to = false;
+    fn status_line_panel(
+        &self,
+        ui: &mut Ui,
+        keymap: &Keymap,
+        fill: Color32,
+    ) -> (Option<Action>, bool) {
+        let mut asked = None;
         let mut calibrate = false;
         if !self.show_status_bar {
-            return (go_to, calibrate);
+            return (asked, calibrate);
         }
         let panel =
             egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
         panel.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    go_to = self.range_button(ui, keymap).clicked();
+                    if self.range_button(ui, keymap).clicked() {
+                        asked = Some(Action::GoToTime);
+                    }
                     if !self.status.paper.is_empty() {
-                        calibrate = self.paper_button(ui, ui.available_width() / 2.0).clicked();
+                        let text = self.status.paper.as_str();
+                        let hint = self.paper_hint();
+                        calibrate = scale_button(ui, text, &hint).clicked();
+                    }
+                    if !self.status.filters.is_empty() {
+                        let hint = format!(
+                            "{}{}",
+                            Action::Filters.label(),
+                            shortcut_hint(Action::Filters, keymap)
+                        );
+                        if scale_button(ui, &self.status.filters, &hint).clicked() {
+                            asked = Some(Action::Filters);
+                        }
                     }
                     if !self.status.right.is_empty() {
                         ui.scope(|ui| {
@@ -1314,26 +1371,7 @@ impl Viewer {
                 });
             });
         });
-        (go_to, calibrate)
-    }
-
-    /// The paper scale in the status line, at most `width` points wide: shortened in the
-    /// middle, so the speed at its end and whether it is calibrated stay.
-    fn paper_button(&self, ui: &mut Ui, width: f32) -> egui::Response {
-        let paper = self.status.paper.as_str();
-        let font = TextStyle::Button.resolve(ui.style());
-        let room = width - 2.0 * ui.spacing().button_padding.x;
-        let hint = self.paper_hint();
-        let Some(short) = elide_middle(ui.ctx(), paper, &font, room) else {
-            return ui
-                .add(crate::ui::text_button(paper, None))
-                .on_hover_text(hint);
-        };
-        let response = ui.add(crate::ui::text_button(short, None));
-        // Screen readers read all of it.
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), paper));
-        response.on_hover_text(format!("{paper}\n{hint}"))
+        (asked, calibrate)
     }
 
     /// What the paper scale's millimeters rest on, for its tooltip, which opens Calibrate
@@ -1366,9 +1404,7 @@ impl Viewer {
             .size()
             .x;
         let width = widest + 2.0 * ui.spacing().button_padding.x;
-        let shortcut = Keymap::chord(Action::GoToTime)
-            .map(|c| format!(" ({})", c.display(keymap.platform())))
-            .unwrap_or_default();
+        let shortcut = shortcut_hint(Action::GoToTime, keymap);
         let span = format_duration(self.view.span());
         let text = self
             .status
@@ -1485,7 +1521,16 @@ impl Viewer {
             .collect::<Vec<_>>()
             .join(" · ");
         // The overview's build while it runs, or why it stopped; nothing once it is done.
-        let right = status::build_text(&service.progress()).unwrap_or_default();
+        // The filtered signal's overview is built after it.
+        let filtering = || {
+            let signal = self.view.signal();
+            let overview = service.overview().filter(|_| signal.is_filtered())?;
+            (overview.version == signal.version())
+                .then(|| status::filtering_text(&overview.progress))?
+        };
+        let right = status::build_text(&service.progress())
+            .or_else(filtering)
+            .unwrap_or_default();
         let time = self.view.time();
         // From the span the view is heading to, so the range's width (and with it the
         // paper scale's place) doesn't change partway through a zoom.
@@ -1499,7 +1544,26 @@ impl Viewer {
             range: status::range_text(time.start, time.end, decimals, clock),
             widest_range: status::range_text(end, end, decimals, clock),
             paper: self.paper_text(),
+            filters: self.filters_text(),
         }
+    }
+
+    /// The cutoffs of the types on screen, but stim, in the order of their first rows, as
+    /// the traces show them; empty while none is filtered.
+    fn filters_text(&self) -> String {
+        if !self.signal.is_filtered() {
+            return String::new();
+        }
+        let mut types: Vec<(String, Band)> = Vec::new();
+        for &c in self.view.visible_channels() {
+            let kind = self.view.kind_of(c);
+            let band = self.signal.band(c).unwrap_or(filters::OFF);
+            let seen = |(name, b): &(String, Band)| name == kind.name() && *b == band;
+            if !kind.is_stim() && !types.iter().any(seen) {
+                types.push((kind.name().to_owned(), band));
+            }
+        }
+        status::filters_text(&types)
     }
 
     /// The paper scale of the types on screen (those that share one, but stim), in the
@@ -1600,6 +1664,31 @@ impl Drop for Viewer {
                 .spawn(move || drop(service));
         }
     }
+}
+
+/// A button in the status line with the paper scale or the cutoffs, `text`, and `hint` as
+/// its tooltip: at most half of the room left wide, shortened in the middle, so that both
+/// ends stay.
+fn scale_button(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
+    let width = ui.available_width() / 2.0;
+    let font = TextStyle::Button.resolve(ui.style());
+    let room = width - 2.0 * ui.spacing().button_padding.x;
+    let Some(short) = elide_middle(ui.ctx(), text, &font, room) else {
+        return ui
+            .add(crate::ui::text_button(text, None))
+            .on_hover_text(hint);
+    };
+    let response = ui.add(crate::ui::text_button(short, None));
+    // Screen readers read all of it.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
+    response.on_hover_text(format!("{text}\n{hint}"))
+}
+
+/// `action`'s shortcut for a tooltip, after a space and in parentheses; empty without one.
+fn shortcut_hint(action: Action, keymap: &Keymap) -> String {
+    Keymap::chord(action)
+        .map(|c| format!(" ({})", c.display(keymap.platform())))
+        .unwrap_or_default()
 }
 
 /// Shows `panel` (made with `id_salt`) if `open`, sliding it in and out as rows move

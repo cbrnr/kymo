@@ -12,6 +12,7 @@ pub mod disk_cache;
 pub mod display;
 pub mod document;
 pub mod elastic;
+pub mod filters;
 pub mod history;
 pub mod keymap;
 pub mod measure;
