@@ -1127,6 +1127,10 @@ impl Viewer {
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
     /// hidden; whether its range was clicked, for Go to Time, and whether its paper scale
     /// was, for Calibrate Screen.
+    ///
+    /// The range is always whole. The paper scale gets at most half of the rest, so it
+    /// doesn't change as the texts on the left do; those get what then remains. What is
+    /// too long is shortened, and hovering it shows it in full.
     fn status_line_panel(&self, ui: &mut Ui, keymap: &Keymap, fill: Color32) -> (bool, bool) {
         let mut go_to = false;
         let mut calibrate = false;
@@ -1137,26 +1141,51 @@ impl Viewer {
             egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(fill));
         panel.show(ui, |ui| {
             ui.horizontal(|ui| {
-                if let Some(color) = self.status.swatch {
-                    let side = ui.text_style_height(&TextStyle::Body) * 0.7;
-                    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 2.0, annotation_color(color, ui.visuals()));
-                }
-                ui.label(&self.status.left);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     go_to = self.range_button(ui, keymap).clicked();
                     if !self.status.paper.is_empty() {
-                        calibrate = ui
-                            .add(crate::ui::text_button(self.status.paper.as_str(), None))
-                            .on_hover_text(self.paper_hint())
-                            .clicked();
+                        calibrate = self.paper_button(ui, ui.available_width() / 2.0).clicked();
                     }
-                    ui.label(&self.status.right);
+                    if !self.status.right.is_empty() {
+                        ui.scope(|ui| {
+                            // An error may be long.
+                            ui.set_max_width(ui.available_width() / 2.0);
+                            ui.add(egui::Label::new(&self.status.right).truncate());
+                        });
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                        if let Some(color) = self.status.swatch {
+                            let side = ui.text_style_height(&TextStyle::Body) * 0.7;
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                            let color = annotation_color(color, ui.visuals());
+                            ui.painter().rect_filled(rect, 2.0, color);
+                        }
+                        ui.add(egui::Label::new(&self.status.left).truncate());
+                    });
                 });
             });
         });
         (go_to, calibrate)
+    }
+
+    /// The paper scale in the status line, at most `width` points wide: shortened in the
+    /// middle, so the speed at its end and whether it is calibrated stay.
+    fn paper_button(&self, ui: &mut Ui, width: f32) -> egui::Response {
+        let paper = self.status.paper.as_str();
+        let font = TextStyle::Button.resolve(ui.style());
+        let room = width - 2.0 * ui.spacing().button_padding.x;
+        let hint = self.paper_hint();
+        let Some(short) = elide_middle(ui.ctx(), paper, &font, room) else {
+            return ui
+                .add(crate::ui::text_button(paper, None))
+                .on_hover_text(hint);
+        };
+        let response = ui.add(crate::ui::text_button(short, None));
+        // Screen readers read all of it.
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), paper));
+        response.on_hover_text(format!("{paper}\n{hint}"))
     }
 
     /// What the paper scale's millimeters rest on, for its tooltip, which opens Calibrate

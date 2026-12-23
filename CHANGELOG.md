@@ -5,6 +5,7 @@
 - Show a warning instead of events for trigger (stim) channels that change too often to hold event codes ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Shorten long texts in the status line instead of drawing them over each other ([#104](https://github.com/cbrnr/kymo/pull/104) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep the previously saved annotations or channels file if saving over it fails ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep Kymo from crashing when the disk is full ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
 - Open recordings when the disk cache can't be written, keeping their overviews in memory ([#101](https://github.com/cbrnr/kymo/pull/101) by [Clemens Brunner](https://github.com/cbrnr)).
