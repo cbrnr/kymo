@@ -41,9 +41,6 @@ const DISK_CACHE_KEY: &str = "kymo.disk_cache_mb";
 const DEFAULT_WINDOW_KEY: &str = "kymo.default_window_s";
 const DEFAULT_CHANNELS_KEY: &str = "kymo.default_channels";
 const PAPER_SPEED_KEY: &str = "kymo.paper_speed_mm_s";
-/// Where the Anti-Aliasing setting was kept, before traces were always anti-aliased; removed
-/// on save.
-const OLD_ANTIALIAS_KEY: &str = "kymo.antialias";
 const TRACE_WIDTH_KEY: &str = "kymo.trace_width";
 const SCALE_BARS_KEY: &str = "kymo.scale_bars";
 const MINIMAP_KEY: &str = "kymo.minimap";
@@ -53,16 +50,7 @@ const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
 const CLOCK_TIME_KEY: &str = "kymo.clock_time";
 const PAPER_SCALE_KEY: &str = "kymo.paper_scale";
-/// Where the global Remove DC switch was kept, before each type alone decided; removed on
-/// save.
-const OLD_REMOVE_DC_KEY: &str = "kymo.remove_dc";
-/// Where the Automatic on Opening setting was kept, before every recording opened with Auto
-/// Scale; removed on save.
-const OLD_AUTO_SCALE_KEY: &str = "kymo.auto_scale_on_open";
 const THEME_KEY: &str = "kymo.theme";
-/// Where the System Font setting was kept, before Kymo always used the system's font where
-/// it has one; removed on save.
-const OLD_SYSTEM_FONT_KEY: &str = "kymo.system_font";
 const ANIMATIONS_KEY: &str = "kymo.animations";
 const ANNOTATION_COLORS_KEY: &str = "kymo.annotation_colors";
 const CALIBRATIONS_KEY: &str = "kymo.monitor_widths_mm";
@@ -71,19 +59,6 @@ const CHANNEL_TYPES_KEY: &str = "kymo.channel_types";
 /// apart from [`CHANNEL_TYPES_KEY`], whose lines earlier versions read.
 const SENSITIVITIES_KEY: &str = "kymo.channel_type_sensitivities";
 const CHECK_UPDATES_KEY: &str = "kymo.check_updates";
-
-/// The types kymo had before types were names, by MNE's names, whose settings were kept
-/// under a key each: `kymo.color.eeg`, `kymo.remove_drift.eeg`, `kymo.own_scale.ref_meg`.
-const OLD_TYPES: [&str; 14] = [
-    "eeg", "eog", "ecg", "emg", "stim", "misc", "mag", "grad", "ref_meg", "seeg", "ecog", "dbs",
-    "resp", "bio",
-];
-
-/// The keys an old type's color, Remove Drift and scaling each channel on its own were kept
-/// under.
-fn old_type_keys(name: &str) -> [String; 3] {
-    ["color", "remove_dc", "own_scale"].map(|setting| format!("kymo.{setting}.{name}"))
-}
 
 /// Light or dark: the system's choice, or one of them whatever the system uses. On
 /// Windows, the system's choice is the default app mode (not the default Windows mode,
@@ -312,10 +287,9 @@ impl Settings {
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.paper_scale),
             types: {
-                let mut types = match get(CHANNEL_TYPES_KEY) {
-                    Some(text) => parse_types(&text),
-                    None => old_types(&get),
-                };
+                let mut types = get(CHANNEL_TYPES_KEY)
+                    .map(|text| parse_types(&text))
+                    .unwrap_or_default();
                 if let Some(text) = get(SENSITIVITIES_KEY) {
                     parse_sensitivities(&text, &mut types);
                 }
@@ -342,7 +316,6 @@ impl Settings {
         storage.set_string(DEFAULT_WINDOW_KEY, self.default_window_s.to_string());
         storage.set_string(PAPER_SPEED_KEY, self.paper_speed.to_string());
         storage.set_string(DEFAULT_CHANNELS_KEY, self.default_channels.to_string());
-        storage.remove_string(OLD_ANTIALIAS_KEY);
         storage.set_string(TRACE_WIDTH_KEY, self.trace_width.key().to_owned());
         storage.set_string(STATUS_BAR_KEY, self.status_bar.to_string());
         storage.set_string(MENU_BAR_KEY, self.menu_bar.to_string());
@@ -352,17 +325,9 @@ impl Settings {
         storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
         storage.set_string(CLOCK_TIME_KEY, self.clock_time.to_string());
         storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
-        storage.remove_string(OLD_REMOVE_DC_KEY);
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
         storage.set_string(SENSITIVITIES_KEY, format_sensitivities(&self.types));
-        for name in OLD_TYPES {
-            for key in old_type_keys(name) {
-                storage.remove_string(&key);
-            }
-        }
-        storage.remove_string(OLD_AUTO_SCALE_KEY);
         storage.set_string(THEME_KEY, self.theme.key().to_owned());
-        storage.remove_string(OLD_SYSTEM_FONT_KEY);
         storage.set_string(ANIMATIONS_KEY, self.animations.to_string());
         storage.set_string(CHECK_UPDATES_KEY, self.check_updates.to_string());
     }
@@ -532,26 +497,6 @@ fn parse_sensitivities(text: &str, types: &mut TypeSettings) {
             types.set_sensitivity(&ChannelKind::named(&name), Some(value));
         }
     }
-}
-
-/// The settings per channel type as kept before types were names, a key per setting and
-/// type ([`old_type_keys`]).
-fn old_types(get: &dyn Fn(&str) -> Option<String>) -> TypeSettings {
-    let mut types = TypeSettings::default();
-    for name in OLD_TYPES {
-        let kind = ChannelKind::named(name);
-        let [color, remove_drift, own_scale] = old_type_keys(name).map(|key| get(&key));
-        if let Some([r, g, b]) = color.as_deref().and_then(parse_rgb) {
-            types.set_color(&kind, Some(Color32::from_rgb(r, g, b)));
-        }
-        if let Some(on) = remove_drift.and_then(|v| v.trim().parse().ok()) {
-            types.set_remove_drift(&kind, on);
-        }
-        if let Some(on) = own_scale.and_then(|v| v.trim().parse().ok()) {
-            types.set_own_scale(&kind, on);
-        }
-    }
-    types
 }
 
 /// The colors picked for annotation descriptions, kept in `storage`; empty without one.

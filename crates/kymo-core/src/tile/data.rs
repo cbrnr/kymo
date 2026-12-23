@@ -141,6 +141,30 @@ impl Tile {
         &self.data
     }
 
+    /// The low and high end of item `item` of channel row `row` in native units: a bucket's
+    /// minimum and maximum, or a sample twice at level 0. Meaningless outside
+    /// [`valid`](Self::valid), and NaN where the data is.
+    ///
+    /// # Panics
+    /// If the tile has no such item.
+    pub fn extremes(&self, row: usize, item: usize) -> (f64, f64) {
+        assert!(row < self.channels() && item < self.len());
+        let at = |index: usize| -> f64 {
+            match &self.data {
+                TileData::I16(d) => f64::from(d[index]),
+                TileData::I32(d) => f64::from(d[index]),
+                TileData::F32(d) => f64::from(d[index]),
+            }
+        };
+        let index = row * self.len() + item;
+        if self.key.level == super::Level::RAW {
+            let value = at(index);
+            (value, value)
+        } else {
+            (at(2 * index), at(2 * index + 1))
+        }
+    }
+
     /// Where the tile has data, relative to its first sample or bucket: the present samples
     /// (level 0), or the buckets holding at least one present sample (levels ≥ 1). Sorted,
     /// disjoint and non-touching; empty if the tile lies entirely in a gap. Values outside
