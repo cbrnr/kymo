@@ -10,10 +10,10 @@ It will also ship in a Python wheel as an MNE-Python browser backend and launch 
 
 The crates:
 
-1. `crates/kymo-core`: recording model, EDF/BDF, BrainVision, EEGLAB, GDF, FIFF, XDF and BVRF readers, annotation and `channels.tsv` files, index, pyramid with DC sums, tile cache, fixed-grid query.
+1. `crates/kymo-core`: recording model, EDF/BDF, BrainVision, EEGLAB, GDF, FIFF, XDF and BVRF readers, annotation and `channels.tsv` files, index, pyramid with DC sums, tile cache, fixed-grid query, display filters.
 2. `crates/kymo`: egui + wgpu binary on top of `kymo-core`.
 
-Not built yet: other file formats, display filters, re-referencing, Python packaging. SSP and bipolar montages are out of scope.
+Not built yet: other file formats, re-referencing, notch filters, Python packaging. SSP and bipolar montages are out of scope.
 Don't build anything that assumes EDF's record layout or a single sampling rate above the reader interface.
 
 ## Layout
@@ -31,12 +31,12 @@ CHANGELOG.md         release notes in MNELAB's format; user-visible changes add 
 ## Non-negotiables
 
 - Never load a whole recording into memory. Source files are memory-mapped read-only and never modified.
-- Memory depends on the screen, not the file; the one exception: with Disk Cache off (nothing is written to disk) or a cache directory that can't be written (the user is told), pyramids (about 10% of a recording) are kept in memory.
+- Memory depends on the screen, not the file; the one exception: with Disk Cache off (nothing is written to disk) or a cache directory that can't be written (the user is told), pyramids (about 10% of a recording, and with filters on also the filtered signal's, one at a time) are kept in memory.
 - Peaks must never disappear: zoomed out = min/max envelopes, never subsampling. Gaps (EDF+D) stay gaps (NaN).
 - Bucket boundaries are fixed in sample-index space (global tile grid), not relative to the view start.
 - The UI thread never blocks on disk or computation; missing tiles fall back to coarser ones.
 - Physical value = digital × gain + offset; EDF/BDF offsets can be huge.
-- Every trace is centered in its row; its type decides how (Remove Offset, remembered per type): on its window mean, values read from it (EEG, MEG, EOG, ECG, EMG, intracranial by default), or on its mean over the whole recording, values absolute (all others; stim stays at 0).
+- Every trace is centered in its row; its type decides how (Remove Offset, remembered per type): on its window mean, values read from it (EEG, MEG, EOG, ECG, EMG, intracranial by default), or on its mean over the whole recording, values absolute (all others; stim stays at 0). While a high-pass filters it, it is centered on 0 and values read as filtered.
 - Default initial view: ~20 s from the start of the recording.
 
 ## Conventions
@@ -65,7 +65,7 @@ cargo bench -p kymo-core                   # build and decode benches on generat
 KYMO_BENCH_BDF=big.bdf cargo bench -p kymo-core --bench query   # big.bdf from `kymo-testgen bdf-256ch-8h`
 cargo bench -p kymo-core --bench filter    # time until a filtered view's tiles are there
 cargo run --release -p kymo-core --example pyramid -- file.bdf [--sidecar DIR] [--filter 0.5 40]   # build speed, also of a filtered overview
-cargo bench -p kymo --bench frames -- file.bdf [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure]   # viewer frame times, kymo's work per frame and memory; --thin/--thick set the trace width (Medium by default), --minimap shows the minimap with its signal rows, --edit adds annotation editing (on `kymo-testgen edf+c-annotations`), --measure a measurement on screen
+cargo bench -p kymo --bench frames -- file.bdf [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter 0.5 40]   # viewer frame times, kymo's work per frame and memory; --thin/--thick set the trace width (Medium by default), --minimap shows the minimap with its signal rows, --edit adds annotation editing (on `kymo-testgen edf+c-annotations`), --measure a measurement on screen, --filter filters all channels but stim (- for no cutoff)
 scripts/compare_mne.py file.bdf      # validation against MNE (needs uv); EDF, BDF, BrainVision (.vhdr), EEGLAB (.set), GDF, FIFF, XDF (against pyxdf and mnextend) and BVRF (.bvrh, against pybvrf); also takes directories
 scripts/compare_mne.py --testgen     # check kymo-testgen presets against MNE
 scripts/compare_mne.py --annotations ...   # also annotation files both ways
