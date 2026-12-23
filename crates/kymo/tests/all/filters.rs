@@ -600,12 +600,13 @@ fn the_disk_cache_keeps_the_filtered_overview() {
     let recorded = viewer(&harness).overview_bytes();
     assert_eq!(viewer(&harness).sidecar_paths().len(), 1);
     filter(&mut harness, eeg());
-    step_until(&mut harness, "the sidecar", |app| {
+    // Under a temporary name until it is finished, which may be after its last tile.
+    step_until(&mut harness, "the finished sidecar", |app| {
         app.viewer()
             .unwrap()
             .sidecar_paths()
             .iter()
-            .all(|p| p.exists())
+            .all(|p| p.extension().is_some_and(|e| e == "kymo-pyramid"))
     });
     let paths = viewer(&harness).sidecar_paths();
     assert_eq!(paths.len(), 2);
