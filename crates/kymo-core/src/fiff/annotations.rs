@@ -38,9 +38,10 @@ pub(super) fn read(
                     _ => None,
                 };
             }
-            kind::MNE_EPOCHS_DROP_LOG => match string_lists(&tag.text(map)) {
-                Some(lists) => channels = Some(lists),
-                None => warnings.push(
+            // A list of names per annotation: `[["MEG 0111", "EEG 001"], []]`.
+            kind::MNE_EPOCHS_DROP_LOG => match serde_json::from_str(&tag.text(map)) {
+                Ok(lists) => channels = Some(lists),
+                Err(_) => warnings.push(
                     "the annotations' channel lists are not valid JSON; the annotations apply \
                      to all channels"
                         .to_owned(),
@@ -117,88 +118,4 @@ pub(super) fn read(
         ));
     }
     annotations
-}
-
-/// A JSON array of arrays of strings, as MNE writes the annotations' channels
-/// (`[["MEG 0111", "EEG 001"], []]`); `None` if the text is anything else.
-pub(super) fn string_lists(text: &str) -> Option<Vec<Vec<String>>> {
-    let mut p = Parser {
-        chars: text.chars().peekable(),
-    };
-    let lists = p.array(|p| p.array(Parser::string))?;
-    p.space();
-    p.chars.next().is_none().then_some(lists)
-}
-
-struct Parser<'a> {
-    chars: std::iter::Peekable<std::str::Chars<'a>>,
-}
-
-impl Parser<'_> {
-    fn space(&mut self) {
-        while self.chars.next_if(|c| c.is_whitespace()).is_some() {}
-    }
-
-    fn eat(&mut self, c: char) -> Option<()> {
-        self.space();
-        self.chars.next_if_eq(&c).map(|_| ())
-    }
-
-    /// `[item, item, ...]`.
-    fn array<T>(&mut self, item: impl Fn(&mut Self) -> Option<T>) -> Option<Vec<T>> {
-        self.eat('[')?;
-        let mut items = Vec::new();
-        if self.eat(']').is_some() {
-            return Some(items);
-        }
-        loop {
-            items.push(item(self)?);
-            if self.eat(']').is_some() {
-                return Some(items);
-            }
-            self.eat(',')?;
-        }
-    }
-
-    /// A string with JSON's escapes, surrogate pairs included.
-    fn string(&mut self) -> Option<String> {
-        self.eat('"')?;
-        let mut s = String::new();
-        loop {
-            match self.chars.next()? {
-                '"' => return Some(s),
-                '\\' => match self.chars.next()? {
-                    'n' => s.push('\n'),
-                    't' => s.push('\t'),
-                    'r' => s.push('\r'),
-                    'b' => s.push('\u{8}'),
-                    'f' => s.push('\u{c}'),
-                    'u' => {
-                        let high = self.hex()?;
-                        let c = if (0xd800..0xdc00).contains(&high) {
-                            self.chars.next_if_eq(&'\\')?;
-                            self.chars.next_if_eq(&'u')?;
-                            let low = self.hex()?;
-                            char::from_u32(
-                                0x10000 + ((high - 0xd800) << 10) + (low.checked_sub(0xdc00)?),
-                            )
-                        } else {
-                            char::from_u32(high)
-                        };
-                        s.push(c?);
-                    }
-                    c => s.push(c),
-                },
-                c => s.push(c),
-            }
-        }
-    }
-
-    fn hex(&mut self) -> Option<u32> {
-        let mut v = 0;
-        for _ in 0..4 {
-            v = v * 16 + self.chars.next()?.to_digit(16)?;
-        }
-        Some(v)
-    }
 }
