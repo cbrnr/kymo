@@ -3563,6 +3563,46 @@ fn scale_bars_show_beside_their_rows_and_hide() {
     assert_eq!(kinds(&harness).len(), 3);
 }
 
+/// The status line's texts never overlap, however long: the range stays whole, the others
+/// are shortened.
+#[test]
+fn the_status_lines_texts_do_not_overlap() {
+    // A channel of every type, so the paper scale has a sensitivity for each.
+    let file = TempFile::preset("edf+c-kinds");
+    for width in [640.0, SIZE.x, 2.0 * SIZE.x] {
+        let size = egui::vec2(width, SIZE.y);
+        let mut harness = window_from(builder().with_size(size), file.path());
+        ready(&mut harness);
+        let ctx = harness.ctx.clone();
+        let settings = Settings {
+            paper_scale: true,
+            ..harness.state().settings().clone()
+        };
+        harness.state_mut().set_settings(settings);
+        harness.state_mut().perform(&ctx, Action::ToggleEditing);
+        let traces = viewer(&harness).layout().unwrap().traces;
+        harness.drag_at(traces.lerp_inside(egui::vec2(0.3, 0.5)));
+        harness.hover_at(traces.lerp_inside(egui::vec2(0.4, 0.5)));
+        harness.run_steps(2);
+        harness.drop_at(traces.lerp_inside(egui::vec2(0.4, 0.5)));
+        harness.run_steps(3);
+        let status = viewer(&harness).status().clone();
+        assert!(status.left.starts_with("BAD at"), "{status:?}");
+        assert!(status.paper.contains("ECoG"), "{status:?}");
+        let rect = |text: &str| harness.get_by_label(text).rect();
+        let (left, paper, range) = (rect(&status.left), rect(&status.paper), rect(&status.range));
+        assert!(
+            left.right() <= paper.left() && paper.right() <= range.left(),
+            "{width}: {left:?}, {paper:?}, {range:?}"
+        );
+        assert!(
+            left.width() > 20.0 && paper.width() > 20.0,
+            "{width}: {left:?}, {paper:?}"
+        );
+        assert!(range.right() <= width, "{width}: {range:?}");
+    }
+}
+
 /// A noisy channel typed as stim has no events but a warning; the
 /// other stim channel keeps its events.
 #[test]
