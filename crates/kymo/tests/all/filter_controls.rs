@@ -247,11 +247,15 @@ fn apply_filters_opens_the_window_without_cutoffs() {
     settled(&mut harness);
     assert!(!harness.state().filters_on() && !viewer(&harness).signal().is_filtered());
 
-    // It is about the open recording, so it closes with it.
+    // It is about the open recording, so it closes with it, however fast the next one opens.
+    press(&mut harness, command(), Key::I);
+    harness.run_steps(2);
+    assert!(harness.state().filters_open() && harness.state().info_open());
     let ctx = harness.ctx.clone();
     harness.state_mut().open(&ctx, file.path().to_owned());
+    std::thread::sleep(std::time::Duration::from_millis(300));
     harness.run_steps(2);
-    assert!(!harness.state().filters_open());
+    assert!(!harness.state().filters_open() && !harness.state().info_open());
 }
 
 /// What is typed in a cutoff's field applies on Return, a comma as a decimal point, nothing

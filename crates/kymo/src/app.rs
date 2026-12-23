@@ -878,6 +878,11 @@ impl KymoApp {
     /// Opens `path` on a background thread, with its tile service. With the disk cache off,
     /// its pyramids and the reader's scratch files are kept in memory.
     pub fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        // The windows about the recording open until now, even where the next one opens too
+        // fast for a frame without a recording.
+        self.go_to_open = false;
+        self.info_open = false;
+        self.filters_open = false;
         let dir = (!self.options.settings.disk_cache_off())
             .then(|| self.options.sidecar_dir.clone())
             .flatten();
