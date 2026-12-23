@@ -15,6 +15,7 @@ pub mod edf;
 pub mod eeglab;
 mod error;
 pub mod fiff;
+pub mod filter;
 pub mod gdf;
 mod grid;
 mod mapped;
