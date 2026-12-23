@@ -33,6 +33,8 @@ pub struct Row {
     /// The physical value drawn at `center`: the channel's mean over the window or the whole
     /// recording (see `Viewer::baseline`), 0 for stim channels.
     pub baseline: f64,
+    /// Whether the tiles' values lack the channel's offset, as a high-pass has removed it.
+    pub offset_removed: bool,
     /// Premultiplied RGBA, written as given.
     pub color: [f32; 4],
     /// Whether the trace stays inside the row, drawn along its edge where it would leave
@@ -106,6 +108,7 @@ impl Scene {
                         0.0
                     },
                     baseline: 0.0,
+                    offset_removed: false,
                     color: faded(color, slot.opacity),
                     clip: view.kind_of(channel).is_stim(),
                 }
@@ -588,6 +591,8 @@ fn tile_draw(
     }
     let seam = seam.filter(|&c| c >= columns.start && c < columns.end);
 
+    // The tile's, as filtered tiles are floats whatever the grid's samples are.
+    let sample_type = placed.tile.data().sample_type();
     let channels: Vec<ChannelDraw> = key
         .block
         .channels(grid)
@@ -596,9 +601,10 @@ fn tile_draw(
         .filter_map(|(r, id)| {
             let row = rows.get(id)?;
             let (gain, offset) = recording.channel(*id).tile_scaling();
+            let offset = if row.offset_removed { 0.0 } else { offset };
             Some(ChannelDraw {
                 row: r as u32,
-                coefficients: Coefficients::new(grid.sample_type(), gain, offset, row),
+                coefficients: Coefficients::new(sample_type, gain, offset, row),
                 clip: row.clip.then(|| {
                     let half = row.height / 2.0;
                     [

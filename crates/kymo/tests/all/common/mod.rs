@@ -225,6 +225,7 @@ impl Fixture {
                 height,
                 px_per_unit: 0.8 * height / spread,
                 baseline: (lo + hi) / 2.0,
+                offset_removed: false,
                 color: WHITE,
                 clip: false,
             }],

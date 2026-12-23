@@ -32,6 +32,7 @@ use crate::settings::{
     Settings, Theme, load_annotation_colors, load_calibrations, save_annotation_colors,
     save_calibrations,
 };
+use crate::signal::Filters;
 use crate::ui::Overlay;
 use crate::ui::calibrate::{Screen, calibrate_window};
 use crate::ui::focus::Windows;
@@ -180,9 +181,9 @@ pub struct KymoApp {
     settings_open: bool,
     /// The disk cache Settings shows.
     disk_cache: DiskCache,
-    /// The open recording's sidecar and the limit the disk cache was last trimmed for (see
+    /// The open recording's sidecars and the limit the disk cache was last trimmed for (see
     /// [`KymoApp::trim_disk_cache`]); `None` before the first trim.
-    trimmed: Option<(Option<PathBuf>, u64)>,
+    trimmed: Option<(Vec<PathBuf>, u64)>,
     /// Whether the Recording Info window is open.
     info_open: bool,
     /// Whether the Channel Types window is open, and what its filter holds.
@@ -881,12 +882,13 @@ impl KymoApp {
         } else {
             settings.disk_cache_bytes()
         };
-        let now = (self.viewer().and_then(Viewer::sidecar_path), limit);
+        let paths = self.viewer().map(Viewer::sidecar_paths);
+        let now = (paths.unwrap_or_default(), limit);
         if self.trimmed.as_ref() == Some(&now) {
             return;
         }
         let repaint = ctx.clone();
-        let keep = now.0.clone().into_iter().collect();
+        let keep = now.0.clone();
         if self
             .disk_cache
             .trim(now.1, keep, move || repaint.request_repaint())
@@ -906,10 +908,18 @@ impl KymoApp {
         }
     }
 
+    /// Filters the open recording's channels by `filters` (see [`Viewer::set_filters`]).
+    pub fn set_filters(&mut self, filters: Filters) {
+        if let State::Ready(viewer) = &mut self.state {
+            viewer.set_filters(filters);
+        }
+    }
+
     /// The memory the open recording's overviews take when kept in memory, as with the disk
     /// cache off: its pyramids and the time tables of grids on their own time stamps.
     fn overview_bytes(&self) -> Option<u64> {
-        let recording = &self.viewer()?.document().recording;
+        let viewer = self.viewer()?;
+        let recording = &viewer.document().recording;
         let times: u64 = recording
             .grids()
             .iter()
@@ -918,7 +928,7 @@ impl KymoApp {
                 _ => None,
             })
             .sum();
-        Some(kymo_core::pyramid::pyramid_bytes(recording) + times)
+        Some(viewer.overview_bytes() + times)
     }
 
     /// One frame: picks up a finished open, handles keys, and draws the window.
@@ -1039,11 +1049,7 @@ impl KymoApp {
             self.apply_theme(&ctx);
         }
         if clear_cache {
-            let keep = self
-                .viewer()
-                .and_then(Viewer::sidecar_path)
-                .into_iter()
-                .collect();
+            let keep = self.viewer().map(Viewer::sidecar_paths).unwrap_or_default();
             let repaint = ctx.clone();
             self.disk_cache
                 .clear(keep, move || repaint.request_repaint());

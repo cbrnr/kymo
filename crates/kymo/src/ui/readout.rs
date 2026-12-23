@@ -4,12 +4,13 @@
 use std::ops::Range;
 
 use kymo_core::tile::{
-    CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileCache, TileKey, View,
-    exact_cover, level_at, max_level,
+    CHANNEL_BLOCK, ChannelBlock, Level, TILE_LEN, Tile, TileCache, TileKey, View, exact_cover,
+    level_at, max_level,
 };
 use kymo_core::{ChannelId, ChannelKind, Quantity, Recording, Unit};
 
 use crate::measure::nearest_sample;
+use crate::signal::Signal;
 use crate::types;
 
 /// What a channel shows at one time.
@@ -130,6 +131,7 @@ pub fn format_sensitivity(value: f64) -> String {
 pub fn read(
     recording: &Recording,
     cache: &TileCache,
+    signal: &Signal,
     view: &View,
     channel: ChannelId,
     time: f64,
@@ -156,7 +158,7 @@ pub fn read(
     };
     let top = max_level(grid.len());
     let mut key = TileKey {
-        version: view.version,
+        version: signal.version_of(channel),
         level,
         block,
         time: level.tile_of(sample),
@@ -168,7 +170,7 @@ pub fn read(
         key = key.parent().filter(|k| k.level <= top)?;
     };
     let item = (sample - key.sample_range().start) / key.level.bucket_len();
-    let (gain, offset) = info.tile_scaling();
+    let (gain, offset) = signal.tile_scaling(recording, channel);
     let (lo, hi) = native(&tile, row % CHANNEL_BLOCK, item as usize)?;
     let (a, b) = (lo * gain + offset, hi * gain + offset);
     Some(if key.level == Level::RAW {
@@ -183,7 +185,7 @@ pub fn read(
 
 /// The smallest and largest physical value of `channel` over `samples` of its grid, gaps
 /// and NaN left out, exact whatever the zoom: from the tiles of
-/// [`exact_cover`](kymo_core::tile::exact_cover) at `version`, never a coarser tile's
+/// [`exact_cover`](kymo_core::tile::exact_cover) of `signal`, never a coarser tile's
 /// wider bucket.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Extremes {
@@ -196,7 +198,7 @@ pub enum Extremes {
 pub fn extremes(
     recording: &Recording,
     cache: &TileCache,
-    version: SignalVersion,
+    signal: &Signal,
     channel: ChannelId,
     samples: Range<u64>,
 ) -> Extremes {
@@ -212,13 +214,13 @@ pub fn extremes(
         grid: info.grid,
         index: (row / CHANNEL_BLOCK) as u32,
     };
-    let (gain, offset) = info.tile_scaling();
+    let (gain, offset) = signal.tile_scaling(recording, channel);
     let mut missing = Vec::new();
     let mut found: Option<(f64, f64)> = None;
     for (level, items) in exact_cover(samples, max_level(grid.len())) {
         for time in items.start / TILE_LEN..items.end.div_ceil(TILE_LEN) {
             let key = TileKey {
-                version,
+                version: signal.version_of(channel),
                 level,
                 block,
                 time,

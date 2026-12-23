@@ -9,6 +9,7 @@ use crate::common::{Fixture, Rng, channel, f32_rows, grid, i16_rows, walk};
 use kymo::action::Action;
 use kymo::row_values::edge;
 use kymo::scale::{PERCENTILE, STIM_HEADROOM, fit, window_edges};
+use kymo::signal::Signal;
 use kymo::types::{TypeSettings, start};
 use kymo::view::{SCALE_STEP, ScaleGroup, UnitKey, ViewState};
 use kymo_core::tile::{Level, query, samples_in, tiles_for_view};
@@ -31,6 +32,7 @@ fn fitted(fx: &Fixture, view: &ViewState, width: u32) -> HashMap<ScaleGroup, f64
     fit(
         &fx.recording,
         view,
+        &Signal::default(),
         &query(&fx.recording, &tiles, &cache),
         width,
     )
@@ -280,7 +282,7 @@ proptest! {
                 want.insert(id, side);
             }
         }
-        let got = window_edges(&fx.recording, &view, &query, &rows);
+        let got = window_edges(&fx.recording, &view, &Signal::default(), &query, &rows);
         prop_assert_eq!(got, want);
     }
 }

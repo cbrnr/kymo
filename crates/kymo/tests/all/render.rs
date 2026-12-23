@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use kymo_core::{ChannelId, Grid, SampleType, TimeTable, Timebase};
 
-struct Gpu {
+pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Renderers given back, so their pipelines are built once per test thread at most:
@@ -29,7 +29,7 @@ struct Gpu {
 }
 
 /// The test GPU: the device every test that renders shares (see [`shared_gpu`]).
-fn gpu() -> Option<&'static Gpu> {
+pub(crate) fn gpu() -> Option<&'static Gpu> {
     static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
     let gpu = GPU
         .get_or_init(|| {
@@ -52,7 +52,7 @@ fn gpu() -> Option<&'static Gpu> {
 
 impl Gpu {
     /// A renderer as a new one starts: no tiles on the GPU and the default budget.
-    fn renderer(&self) -> Pooled<'_> {
+    pub(crate) fn renderer(&self) -> Pooled<'_> {
         let reused = self.renderers.lock().unwrap().pop();
         let renderer = match reused {
             Some(mut renderer) => {
@@ -69,7 +69,7 @@ impl Gpu {
     }
 
     /// Renders `frame` into a cleared, transparent image.
-    fn render(&self, renderer: &mut TraceRenderer, frame: &Frame) -> Image {
+    pub(crate) fn render(&self, renderer: &mut TraceRenderer, frame: &Frame) -> Image {
         let [width, height] = frame.size;
         let extent = wgpu::Extent3d {
             width,
@@ -156,7 +156,7 @@ impl Gpu {
 }
 
 /// A renderer from [`Gpu::renderer`], given back when dropped.
-struct Pooled<'a> {
+pub(crate) struct Pooled<'a> {
     gpu: &'a Gpu,
     renderer: Option<TraceRenderer>,
 }
@@ -183,14 +183,14 @@ impl Drop for Pooled<'_> {
 }
 
 #[derive(PartialEq)]
-struct Image {
+pub(crate) struct Image {
     width: u32,
     height: u32,
     pixels: Vec<[u8; 4]>,
 }
 
 impl Image {
-    fn at(&self, x: u32, y: u32) -> [u8; 4] {
+    pub(crate) fn at(&self, x: u32, y: u32) -> [u8; 4] {
         self.pixels[(y * self.width + x) as usize]
     }
 
