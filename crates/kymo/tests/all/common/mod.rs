@@ -184,7 +184,8 @@ impl Fixture {
         self.recording.grid(self.recording.channel(id).grid)
     }
 
-    /// The physical value of sample `i`, or `None` in a gap or for NaN.
+    /// The value of sample `i` as shown (physical; a stim channel's code as it is), or
+    /// `None` in a gap or for NaN.
     pub fn physical(&self, id: ChannelId, i: u64) -> Option<f64> {
         let channel = self.recording.channel(id);
         let grid = self.recording.grid(channel.grid);
@@ -195,7 +196,8 @@ impl Fixture {
         }
         let row = grid.channels().iter().position(|&c| c == id).unwrap();
         let native = self.data[channel.grid.0 as usize].get(row, i as usize);
-        (!native.is_nan()).then_some(native * channel.gain + channel.offset)
+        let (gain, offset) = channel.tile_scaling();
+        (!native.is_nan()).then_some(native * gain + offset)
     }
 
     /// The smallest and largest physical value of a channel.

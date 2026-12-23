@@ -1929,6 +1929,13 @@ impl Viewer {
         let paper_opening = self.opening_fit && self.view.paper_scale();
         if self.auto_scale && query.missing.is_empty() && self.view.arrived() {
             let mut fit = scale::fit(rec, &self.view, &query, size_px[0]);
+            if self.opening_fit {
+                // Stim channels open at 1 per row, where every code shows, if cut off: one
+                // large code at the start would flatten all others.
+                fit.retain(|group, _| {
+                    !matches!(group, ScaleGroup::Channel(c) if self.view.kind_of(*c).is_stim())
+                });
+            }
             if paper_opening {
                 self.view.fit_before_paper(&fit);
             }
