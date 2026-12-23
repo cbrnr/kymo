@@ -4,11 +4,12 @@
 use std::ops::Range;
 
 use kymo_core::tile::{
-    CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileCache, TileData,
-    TileKey, View, exact_cover, level_at, max_level,
+    CHANNEL_BLOCK, ChannelBlock, Level, SignalVersion, TILE_LEN, Tile, TileCache, TileKey, View,
+    exact_cover, level_at, max_level,
 };
-use kymo_core::{ChannelId, ChannelKind, Grid, Quantity, Recording, Unit};
+use kymo_core::{ChannelId, ChannelKind, Quantity, Recording, Unit};
 
+use crate::measure::nearest_sample;
 use crate::types;
 
 /// What a channel shows at one time.
@@ -141,7 +142,10 @@ pub fn read(
     }
     let level = level_at(grid, view, grid.sample_at(time).min(grid.len() - 1));
     let sample = if level == Level::RAW {
-        nearest_sample(grid, time)?
+        let samples = grid.time_of(0)..=grid.time_of(grid.len() - 1);
+        samples
+            .contains(&time)
+            .then(|| nearest_sample(grid, time))?
     } else {
         let s = grid.sample_at(time);
         (s < grid.len() && time >= grid.time_of(0)).then_some(s)?
@@ -165,17 +169,16 @@ pub fn read(
     };
     let item = (sample - key.sample_range().start) / key.level.bucket_len();
     let (gain, offset) = info.tile_scaling();
-    let physical = |native: f64| native * gain + offset;
-    match native(&tile, row % CHANNEL_BLOCK, item as usize)? {
-        Native::Sample(v) => Some(Reading::Value(physical(v))),
-        Native::Bucket(lo, hi) => {
-            let (a, b) = (physical(lo), physical(hi));
-            Some(Reading::Range {
-                min: a.min(b),
-                max: a.max(b),
-            })
+    let (lo, hi) = native(&tile, row % CHANNEL_BLOCK, item as usize)?;
+    let (a, b) = (lo * gain + offset, hi * gain + offset);
+    Some(if key.level == Level::RAW {
+        Reading::Value(a)
+    } else {
+        Reading::Range {
+            min: a.min(b),
+            max: a.max(b),
         }
-    }
+    })
 }
 
 /// The smallest and largest physical value of `channel` over `samples` of its grid, gaps
@@ -231,10 +234,8 @@ pub fn extremes(
             let from = (items.start.max(first) - first) as usize;
             let to = (items.end.min(first + TILE_LEN) - first) as usize;
             for item in from..to {
-                let (a, b) = match native(&tile, row % CHANNEL_BLOCK, item) {
-                    Some(Native::Sample(v)) => (v, v),
-                    Some(Native::Bucket(lo, hi)) => (lo, hi),
-                    None => continue,
+                let Some((a, b)) = native(&tile, row % CHANNEL_BLOCK, item) else {
+                    continue;
                 };
                 let (a, b) = (a * gain + offset, b * gain + offset);
                 let (lo, hi) = (a.min(b), a.max(b));
@@ -249,48 +250,13 @@ pub fn extremes(
     }
 }
 
-/// The sample drawn nearest to `time`, if `time` lies within the grid's samples.
-fn nearest_sample(grid: &Grid, time: f64) -> Option<u64> {
-    let last = grid.len() - 1;
-    if time < grid.time_of(0) || time > grid.time_of(last) {
-        return None;
-    }
-    let s = grid.sample_at(time).min(last);
-    let next = (s + 1).min(last);
-    let closer = (grid.time_of(next) - time).abs() < (time - grid.time_of(s)).abs();
-    Some(if closer { next } else { s })
-}
-
-enum Native {
-    Sample(f64),
-    Bucket(f64, f64),
-}
-
-/// Item `item` of row `row` of a tile, as f64; `None` outside its valid ranges or for NaN.
-fn native(tile: &Tile, row: usize, item: usize) -> Option<Native> {
-    if row >= tile.channels() || item >= tile.len() {
-        return None;
-    }
+/// Item `item` of row `row` of a tile (see [`Tile::extremes`]); `None` outside its valid
+/// ranges or for NaN.
+fn native(tile: &Tile, row: usize, item: usize) -> Option<(f64, f64)> {
     let i = u32::try_from(item).ok()?;
-    if !tile.valid().iter().any(|r| r.contains(&i)) {
+    if row >= tile.channels() || !tile.valid().iter().any(|r| r.contains(&i)) {
         return None;
     }
-    let at = |index: usize| -> f64 {
-        match tile.data() {
-            TileData::I16(d) => f64::from(d[index]),
-            TileData::I32(d) => f64::from(d[index]),
-            TileData::F32(d) => f64::from(d[index]),
-        }
-    };
-    let index = row * tile.len() + item;
-    let value = if tile.key().level == Level::RAW {
-        Native::Sample(at(index))
-    } else {
-        Native::Bucket(at(2 * index), at(2 * index + 1))
-    };
-    match value {
-        Native::Sample(v) if v.is_nan() => None,
-        Native::Bucket(a, b) if a.is_nan() || b.is_nan() => None,
-        value => Some(value),
-    }
+    let (lo, hi) = tile.extremes(row, item);
+    (!lo.is_nan() && !hi.is_nan()).then_some((lo, hi))
 }

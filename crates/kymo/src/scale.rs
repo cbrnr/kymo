@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 
-use kymo_core::tile::{Level, Query, Tile, TileData, samples_in};
+use kymo_core::tile::{Level, Query, TileData, samples_in};
 use kymo_core::{ChannelId, Recording};
 
 use crate::row_values::{Edge, edge};
@@ -269,7 +269,7 @@ fn visit_drawn(
                 let lo = u64::from(valid.start).max(items.start);
                 let hi = u64::from(valid.end).min(items.end);
                 for item in lo..hi {
-                    let (a, b) = extremes(tile, row, item as usize);
+                    let (a, b) = tile.extremes(row, item as usize);
                     let (a, b) = (physical(a), physical(b));
                     // NaN drops out here: `min` and `max` return the other value.
                     let t = grid.time_of(first_sample + item * bucket);
@@ -277,25 +277,6 @@ fn visit_drawn(
                 }
             }
         }
-    }
-}
-
-/// The low and high end of item `item` of row `row` in native units: a sample twice at
-/// level 0, a bucket's minimum and maximum above.
-fn extremes(tile: &Tile, row: usize, item: usize) -> (f64, f64) {
-    let at = |index: usize| -> f64 {
-        match tile.data() {
-            TileData::I16(d) => f64::from(d[index]),
-            TileData::I32(d) => f64::from(d[index]),
-            TileData::F32(d) => f64::from(d[index]),
-        }
-    };
-    let index = row * tile.len() + item;
-    if tile.key().level == Level::RAW {
-        let v = at(index);
-        (v, v)
-    } else {
-        (at(2 * index), at(2 * index + 1))
     }
 }
 

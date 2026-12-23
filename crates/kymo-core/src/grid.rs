@@ -71,7 +71,7 @@ impl RegularRun {
 
 /// Channels that share a time base, gap structure and sample type.
 ///
-/// EDF has one grid per distinct number of samples per record; XDF will have one per stream.
+/// EDF has one grid per distinct number of samples per record; XDF one per stream.
 /// Tiles never mix grids, so every tile has one rate and one sample grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
