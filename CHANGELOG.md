@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-24
+## [0.7.0] · 2026-12-24
 ### ✨ Added
 - Add View → Apply Filters to show channels filtered with a high-pass and a low-pass per channel type ([#110](https://github.com/cbrnr/kymo/pull/110), [#111](https://github.com/cbrnr/kymo/pull/111) by [Clemens Brunner](https://github.com/cbrnr)).
 
