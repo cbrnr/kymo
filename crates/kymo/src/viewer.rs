@@ -731,7 +731,7 @@ impl Viewer {
     }
 
     /// The rows of the last frame whose trace lay wholly above or below them over the
-    /// window (stim rows, clipped to theirs, never), top to bottom.
+    /// window, top to bottom.
     pub fn edges(&self) -> &[(ChannelId, Edge)] {
         &self.edges
     }

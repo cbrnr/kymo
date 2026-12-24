@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-23
+## [UNRELEASED] · 2026-12-24
 ### ✨ Added
 - Add View → Apply Filters to show channels filtered with a high-pass and a low-pass per channel type ([#110](https://github.com/cbrnr/kymo/pull/110), [#111](https://github.com/cbrnr/kymo/pull/111) by [Clemens Brunner](https://github.com/cbrnr)).
 
@@ -9,6 +9,7 @@
 - Show a warning instead of events for trigger (stim) channels that change too often to hold event codes ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
 
 ### 🔧 Fixed
+- Stop drawing a flat line at the row's edge where a trigger (stim) channel lies beyond its row ([#113](https://github.com/cbrnr/kymo/pull/113) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep traces centered when going back to a part of the recording right after leaving it ([#112](https://github.com/cbrnr/kymo/pull/112) by [Clemens Brunner](https://github.com/cbrnr)).
 - Shorten long texts in the status line instead of drawing them over each other ([#104](https://github.com/cbrnr/kymo/pull/104) by [Clemens Brunner](https://github.com/cbrnr)).
 - Keep the previously saved annotations or channels file if saving over it fails ([#102](https://github.com/cbrnr/kymo/pull/102) by [Clemens Brunner](https://github.com/cbrnr)).
