@@ -37,8 +37,8 @@ pub struct Row {
     pub offset_removed: bool,
     /// Premultiplied RGBA, written as given.
     pub color: [f32; 4],
-    /// Whether the trace stays inside the row, drawn along its edge where it would leave
-    /// it (stim channels, whose codes reach far beyond one row at their scale).
+    /// Whether the trace is cut off at the row's edges, with nothing drawn where it is
+    /// beyond them (stim channels, whose codes reach far beyond one row at their scale).
     pub clip: bool,
 }
 
@@ -217,7 +217,7 @@ pub struct ChannelDraw {
     pub coefficients: Coefficients,
     /// Premultiplied RGBA.
     pub color: [f32; 4],
-    /// The y range (top, bottom) the trace is clamped to, if its row clips it.
+    /// The y range (top, bottom) the trace is cut off at, if its row clips it.
     pub clip: Option<[f32; 2]>,
 }
 

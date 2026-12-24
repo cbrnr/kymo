@@ -981,6 +981,94 @@ fn antialiased_clipped_rows_stay_in_their_rows() {
     }
 }
 
+/// A clipped trace isn't drawn where it lies beyond its row, as a line along the edge would
+/// read as a flat signal: only its flanks show, up to the edge. A value right at the edge
+/// still shows, and so does a pulse however short.
+#[test]
+fn clipped_traces_have_no_line_along_the_edge() {
+    let Some(gpu) = gpu() else { return };
+    // At 1000 Hz, in turn for 1 s each: 0 in the middle of the row, 1 and -1 right at its
+    // edges, and 255 and -255 far beyond; and in the middle of each 0, one sample of 255.
+    const HELD: u64 = 1000;
+    const CODES: [f64; 8] = [0.0, 1.0, 0.0, 255.0, 0.0, -1.0, 0.0, -255.0];
+    let n = 40_000u64;
+    let values = (0..n)
+        .map(|i| match CODES[(i / HELD) as usize % CODES.len()] {
+            0.0 if i % HELD == HELD / 2 => 255.0,
+            code => code,
+        })
+        .collect();
+    let fx = Fixture::new(
+        vec![channel("stim", 0, 1.0, 0.0)],
+        vec![grid(1000.0, n, vec![0..n], SampleType::I16, 0..1)],
+        vec![i16_rows(vec![values])],
+    );
+    // The row is 40.3 to 60.6, its middle 50.45.
+    const ROWS: [u32; 3] = [40, 50, 60];
+    // Two seconds (raw samples) around each change, and all of it (buckets).
+    let views = (1..9).map(|k| (f64::from(k) - 1.0)..(f64::from(k) + 1.0));
+    for time in views.chain([0.0..40.0]) {
+        for (antialias, trace_width) in [(false, 1.0), (true, 1.0), (false, 3.0), (true, 3.0)] {
+            let mut scene = fx.scene(ChannelId(0), time.clone(), SIZE);
+            scene.rows[0].center = 50.45;
+            scene.rows[0].height = 20.3;
+            scene.rows[0].baseline = 0.0;
+            scene.rows[0].px_per_unit = 20.3 / 2.0;
+            scene.rows[0].clip = true;
+            scene.antialias = antialias;
+            scene.trace_width = trace_width;
+            let query = query(&fx.recording, &view(&scene), &exact(&fx, &scene));
+            let frame = Frame::new(&fx.recording, &scene, &query);
+            let image = gpu.render(&mut gpu.renderer(), &frame);
+            let context = format!("{time:?}, antialias {antialias}, width {trace_width}");
+            let per_px = (time.end - time.start) / f64::from(SIZE[0]);
+            // Clear of a change by the trace's width and a bucket on either side.
+            let margin = 4.0 * per_px + 0.04;
+            for x in 0..SIZE[0] {
+                let t = time.start + (f64::from(x) + 0.5) * per_px;
+                let code = CODES[t as usize % CODES.len()];
+                let into = t.fract();
+                let lit = ROWS.map(|y| image.trace(x, y));
+                if into < margin || into > 1.0 - margin {
+                    continue;
+                }
+                match code as i32 {
+                    0 if (into - 0.5).abs() < margin => {}
+                    0 => assert_eq!(lit, [false, true, false], "{context}: column {x}"),
+                    1 => assert_eq!(lit, [true, false, false], "{context}: column {x}"),
+                    -1 => assert_eq!(lit, [false, false, true], "{context}: column {x}"),
+                    _ => assert_eq!(image.run(x), Ok(None), "{context}: column {x}"),
+                }
+            }
+            // The flanks, and the pulse of one sample, reach from the middle to the edge.
+            for second in time.start as u32..time.end as u32 {
+                let (code, next) = (
+                    CODES[second as usize % CODES.len()],
+                    CODES[(second as usize + 1) % CODES.len()],
+                );
+                let mut changes = vec![];
+                if f64::from(second + 1) < time.end {
+                    changes.push((1.0, if code == 0.0 { next } else { code }));
+                }
+                if code == 0.0 {
+                    changes.push((0.5, 255.0));
+                }
+                for (at, to) in changes {
+                    let x = ((f64::from(second) + at - time.start) / per_px) as u32;
+                    let columns = x.saturating_sub(2)..(x + 3).min(SIZE[0]);
+                    let edge = if to > 0.0 { 40..50 } else { 51..61 };
+                    for y in edge {
+                        assert!(
+                            columns.clone().any(|x| image.trace(x, y)),
+                            "{context}: row {y} unlit at the change to {to} in column {x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn huge_offsets_keep_sub_pixel_precision() {
     let Some(gpu) = gpu() else { return };

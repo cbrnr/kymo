@@ -53,7 +53,7 @@ struct Slot {
     // Pixels per native unit.
     scale: f32,
     offset: f32,
-    // The y range (top, bottom) the trace is clamped to: the row for stim channels,
+    // The y range (top, bottom) the trace is cut off at: the row for stim channels,
     // everything for others.
     clip_top: f32,
     clip_bottom: f32,
@@ -165,6 +165,10 @@ fn trace_width() -> f32 {
 fn span() -> f32 {
     return trace_width() + 1.0;
 }
+
+// Pixels a trace may lie beyond its clip and still be drawn, along the edge: rounding, so
+// that a value right at the edge shows.
+const CLIP_TOLERANCE: f32 = 0.01;
 
 const KIND_I16: u32 = 0u;
 const KIND_F32: u32 = 2u;
@@ -485,6 +489,11 @@ fn slices(slot: Slot, x0: f32, span: f32) -> array<vec2<f32>, 16> {
     return s;
 }
 
+// Whether the y range (top, bottom) lies wholly beyond the slot's clip.
+fn cut_off(slot: Slot, range: vec2<f32>) -> bool {
+    return range.y < slot.clip_top - CLIP_TOLERANCE || range.x > slot.clip_bottom + CLIP_TOLERANCE;
+}
+
 @vertex
 fn vs_trace(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Out {
     let slot = slot_at(draw.slot0 + instance / draw.columns);
@@ -503,6 +512,9 @@ fn vs_trace(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
         lo = 3.0e38;
         hi = -3.0e38;
         for (var i = 0; i < SLICES; i++) {
+            if cut_off(slot, s[i]) {
+                s[i] = vec2<f32>(3.0e38, -3.0e38);
+            }
             lo = min(lo, s[i].x);
             hi = max(hi, s[i].y);
         }
@@ -512,10 +524,12 @@ fn vs_trace(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
         lo = range.x;
         hi = range.y;
     }
-    if lo > hi {
+    // Nothing where the trace is beyond its clip: a line along the edge would read as a
+    // flat signal.
+    if lo > hi || cut_off(slot, vec2<f32>(lo, hi)) {
         return nothing();
     }
-    // A clipped trace runs along the row's edge where it would leave the row.
+    // Where it crosses the edge, it ends there.
     lo = clamp(lo, slot.clip_top, slot.clip_bottom);
     hi = clamp(hi, slot.clip_top, slot.clip_bottom);
     // Whole rows: from the row holding the highest point to the one holding the lowest,
@@ -558,7 +572,7 @@ fn fs_trace(input: Out) -> @location(0) vec4<f32> {
     let column = f32(draw.column0 + input.instance % draw.columns);
     let p = vec2<f32>(column + 0.5, floor(input.y) + 0.5);
     let span = span();
-    // The trace clamped to its clip (and to near the screen).
+    // The trace cut off at its clip (and near the screen).
     let top = max(slot.clip_top, -2.0 - span);
     let bottom = min(slot.clip_bottom, globals.size.y + 2.0 + span);
     let s = array<vec4<f32>, 8>(input.s0, input.s1, input.s2, input.s3, input.s4, input.s5,

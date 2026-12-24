@@ -720,8 +720,7 @@ impl Viewer {
     }
 
     /// The rows of `scene` whose trace is wholly beyond an edge, for a marker there. Those
-    /// centered on their window mean are left out, as it lies within what the window draws,
-    /// and so are stim rows, which clip their trace.
+    /// centered on their window mean are left out, as it lies within what the window draws.
     fn edges_of(
         &self,
         scene: &Scene,
@@ -733,8 +732,7 @@ impl Viewer {
             .iter()
             .filter(|row| {
                 let c = row.channel;
-                let centered = self.view.removes_offset(c) && !self.signal.high_passed(c);
-                !self.view.kind_of(c).is_stim() && !centered
+                !self.view.removes_offset(c) || self.signal.high_passed(c)
             })
             .map(|row| {
                 let amplitude = self.view.channel_amplitude(row.channel);

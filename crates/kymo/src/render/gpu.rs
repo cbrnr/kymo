@@ -65,7 +65,7 @@ struct Slot {
     reference: u32,
     scale: f32,
     offset: f32,
-    /// The y range (top, bottom) the trace is clamped to.
+    /// The y range (top, bottom) the trace is cut off at.
     clip: [f32; 2],
     _pad: [u32; 2],
 }

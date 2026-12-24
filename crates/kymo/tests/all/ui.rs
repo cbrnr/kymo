@@ -18,6 +18,7 @@ use kymo::annotations::{self, AnnotationColor, AnnotationColors};
 use kymo::app::{KymoApp, Menus, Options};
 use kymo::app_mode::AppMode;
 use kymo::keymap::Platform;
+use kymo::row_values::Edge;
 use kymo::settings::{OFF, SESSION, Settings, Theme, load_annotation_colors};
 use kymo::types::TypeSettings;
 use kymo::ui::axis::Clock;
@@ -2532,12 +2533,55 @@ fn traces_beyond_their_row_are_marked_at_its_edge() {
     }
     let view = viewer(&harness).view();
     for (channel, _) in viewer(&harness).edges() {
-        assert!(!view.kind_of(*channel).is_stim() && !view.removes_offset(*channel));
+        assert!(!view.removes_offset(*channel));
     }
     remove_eeg_offset(&mut harness, true);
     step_until(&mut harness, "the window means", baselines_are_means);
     harness.run_steps(2);
     assert!(eeg_edges(&harness).is_empty(), "{:?}", eeg_edges(&harness));
+}
+
+/// A stim channel holding a code beyond its row over the whole window draws nothing there, so
+/// it gets a marker at the row's edge; none while a 0 is in the window.
+#[test]
+fn a_code_held_beyond_its_row_is_marked_at_its_edge() {
+    let spec = kymo_testgen::Spec::preset("bdf+c-small").unwrap();
+    let status = kymo_core::ChannelId(4);
+    let rate = 512;
+    // A code held for 40 samples or more, larger than the 1 a row spans on opening.
+    let code = |i| spec.trigger_code(4, i).unwrap();
+    let held = (0..40 * rate)
+        .find(|&i| (i..i + 40).all(|j| code(j) > 1))
+        .unwrap();
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window(file.path());
+    ready(&mut harness);
+    set_animations(&mut harness, false);
+    let marked = |harness: &Harness<'_, KymoApp>| {
+        let edges = viewer(harness).edges();
+        edges.iter().find(|(c, _)| *c == status).map(|&(_, e)| e)
+    };
+    assert_eq!(marked(&harness), None);
+    // Down to the shortest window, 10 samples, inside the held code.
+    for _ in 0..20 {
+        press(&mut harness, command(), Key::Equals);
+    }
+    harness.key_press_modifiers(command(), Key::G);
+    harness.run_steps(2);
+    let start = (held + 10) as f64 / rate as f64;
+    harness
+        .get_by_role(egui::accesskit::Role::TextInput)
+        .type_text(&start.to_string());
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    ready(&mut harness);
+    let time = viewer(&harness).view().time();
+    assert!(
+        (time.start - start).abs() < 1e-3 && time.end < start + 0.03,
+        "{time:?}"
+    );
+    assert_eq!(marked(&harness), Some(Edge::Above));
 }
 
 /// Each channel of a type scaled each channel on its own has a scale bar (the photo sensor in
