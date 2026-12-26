@@ -43,6 +43,7 @@ use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
 use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::dotted::{self, Dots};
+use crate::ui::drum::{self, Coast};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
     AnnotationPanel, DescriptionField, HeaderSource, TypeWindows, description_field_id,
@@ -112,6 +113,8 @@ pub struct Layout {
     pub row_bar: Rect,
     /// The minimap, below the axis, where it is shown.
     pub minimap: Option<Rect>,
+    /// The drum, left of the minimap, where there is room.
+    pub drum: Option<Rect>,
 }
 
 /// The status line's texts, on the left and the right.
@@ -168,8 +171,6 @@ pub struct Shown {
     /// The minimap's height, if it was resized (it applies to the viewer at once; the app
     /// keeps it).
     pub minimap_height: Option<f32>,
-    /// Whether the minimap shows signals, if its menu changed it (as the height).
-    pub minimap_signals: Option<bool>,
 }
 
 pub struct Viewer {
@@ -201,6 +202,12 @@ pub struct Viewer {
     /// The window moving on by itself.
     playback: Playback,
     playback_speed: Speed,
+    /// Whether the pointer is over the drum, to play or pause with a click.
+    drum_hovered: bool,
+    /// The drum turning on after it was let go, and where it left the window; whether the
+    /// press on it that goes on has stopped that, so it isn't a click.
+    drum_coast: Option<(Coast, f64)>,
+    drum_caught: bool,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
@@ -248,13 +255,11 @@ pub struct Viewer {
     dots: Option<egui::TextureHandle>,
     /// Where each scale group's bar was when the rows last set off.
     bars_from: Vec<(ScaleGroup, Rect)>,
-    /// Whether the minimap is shown, its height in points as set, whether it shows signals,
-    /// and its state.
+    /// Whether the minimap is shown, its height in points as set and its state.
     show_minimap: bool,
     minimap_height: f32,
-    minimap_signals: bool,
     minimap: Minimap,
-    /// The time under the pointer over the minimap, the channel of its row (with signals),
+    /// The time under the pointer over the minimap, the channel of its row,
     /// and the annotations there as the status line shows them.
     minimap_pointer: Option<(f64, Option<ChannelId>, String)>,
     /// Whether [`Action::AutoScale`] waits for a complete frame.
@@ -355,6 +360,9 @@ impl Viewer {
             animations: true,
             playback: Playback::default(),
             playback_speed: Speed::default(),
+            drum_hovered: false,
+            drum_coast: None,
+            drum_caught: false,
             missing: 0,
             filters: None,
             filters_at: None,
@@ -379,7 +387,6 @@ impl Viewer {
             bars_from: Vec::new(),
             show_minimap: false,
             minimap_height: minimap::DEFAULT_HEIGHT,
-            minimap_signals: true,
             minimap: Minimap::default(),
             minimap_pointer: None,
             // A recording opens fitted.
@@ -758,7 +765,6 @@ impl Viewer {
         self.playback_speed = settings.playback_speed;
         self.show_minimap = settings.minimap;
         self.minimap_height = settings.minimap_height;
-        self.minimap_signals = settings.minimap_signals;
         self.set_type_settings(settings.types.clone());
     }
 
@@ -1327,10 +1333,8 @@ impl Viewer {
             asked
         } else if info {
             Some(Action::RecordingInfo)
-        } else if minimap.hide {
-            Some(Action::ToggleMinimap)
         } else {
-            None
+            minimap.action
         };
         let types = (self.types != types_before).then(|| {
             self.view.set_type_settings(self.types.clone());
@@ -1343,7 +1347,6 @@ impl Viewer {
             calibrate,
             types,
             minimap_height: minimap.height,
-            minimap_signals: minimap.signals,
         }
     }
 

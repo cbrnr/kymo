@@ -13,6 +13,7 @@ mod app_mode;
 mod axis;
 mod display;
 mod dotted;
+mod drum;
 mod elastic;
 mod filter_controls;
 mod filters;

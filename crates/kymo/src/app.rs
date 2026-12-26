@@ -1236,9 +1236,6 @@ impl KymoApp {
                 if let Some(height) = shown.minimap_height {
                     self.options.settings.minimap_height = height;
                 }
-                if let Some(signals) = shown.minimap_signals {
-                    self.options.settings.minimap_signals = signals;
-                }
             }
             State::Empty => {
                 draw_toolbar(ui, 1.0);

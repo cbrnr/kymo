@@ -126,6 +126,9 @@ fn gestures(platform: Platform) -> Vec<Row> {
         row("Move the Window", "Click or drag the minimap".into()),
         row("Resize the Minimap", "Drag its top edge".into()),
         row("Minimap Options", "Right-click the minimap".into()),
+        row("Play or Pause", "Click the drum beside the minimap".into()),
+        row("Turn the Drum", "Drag it".into()),
+        row("Playback Speed", "Right-click the drum".into()),
         row(
             "Hide the Sidebar",
             "Drag its edge to the window's edge".into(),

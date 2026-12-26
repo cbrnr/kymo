@@ -49,7 +49,6 @@ const MINIMAP_KEY: &str = "kymo.minimap";
 const STATUS_BAR_KEY: &str = "kymo.status_bar";
 const MENU_BAR_KEY: &str = "kymo.menu_bar";
 const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
-const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
 const CLOCK_TIME_KEY: &str = "kymo.clock_time";
 const PAPER_SCALE_KEY: &str = "kymo.paper_scale";
 const PLAYBACK_SPEED_KEY: &str = "kymo.playback_speed";
@@ -194,8 +193,6 @@ pub struct Settings {
     /// The minimap's height, in points, as dragged (the window limits it further, see
     /// [`crate::ui::minimap::height`]).
     pub minimap_height: f32,
-    /// Whether the minimap shows a row per shown channel under the annotations.
-    pub minimap_signals: bool,
     /// Whether times are times of day from the recording's start time (where it has one)
     /// rather than from its start.
     pub clock_time: bool,
@@ -233,7 +230,6 @@ impl Default for Settings {
             scale_bars: true,
             minimap: true,
             minimap_height: minimap::DEFAULT_HEIGHT,
-            minimap_signals: true,
             clock_time: false,
             paper_scale: false,
             playback_speed: Speed::default(),
@@ -289,9 +285,6 @@ impl Settings {
             minimap_height: get(MINIMAP_HEIGHT_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.minimap_height),
-            minimap_signals: get(MINIMAP_SIGNALS_KEY)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(defaults.minimap_signals),
             clock_time: get(CLOCK_TIME_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.clock_time),
@@ -340,7 +333,6 @@ impl Settings {
         storage.set_string(SCALE_BARS_KEY, self.scale_bars.to_string());
         storage.set_string(MINIMAP_KEY, self.minimap.to_string());
         storage.set_string(MINIMAP_HEIGHT_KEY, self.minimap_height.to_string());
-        storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
         storage.set_string(CLOCK_TIME_KEY, self.clock_time.to_string());
         storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
         storage.set_string(PLAYBACK_SPEED_KEY, self.playback_speed.factor().to_string());
@@ -389,7 +381,6 @@ impl Settings {
             } else {
                 minimap::DEFAULT_HEIGHT
             },
-            minimap_signals: self.minimap_signals,
             clock_time: self.clock_time,
             paper_scale: self.paper_scale,
             playback_speed: self.playback_speed,

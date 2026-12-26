@@ -101,7 +101,6 @@ fn a_press_moves_the_window_as_far_as_the_recording_goes() {
 
 #[test]
 fn the_row_of_pixels_lays_lines_over_bands() {
-    let background = Color32::from_rgb(10, 10, 10);
     let red = Color32::from_rgb(200, 0, 0);
     let green = Color32::from_rgb(0, 200, 0);
     let mark = |columns, color| Mark {
@@ -125,12 +124,12 @@ fn the_row_of_pixels_lays_lines_over_bands() {
         AnnotationColor::Palette(0) => red,
         _ => green,
     };
-    let row = pixels(&marks, 10, background, color_of);
+    let row = pixels(&marks, 10, color_of);
     assert_eq!(row.len(), 10);
     let band = row[2];
     assert_eq!(row[3], band);
-    // Translucent, so the background shows through.
-    assert!(band.r() < red.r() && band.r() > background.r(), "{band:?}");
+    // Translucent, so the signals show through.
+    assert!(band.a() > 0 && band.a() < 255, "{band:?}");
     // A line is solid, over the band.
     assert_eq!(row[4], green);
     // Where two bands overlap, both show.
@@ -138,7 +137,7 @@ fn the_row_of_pixels_lays_lines_over_bands() {
     assert_ne!(row[5], row[6]);
     assert_eq!(row[7], row[6]);
     for c in [0, 1, 8, 9] {
-        assert_eq!(row[c], background, "{c}");
+        assert_eq!(row[c], Color32::TRANSPARENT, "{c}");
     }
 }
 
