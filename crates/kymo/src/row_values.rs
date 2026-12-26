@@ -56,7 +56,7 @@ pub fn row_values(baseline: f64, amplitude: f64, factor: f64, unit: &str, room: 
     if !(center.is_finite() && half.is_finite() && half > 0.0) {
         return RowValues::default();
     }
-    let zero = (center.abs() < half).then(|| -center / half);
+    let zero = (center.abs() < half).then_some(-center / half);
     let labels = if room > 0.0 && room <= MAX_LABEL_ROOM {
         labels(center, half, unit, 1.0 - room)
     } else {

@@ -753,7 +753,7 @@ impl ViewState {
     /// changes sent the window; `None` without it.
     pub fn speed(&self) -> Option<f64> {
         let [width, _] = self.area_mm?;
-        self.paper_scale.then(|| width / self.span)
+        self.paper_scale.then_some(width / self.span)
     }
 
     /// Makes the span that of the paper speed set (see

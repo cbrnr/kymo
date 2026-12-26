@@ -76,7 +76,7 @@ fn brute_mean(
         n += 1;
         scale = scale.max(x.abs());
     }
-    ((n > 0).then(|| sum / n as f64), scale)
+    ((n > 0).then_some(sum / n as f64), scale)
 }
 
 fn assert_close(got: Option<f64>, want: Option<f64>, scale: f64) -> Result<(), TestCaseError> {
