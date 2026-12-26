@@ -216,8 +216,8 @@ impl Viewer {
             let (window, duration) = (self.view.shown(), self.view.duration());
             let front = (window.start + window.end) / 2.0 / duration;
             let textures = self.minimap.textures(self.minimap_signals);
-            let width = traces.width();
-            drum::draw(ui.painter(), rect, textures, front as f32, width, visuals);
+            let size = (duration as f32, traces.width());
+            drum::draw(ui.painter(), rect, textures, front as f32, size, visuals);
         }
         asked
     }

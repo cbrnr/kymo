@@ -14,13 +14,18 @@ const WIDTH: f32 = 22.0;
 const NARROWEST: f32 = 16.0;
 /// The least room between it and the minimap.
 const GAP: f32 = 6.0;
-/// How much wider than in the minimap the recording is at the drum's front.
-const MAGNIFIED: f32 = 2.0;
-/// How strongly the surface curves away, below 1: towards 1, more and more of it is squeezed
-/// together at the edges.
-const CURVE: f32 = 0.75;
+/// How fast the drum's front turns while the recording plays in real time, in points per
+/// second, whatever the recording's length: so much wider than in the minimap the recording is
+/// around it, within [`MAGNIFIED`].
+const SPEED: f32 = 4.0;
+/// The least and the most that the recording is wider there than in the minimap: beyond, too
+/// few of the minimap's columns would be in view.
+const MAGNIFIED: (f32, f32) = (1.0, 12.0);
+/// How strongly the surface is squeezed together towards the edges: at 0 not at all, as on a
+/// flat strip. More than on a real cylinder, so it shows on one this narrow.
+const CURVE: f32 = 1.0;
 /// How bright the surface is at the edges, where it turns away; 1 at the front.
-const EDGE_LIGHT: f32 = 0.35;
+const EDGE_LIGHT: f32 = 0.2;
 /// Strips the surface is drawn in.
 const STEPS: usize = 48;
 
@@ -35,28 +40,32 @@ pub fn place(minimap: Rect, left: f32, padding: f32) -> Option<Rect> {
 }
 
 /// Draws the drum in `rect`, with `textures` over each other around it, each the whole
-/// recording on `width` points, and the recording's `front` (from 0 to 1) at its front.
+/// recording, `duration` seconds long and `width` points wide in the minimap, and the
+/// recording's `front` (from 0 to 1) at its front.
 /// Before the recording's start and after its end, the drum is empty.
 pub fn draw(
     painter: &Painter,
     rect: Rect,
     textures: impl Iterator<Item = TextureId>,
     front: f32,
-    width: f32,
+    (duration, width): (f32, f32),
     visuals: &Visuals,
 ) {
     let rect = rect.round_to_pixels(painter.pixels_per_point());
     let radius = rect.width() / 2.0;
+    let magnified = (SPEED * duration / width).clamp(MAGNIFIED.0, MAGNIFIED.1);
     // From edge to edge: where each strip begins, what part of the recording is there, and
     // how bright it is.
     let edges: Vec<(f32, f32, f32)> = (0..=STEPS)
         .map(|i| {
             let angle = PI * (i as f32 / STEPS as f32 - 0.5);
-            let along = radius * (CURVE * angle).tan() / CURVE;
+            // From the middle, from -1 to 1; short of the edge, where there is no end to it.
+            let across = angle.sin();
+            let along = radius * across / (1.0 - 0.95 * across * across).powf(CURVE);
             (
-                rect.center().x + radius * angle.sin(),
-                front + along / (width * MAGNIFIED),
-                EDGE_LIGHT + (1.0 - EDGE_LIGHT) * angle.cos(),
+                rect.center().x + radius * across,
+                front + along / (width * magnified),
+                1.0 - (1.0 - EDGE_LIGHT) * across * across,
             )
         })
         .collect();
