@@ -9,7 +9,7 @@ use kymo::playback::{LONGEST_FRAME, Playback, Speed};
 
 use kymo_testgen::TempFile;
 
-use crate::ui::{ready, viewer, window_with_short_frames};
+use crate::ui::{choose, ready, viewer, window_with_short_frames};
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -193,6 +193,18 @@ fn speeds_and_the_status_line() {
     harness.run_steps(5);
     assert!(!viewer(&harness).playing());
     assert_eq!(viewer(&harness).status().playback, "");
+}
+
+#[test]
+fn the_menu_item_says_what_it_does() {
+    let file = TempFile::preset("edf+c-annotations");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    // With its shortcut, as Playback Speed starts the same.
+    choose(&mut harness, "Go", "Play Space");
+    assert!(viewer(&harness).playing());
+    choose(&mut harness, "Go", "Pause Space");
+    assert!(!viewer(&harness).playing());
 }
 
 /// With the whole recording on screen there is nothing to play.

@@ -19,6 +19,10 @@ pub trait MenuState {
     fn enabled(&self, action: Action) -> bool;
     /// `Some(on)` for checkable items.
     fn checked(&self, action: Action) -> Option<bool>;
+    /// The item's label where it depends on the state, in place of [`Action::label`].
+    fn label(&self, _: Action) -> Option<&'static str> {
+        None
+    }
     /// The labels of File → Open Recent, newest first (see [`crate::recent::Recent::labels`]).
     fn recent(&self) -> Vec<String>;
 }
@@ -67,12 +71,13 @@ fn menu_items(
                 shortcut,
                 ..
             } => {
+                let label = state.label(*action).unwrap_or(label);
                 let shortcut = shortcut.map(|chord| chord.display(platform));
                 let enabled = state.enabled(*action);
                 let response = match state.checked(*action) {
                     Some(on) => check_item(ui, enabled, on, action.radio(), label, shortcut),
                     None => {
-                        let mut button = Button::new(*label);
+                        let mut button = Button::new(label);
                         if let Some(shortcut) = shortcut {
                             button = button.shortcut_text(shortcut);
                         }

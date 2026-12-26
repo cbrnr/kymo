@@ -776,6 +776,7 @@ impl KymoApp {
             paper_scale: self.options.settings.paper_scale,
             playback_speed: self.options.settings.playback_speed,
             playable: viewer.is_some_and(Viewer::playable),
+            playing: viewer.is_some_and(Viewer::playing),
             filters: self.filters_on && viewer.is_some(),
             start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
@@ -2202,6 +2203,7 @@ struct AppMenuState {
     playback_speed: Speed,
     /// Whether there is more to play than the window shows.
     playable: bool,
+    playing: bool,
     filters: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
@@ -2262,6 +2264,10 @@ impl MenuState for AppMenuState {
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }
+    }
+
+    fn label(&self, action: Action) -> Option<&'static str> {
+        (action == Action::TogglePlayback).then_some(if self.playing { "Pause" } else { "Play" })
     }
 
     fn recent(&self) -> Vec<String> {
