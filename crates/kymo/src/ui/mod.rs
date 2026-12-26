@@ -7,6 +7,7 @@ pub mod axis;
 pub mod calibrate;
 pub mod color;
 pub mod dotted;
+pub mod drum;
 pub mod filters;
 pub mod focus;
 pub mod fonts;

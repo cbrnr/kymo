@@ -66,6 +66,7 @@ struct Region {
     time_bar: Option<Rect>,
     row_bar: Rect,
     minimap: Option<Rect>,
+    drum: Option<Rect>,
     /// The width and height of `traces` in physical pixels, and pixels per point.
     size_px: [u32; 2],
     ppp: f32,
@@ -120,6 +121,7 @@ impl Viewer {
             time_bar: region.time_bar,
             row_bar: region.row_bar,
             minimap: region.minimap,
+            drum: region.drum,
         });
 
         self.handle_input(ui, id, keymap, traces, names, region.axis, width_px);
@@ -210,6 +212,12 @@ impl Viewer {
             self.draw_start_value(&overlay, traces, start, width_px, fonts, visuals);
         }
         self.draw_names(&painter, &region, &slots, visuals);
+        if let Some(rect) = region.drum {
+            let seconds = ui.input(|i| i.stable_dt);
+            let (window, radius) = (self.view.shown(), rect.width() / 2.0);
+            self.drum.follow(window, traces.width(), seconds, radius);
+            self.drum.draw(ui.painter(), rect, visuals);
+        }
         asked
     }
 
@@ -271,6 +279,13 @@ impl Viewer {
                 pos2(full.right(), traces.bottom()),
             ),
             minimap,
+            drum: drum::place(
+                Rect::from_min_max(
+                    pos2(full.left(), traces.bottom()),
+                    pos2(traces.left(), full.bottom()),
+                ),
+                NAME_PADDING,
+            ),
             size_px: [(right - left) as u32, (bottom - top) as u32],
             ppp,
             names_width,

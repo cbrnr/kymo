@@ -43,6 +43,7 @@ use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
 use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::dotted::{self, Dots};
+use crate::ui::drum::{self, Drum};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
     AnnotationPanel, DescriptionField, HeaderSource, TypeWindows, description_field_id,
@@ -112,6 +113,8 @@ pub struct Layout {
     pub row_bar: Rect,
     /// The minimap, below the axis, where it is shown.
     pub minimap: Option<Rect>,
+    /// The drum, below the channel names, where there is room.
+    pub drum: Option<Rect>,
 }
 
 /// The status line's texts, on the left and the right.
@@ -201,6 +204,8 @@ pub struct Viewer {
     /// The window moving on by itself.
     playback: Playback,
     playback_speed: Speed,
+    /// The drum below the channel names, which turns as the traces move.
+    drum: Drum,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
@@ -355,6 +360,7 @@ impl Viewer {
             animations: true,
             playback: Playback::default(),
             playback_speed: Speed::default(),
+            drum: Drum::default(),
             missing: 0,
             filters: None,
             filters_at: None,
@@ -1072,6 +1078,11 @@ impl Viewer {
     /// Whether the recording plays (see [`crate::playback`]).
     pub fn playing(&self) -> bool {
         self.playback.playing()
+    }
+
+    /// How far the drum has turned (see [`crate::ui::drum`]), in radians within one turn.
+    pub fn drum_turned(&self) -> f32 {
+        self.drum.turned()
     }
 
     /// Whether there is more to play than the window shows.
