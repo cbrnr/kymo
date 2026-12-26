@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::Key;
+use egui_kittest::kittest::Queryable;
 use kymo::action::Action;
-use kymo::playback::{LONGEST_FRAME, Playback};
+use kymo::playback::{LONGEST_FRAME, Playback, Speed};
 
 use kymo_testgen::TempFile;
 
@@ -164,6 +165,48 @@ fn stops_at_the_end_and_starts_over() {
     assert!(viewer(&harness).playing());
     let start = viewer(&harness).view().start();
     assert!(start < 1.0, "{start}");
+}
+
+/// A speed chosen while playing applies at once, and is kept in the settings; the status
+/// line shows it while the recording plays, and pauses with a click.
+#[test]
+fn speeds_and_the_status_line() {
+    let file = TempFile::preset("edf+c-annotations");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    let ctx = harness.ctx.clone();
+    assert_eq!(viewer(&harness).status().playback, "");
+    harness.state_mut().perform(&ctx, Action::TogglePlayback);
+    harness.run_steps(60);
+    assert_eq!(viewer(&harness).status().playback, "Playing 1×");
+
+    let speed = Action::PlaybackSpeed(Speed::X5);
+    harness.state_mut().perform(&ctx, speed);
+    assert_eq!(harness.state().settings().playback_speed, Speed::X5);
+    harness.run_steps(60);
+    let start = viewer(&harness).view().start();
+    harness.run_steps(60);
+    let moved = viewer(&harness).view().start() - start;
+    assert!((moved - 5.0).abs() < 0.05, "{moved} s in a second");
+
+    harness.get_by_label("Playing 5×").click();
+    harness.run_steps(5);
+    assert!(!viewer(&harness).playing());
+    assert_eq!(viewer(&harness).status().playback, "");
+}
+
+/// With the whole recording on screen there is nothing to play.
+#[test]
+fn a_recording_shown_whole_does_not_play() {
+    let file = TempFile::preset("bdf+c-small");
+    let mut harness = window_with_short_frames(file.path());
+    ready(&mut harness);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Fit);
+    harness.run_steps(60);
+    harness.key_press(Key::Space);
+    harness.step();
+    assert!(!viewer(&harness).playing());
 }
 
 /// What is drawn moves as one: annotations keep their distances to the window in pixels,

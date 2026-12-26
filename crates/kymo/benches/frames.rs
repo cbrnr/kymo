@@ -3,7 +3,7 @@
 //! the keys and the trackpad do:
 //!
 //! ```text
-//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play] [--filter HIGH LOW]
+//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play SPEED] [--filter HIGH LOW]
 //! ```
 //!
 //! The window (1280×800, vsync off, drawing continuously) opens FILE at the default view
@@ -42,7 +42,7 @@
 //!   [`EDIT_FRAMES`] frames from the traces' left edge to near their right; then Default
 //!   Window (not timed) returns to the opening view, inside the measurement.
 //!
-//! With `--play`, then playback in real time instead of the steps above, with vsync on, as
+//! With `--play`, then playback at that speed instead of the steps above, with vsync on, as
 //! in the app:
 //!
 //! - **play:** [`PLAY_FRAMES`] frames of it. The report also says how far the window moved from frame
@@ -79,6 +79,7 @@ use kymo::action::Action;
 use kymo::app::{KymoApp, Menus, Options};
 use kymo::filters::{self, Side, TypeFilters};
 use kymo::keymap::Platform;
+use kymo::playback::Speed;
 use kymo::settings::{Settings, TraceWidth, UNLIMITED};
 use kymo::ui::gpu::Gpu;
 use kymo::view::ViewState;
@@ -126,7 +127,14 @@ fn main() {
     let fresh = args.iter().any(|a| a == "--fresh");
     let edit = args.iter().any(|a| a == "--edit");
     let measure = args.iter().any(|a| a == "--measure");
-    let play = args.iter().any(|a| a == "--play");
+    let play = rest.iter().position(|a| a == "--play").map(|at| {
+        let speed = rest.drain(at..rest.len().min(at + 2)).nth(1);
+        speed.and_then(|s| Speed::parse(&s)).unwrap_or_else(|| {
+            let speeds = Speed::ALL.map(|s| s.factor().to_string());
+            eprintln!("--play takes a speed: {}", speeds.join(", "));
+            std::process::exit(2);
+        })
+    });
     let settings = Settings {
         trace_width: if args.iter().any(|a| a == "--thin") {
             TraceWidth::Thin
@@ -143,6 +151,7 @@ fn main() {
         // The sidecars of a long recording can be larger than the limit, which would delete
         // the filtered signal's as the recording opens, and others in the user's cache.
         disk_cache_mb: UNLIMITED,
+        playback_speed: play.unwrap_or_default(),
         ..Settings::default()
     };
     let files: Vec<PathBuf> = rest
@@ -150,7 +159,7 @@ fn main() {
         .filter(|a| {
             !matches!(
                 a.as_str(),
-                "--fresh" | "--thin" | "--thick" | "--minimap" | "--edit" | "--measure" | "--play"
+                "--fresh" | "--thin" | "--thick" | "--minimap" | "--edit" | "--measure"
             )
         })
         .map(PathBuf::from)
@@ -158,12 +167,12 @@ fn main() {
     let [path] = &files[..] else {
         if args.is_empty() {
             eprintln!(
-                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play] [--filter HIGH LOW]`"
+                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play SPEED] [--filter HIGH LOW]`"
             );
             return;
         }
         eprintln!(
-            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play] [--filter HIGH LOW]"
+            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play SPEED] [--filter HIGH LOW]"
         );
         std::process::exit(2);
     };
@@ -193,7 +202,7 @@ fn main() {
         filter,
         fresh,
         measure,
-        play,
+        play: play.is_some(),
         edit,
     };
     let report = run(path, sidecar_dir, settings.clone(), sequence);

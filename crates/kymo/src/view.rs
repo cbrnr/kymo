@@ -1379,6 +1379,7 @@ impl ViewState {
             | Action::TogglePaperScale
             | Action::ToggleFilters
             | Action::Filters
+            | Action::PlaybackSpeed(_)
             | Action::AutoScale
             | Action::StimEveryChange
             | Action::StimFromZero

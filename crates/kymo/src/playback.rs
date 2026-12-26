@@ -13,6 +13,59 @@ const SHARE: f64 = 0.1;
 /// where the times that lines are often drawn at would round now up, now down.
 const PHASE: f64 = 0.0137;
 
+/// How fast the recording plays, in seconds of recording per second, as Go → Playback Speed
+/// offers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Speed {
+    #[default]
+    X1,
+    X2,
+    X5,
+    X10,
+    X20,
+    X50,
+}
+
+impl Speed {
+    pub const ALL: [Speed; 6] = [
+        Speed::X1,
+        Speed::X2,
+        Speed::X5,
+        Speed::X10,
+        Speed::X20,
+        Speed::X50,
+    ];
+
+    /// Seconds of recording per second.
+    pub fn factor(self) -> u32 {
+        match self {
+            Speed::X1 => 1,
+            Speed::X2 => 2,
+            Speed::X5 => 5,
+            Speed::X10 => 10,
+            Speed::X20 => 20,
+            Speed::X50 => 50,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Speed::X1 => "1×",
+            Speed::X2 => "2×",
+            Speed::X5 => "5×",
+            Speed::X10 => "10×",
+            Speed::X20 => "20×",
+            Speed::X50 => "50×",
+        }
+    }
+
+    /// The speed offered with the [`factor`](Self::factor) in `text`.
+    pub fn parse(text: &str) -> Option<Speed> {
+        let factor: u32 = text.trim().parse().ok()?;
+        Speed::ALL.into_iter().find(|s| s.factor() == factor)
+    }
+}
+
 /// Whether the recording plays, and what it has yet to play.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {

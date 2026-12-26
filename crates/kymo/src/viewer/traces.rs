@@ -15,8 +15,6 @@ const NAMES_DRAG_MIN_EMS: f32 = 3.0;
 const NAMES_DRAG_MAX_FRACTION: f32 = 0.5;
 /// The longest the traces wait for the fit on opening, in seconds.
 const OPENING_WAIT: f64 = 1.0;
-/// Seconds of recording per second of playback.
-const PLAYBACK_SPEED: f64 = 1.0;
 /// Length of the axis' tick marks, in points.
 const TICK: f32 = 4.0;
 /// Room between axis labels beyond the widest label, in points.
@@ -292,7 +290,8 @@ impl Viewer {
         let held = changing || ui.input(|i| i.pointer.any_down() || i.modifiers.shift);
         let start = self.view.start();
         let pixel = self.view.span() / f64::from(width_px.max(1));
-        if let Some(next) = (self.playback).advance(now, PLAYBACK_SPEED, held, start, pixel) {
+        let speed = f64::from(self.playback_speed.factor());
+        if let Some(next) = self.playback.advance(now, speed, held, start, pixel) {
             self.view.pan(next - start);
         }
         if self.view.at_end() && !changing {

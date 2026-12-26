@@ -31,7 +31,7 @@ use crate::history::{self, Change, History, Mark};
 use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
-use crate::playback::Playback;
+use crate::playback::{Playback, Speed};
 use crate::render::{Scene, faded};
 use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
@@ -132,6 +132,8 @@ pub struct StatusLine {
     /// The cutoffs of the types on screen (see [`status::filters_text`]); empty while the
     /// traces are as recorded.
     pub filters: String,
+    /// The speed the recording plays at; empty while it doesn't.
+    pub playback: String,
 }
 
 /// What a row's values come from: its baseline, amplitude and label room (as bits) and
@@ -198,6 +200,7 @@ pub struct Viewer {
     animations: bool,
     /// The window moving on by itself.
     playback: Playback,
+    playback_speed: Speed,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
@@ -351,6 +354,7 @@ impl Viewer {
             motion: RowMotion::new(),
             animations: true,
             playback: Playback::default(),
+            playback_speed: Speed::default(),
             missing: 0,
             filters: None,
             filters_at: None,
@@ -751,6 +755,7 @@ impl Viewer {
         self.show_status_bar = settings.status_bar;
         self.clock_time = settings.clock_time;
         self.paper_scale = settings.paper_scale;
+        self.playback_speed = settings.playback_speed;
         self.show_minimap = settings.minimap;
         self.minimap_height = settings.minimap_height;
         self.minimap_signals = settings.minimap_signals;
@@ -1069,6 +1074,11 @@ impl Viewer {
         self.playback.playing()
     }
 
+    /// Whether there is more to play than the window shows.
+    pub fn playable(&self) -> bool {
+        self.view.span() < self.view.duration()
+    }
+
     /// Whether a drag is creating, moving or resizing an annotation.
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
@@ -1338,8 +1348,8 @@ impl Viewer {
     }
 
     /// The status line at the bottom of what is left of `ui`, in `fill`, unless it is
-    /// hidden; the action of a click on its range (Go to Time) or its cutoffs (Filters), and
-    /// whether its paper scale was clicked, for Calibrate Screen.
+    /// hidden; the action of a click on its range (Go to Time), its cutoffs (Filters) or its
+    /// playback speed (Play / Pause), and whether its paper scale was clicked, for Calibrate Screen.
     ///
     /// The range is always whole. The paper scale gets at most half of the rest and the
     /// cutoffs half of what it leaves, so they don't change as the texts on the left do;
@@ -1377,6 +1387,13 @@ impl Viewer {
                         );
                         if scale_button(ui, &self.status.filters, &hint).clicked() {
                             asked = Some(Action::Filters);
+                        }
+                    }
+                    if !self.status.playback.is_empty() {
+                        let hint =
+                            format!("Pause{}", shortcut_hint(Action::TogglePlayback, keymap));
+                        if scale_button(ui, &self.status.playback, &hint).clicked() {
+                            asked = Some(Action::TogglePlayback);
                         }
                     }
                     if !self.status.right.is_empty() {
@@ -1568,6 +1585,11 @@ impl Viewer {
             widest_range: status::range_text(end, end, decimals, clock),
             paper: self.paper_text(),
             filters: self.filters_text(),
+            playback: if self.playing() {
+                format!("Playing {}", self.playback_speed.label())
+            } else {
+                String::new()
+            },
         }
     }
 

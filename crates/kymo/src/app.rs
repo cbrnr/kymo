@@ -26,6 +26,7 @@ use crate::document::{self, Document, Loading, error_text, file_name, format_dur
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::opened::Inbox;
+use crate::playback::Speed;
 use crate::recent::Recent;
 use crate::save::write_file;
 use crate::settings::{
@@ -773,6 +774,8 @@ impl KymoApp {
             minimap: self.options.settings.minimap,
             clock_time: self.options.settings.clock_time,
             paper_scale: self.options.settings.paper_scale,
+            playback_speed: self.options.settings.playback_speed,
+            playable: viewer.is_some_and(Viewer::playable),
             filters: self.filters_on && viewer.is_some(),
             start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
@@ -1376,6 +1379,10 @@ impl KymoApp {
             }),
             Action::TogglePaperScale => self.set_settings(Settings {
                 paper_scale: !self.options.settings.paper_scale,
+                ..self.options.settings.clone()
+            }),
+            Action::PlaybackSpeed(speed) => self.set_settings(Settings {
+                playback_speed: speed,
                 ..self.options.settings.clone()
             }),
             Action::ToggleFilters => {
@@ -2192,6 +2199,9 @@ struct AppMenuState {
     minimap: bool,
     clock_time: bool,
     paper_scale: bool,
+    playback_speed: Speed,
+    /// Whether there is more to play than the window shows.
+    playable: bool,
     filters: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
@@ -2227,6 +2237,7 @@ impl MenuState for AppMenuState {
             }
             Action::SelectBadChannels => self.bad_channels,
             Action::ToggleClockTime => self.start_time,
+            Action::TogglePlayback => self.playable,
             Action::ShowMenu => self.menu_button,
             Action::OpenRecent(index) => usize::from(index) < self.recent.len(),
             Action::ClearRecent => !self.recent.is_empty(),
@@ -2246,6 +2257,7 @@ impl MenuState for AppMenuState {
             // Off where it can't apply.
             Action::ToggleClockTime => Some(self.clock_time && self.start_time),
             Action::TogglePaperScale => Some(self.paper_scale),
+            Action::PlaybackSpeed(speed) => Some(speed == self.playback_speed),
             Action::ToggleFilters => Some(self.filters),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
