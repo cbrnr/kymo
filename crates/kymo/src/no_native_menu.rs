@@ -25,7 +25,7 @@ impl NativeMenu {
         match *self {}
     }
 
-    pub fn poll(&self) -> Vec<Action> {
+    pub fn poll(&mut self) -> Vec<Action> {
         match *self {}
     }
 
