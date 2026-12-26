@@ -1,40 +1,43 @@
-//! The kymograph drum in the corner below the channel names: an upright cylinder with a
-//! trace around it, which turns as the traces move.
+//! The kymograph drum in the corner below the channel names: an upright cylinder seen from
+//! the front, with traces around it, which turns as the traces of the recording move.
 
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Visuals, pos2, vec2};
+use eframe::egui::emath::GuiRounding as _;
+use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, Stroke, StrokeKind, Visuals, pos2, vec2};
 
-/// The drum's height, in points, and its width: as wide as the names column allows.
-const HEIGHT: f32 = 26.0;
-const NARROWEST: f32 = 18.0;
-const WIDEST: f32 = 42.0;
-/// The least room to the axis' first label, right of it.
+/// The drum's width, in points: narrower where the names column is.
+const WIDTH: f32 = 22.0;
+const NARROWEST: f32 = 16.0;
+/// The least height it is drawn at.
+const LOWEST: f32 = 20.0;
+/// The least room right of it, to the axis' first label.
 const GAP: f32 = 6.0;
-/// The height it is centered in, from the corner's top; the minimap can make that taller.
-const CORNER_HEIGHT: f32 = 46.0;
-/// Half the height of the ellipse its top looks like.
-const TILT: f32 = 3.5;
-/// The fastest it turns, in points of its surface per second: beyond, the trace on it would
+/// The room above it, below the channel names.
+const ABOVE: f32 = 4.0;
+/// The fastest it turns, in points of its surface per second: beyond, the traces on it would
 /// flicker instead of moving.
-const FASTEST: f32 = 360.0;
-/// Points of its outline and its trace, per half turn.
-const STEPS: usize = 48;
-/// The trace's farthest from the middle of the drum's side, as a share of the side's height.
-const REACH: f32 = 0.36;
+const FASTEST: f32 = 300.0;
+/// The height a trace on it has at least, in points: a higher drum has more of them.
+const TRACE_HEIGHT: f32 = 20.0;
+/// Pieces the half turn in view is drawn in.
+const STEPS: usize = 64;
+/// How much darker (lighter in a dark theme) the surface is at the edges, where it turns
+/// away, from 0 to 1.
+const SHADE: f32 = 0.7;
 
 /// Where the drum is in `corner`, below the channel names, which start `padding` from its
-/// left edge, as the drum does; `None` where that is too small.
+/// left edge, as the drum does: down to the corner's bottom, so it grows with the minimap.
+/// `None` where that is too small.
 pub fn place(corner: Rect, padding: f32) -> Option<Rect> {
-    let height = corner.height().min(CORNER_HEIGHT);
-    let width = (corner.width() - padding - GAP).min(WIDEST);
-    if width < NARROWEST || height < HEIGHT {
+    let height = corner.height() - ABOVE;
+    let width = (corner.width() - padding - GAP).min(WIDTH);
+    if width < NARROWEST || height < LOWEST {
         return None;
     }
-    let top = corner.top() + (height - HEIGHT) / 2.0;
-    let left = corner.left() + padding;
-    Some(Rect::from_min_size(pos2(left, top), vec2(width, HEIGHT)))
+    let left_top = corner.left_top() + vec2(padding, ABOVE);
+    Some(Rect::from_min_size(left_top, vec2(width, height)))
 }
 
 /// How far the drum has turned, and the window it last followed.
@@ -69,51 +72,59 @@ impl Drum {
 
     /// Draws the drum in `rect`, as [`place`] gives it.
     pub fn draw(&self, painter: &Painter, rect: Rect, visuals: &Visuals) {
+        let rect = rect.round_to_pixels(painter.pixels_per_point());
         let radius = rect.width() / 2.0;
-        let middle = rect.center().x;
-        let (top, bottom) = (rect.top() + TILT, rect.bottom() - TILT);
-        // Points at `angle` from the front, on the circle at `y`.
-        let at = |angle: f32, y: f32| pos2(middle + radius * angle.sin(), y + TILT * angle.cos());
-        let front = |y: f32| (0..=STEPS).map(move |i| at(PI * (i as f32 / STEPS as f32 - 0.5), y));
+        // The half turn in view, from edge to edge: evenly spaced angles, which the view from
+        // the front brings closer together towards the edges.
+        let angles = (0..=STEPS).map(|i| PI * (i as f32 / STEPS as f32 - 0.5));
+        let columns: Vec<(f32, f32)> = angles
+            .map(|angle| (angle, rect.center().x + radius * angle.sin()))
+            .collect();
 
-        let edge = Stroke::new(1.0, visuals.weak_text_color());
         let paper = visuals.extreme_bg_color;
-        let mut side: Vec<Pos2> = front(bottom).collect();
-        side.extend([at(PI / 2.0, top), at(-PI / 2.0, top)]);
-        painter.add(Shape::convex_polygon(side, paper, edge));
-
-        let accent = trace_color(visuals);
-        let height = (bottom - top) * REACH;
-        let points: Vec<(Pos2, Color32)> = (0..=2 * STEPS)
-            .map(|i| {
-                let angle = PI * (i as f32 / (2 * STEPS) as f32 - 0.5);
-                let turn = angle + self.turned;
-                let point = at(angle, (top + bottom) / 2.0 - height * trace(turn));
-                // Fading where the side turns away.
-                (point, accent.gamma_multiply(angle.cos().sqrt().max(0.15)))
-            })
-            .collect();
-        for pair in points.windows(2) {
-            painter.line_segment([pair[0].0, pair[1].0], Stroke::new(1.25, pair[0].1));
+        let mut surface = Mesh::default();
+        for &(angle, x) in &columns {
+            let shade = SHADE * (1.0 - angle.cos());
+            let color = paper.lerp_to_gamma(visuals.weak_text_color(), shade);
+            let next = surface.vertices.len() as u32;
+            surface.colored_vertex(pos2(x, rect.top()), color);
+            surface.colored_vertex(pos2(x, rect.bottom()), color);
+            if next > 0 {
+                surface.add_triangle(next - 2, next - 1, next);
+                surface.add_triangle(next - 1, next, next + 1);
+            }
         }
+        painter.add(Shape::mesh(surface));
 
-        let cap: Vec<Pos2> = (0..2 * STEPS)
-            .map(|i| at(TAU * i as f32 / (2 * STEPS) as f32, top))
-            .collect();
-        painter.add(Shape::convex_polygon(
-            cap,
-            paper.lerp_to_gamma(visuals.weak_text_color(), 0.3),
-            edge,
-        ));
+        let inside = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
+        let traces = (rect.height() / TRACE_HEIGHT).floor().max(1.0);
+        let row = rect.height() / traces;
+        let accent = trace_color(visuals);
+        for i in 0..traces as usize {
+            let middle = rect.top() + (i as f32 + 0.5) * row;
+            let point = |&(angle, x): &(f32, f32)| {
+                pos2(x, middle - 0.4 * row * trace(angle + self.turned, i))
+            };
+            for pair in columns.windows(2) {
+                // Fading where the surface turns away.
+                let color = accent.gamma_multiply(0.25 + 0.75 * pair[0].0.cos());
+                let ends = [point(&pair[0]), point(&pair[1])];
+                inside.line_segment(ends, Stroke::new(1.25, color));
+            }
+        }
+        let edge = Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.6));
+        painter.rect_stroke(rect, 2.0, edge, StrokeKind::Inside);
     }
 }
 
-/// The trace around the drum, from -1 to 1, at `angle` around it: a fixed drawing, not the
-/// recording's signal. A slow rhythm with a burst on it, the same after a full turn.
-fn trace(angle: f32) -> f32 {
-    let burst = (-(angle.sin() / 0.3).powi(2)).exp() * f32::from(angle.cos() > 0.0);
-    let slow = 0.3 * (3.0 * angle).sin() + 0.15 * (7.0 * angle + 1.0).sin();
-    (slow + 0.8 * burst * (19.0 * angle).sin()).clamp(-1.0, 1.0)
+/// The `row`th trace around the drum, from -1 to 1, at `angle` around it: a fixed drawing,
+/// not the recording's signal. A slow rhythm with two bursts, the same after a full turn.
+fn trace(angle: f32, row: usize) -> f32 {
+    let shift = 0.9 * row as f32;
+    let angle = angle + shift;
+    let burst = (-(angle.sin() / 0.45).powi(2)).exp();
+    let slow = 0.25 * (2.0 * angle + shift).sin() + 0.15 * (5.0 * angle).sin();
+    (slow + 0.75 * burst * (11.0 * angle).sin()).clamp(-1.0, 1.0)
 }
 
 /// The icon's purple, light enough for a dark theme.

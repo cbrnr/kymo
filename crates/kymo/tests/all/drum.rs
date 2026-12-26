@@ -49,10 +49,10 @@ fn fits_the_corner_or_is_left_out() {
             "{width} {height}"
         );
         assert_eq!(drum.left(), 16.0);
+        // A taller minimap makes it taller, not wider.
+        let taller = place(corner(width, height + 50.0), 6.0).unwrap();
+        assert_eq!(taller.size(), drum.size() + vec2(0.0, 50.0));
     }
-    // A taller minimap doesn't move it.
-    let [a, b] = [46.0, 200.0].map(|height| place(corner(60.0, height), 6.0));
-    assert_eq!(a, b);
     assert_eq!(place(corner(20.0, 46.0), 6.0), None);
     assert_eq!(place(corner(60.0, 20.0), 6.0), None);
 }
