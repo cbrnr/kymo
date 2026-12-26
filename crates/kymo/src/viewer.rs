@@ -202,6 +202,8 @@ pub struct Viewer {
     /// The window moving on by itself.
     playback: Playback,
     playback_speed: Speed,
+    /// Whether the pointer is over the drum, to play or pause with a click.
+    drum_hovered: bool,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
@@ -354,6 +356,7 @@ impl Viewer {
             animations: true,
             playback: Playback::default(),
             playback_speed: Speed::default(),
+            drum_hovered: false,
             missing: 0,
             filters: None,
             filters_at: None,
@@ -1324,10 +1327,8 @@ impl Viewer {
             asked
         } else if info {
             Some(Action::RecordingInfo)
-        } else if minimap.hide {
-            Some(Action::ToggleMinimap)
         } else {
-            None
+            minimap.action
         };
         let types = (self.types != types_before).then(|| {
             self.view.set_type_settings(self.types.clone());

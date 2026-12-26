@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 
 use eframe::egui::emath::GuiRounding as _;
-use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, TextureId, Visuals, pos2, vec2};
+use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, Stroke, TextureId, Visuals, pos2, vec2};
 
 /// The drum's width, in points: narrower where the names column is.
 const WIDTH: f32 = 22.0;
@@ -24,6 +24,8 @@ const MAGNIFIED: (f32, f32) = (1.0, 12.0);
 const CURVE: f32 = 1.0;
 /// How bright the surface is at the edges, where it turns away; 1 at the front.
 const EDGE_LIGHT: f32 = 0.4;
+/// Half the size of the play and pause symbols, in points.
+const SYMBOL: f32 = 5.0;
 /// Strips the surface is drawn in.
 const STEPS: usize = 48;
 
@@ -35,6 +37,18 @@ pub fn place(minimap: Rect, left: f32, padding: f32) -> Option<Rect> {
         let left_top = pos2(left + padding, minimap.top());
         Rect::from_min_size(left_top, vec2(width, minimap.height()))
     })
+}
+
+/// How much wider than in the minimap, `width` points wide, a recording `duration` seconds
+/// long is at the drum's front.
+fn magnified(duration: f32, width: f32) -> f32 {
+    (SPEED * duration / width).clamp(MAGNIFIED.0, MAGNIFIED.1)
+}
+
+/// The seconds of a recording `duration` seconds long in a point at the drum's front, beside a
+/// minimap `width` points wide.
+pub fn seconds_per_point(duration: f32, width: f32) -> f32 {
+    duration / (width * magnified(duration, width))
 }
 
 /// Draws the drum in `rect`, with `textures` over each other around it, each the whole
@@ -51,7 +65,7 @@ pub fn draw(
 ) {
     let rect = rect.round_to_pixels(painter.pixels_per_point());
     let radius = rect.width() / 2.0;
-    let magnified = (SPEED * duration / width).clamp(MAGNIFIED.0, MAGNIFIED.1);
+    let magnified = magnified(duration, width);
     // From edge to edge: where each strip begins, what part of the recording is there, and
     // how bright it is.
     let edges: Vec<(f32, f32, f32)> = (0..=STEPS)
@@ -99,5 +113,29 @@ pub fn draw(
             );
         }
         painter.add(Shape::mesh(mesh));
+    }
+}
+
+/// Draws what a click on the drum in `rect` does over it: pause while `playing`, else play.
+pub fn draw_symbol(painter: &Painter, rect: Rect, playing: bool) {
+    let center = rect.center();
+    painter.circle_filled(center, SYMBOL + 3.0, Color32::from_black_alpha(170));
+    if playing {
+        for side in [-1.0, 1.0] {
+            let bar = Rect::from_center_size(
+                center + vec2(side * 0.45 * SYMBOL, 0.0),
+                vec2(0.45 * SYMBOL, 1.5 * SYMBOL),
+            );
+            painter.rect_filled(bar, 0.5, Color32::WHITE);
+        }
+    } else {
+        // Around its center of mass, so it looks centered.
+        let points = [(-0.45, -0.8), (0.9, 0.0), (-0.45, 0.8)];
+        let points = points.map(|(x, y)| center + SYMBOL * vec2(x, y));
+        painter.add(Shape::convex_polygon(
+            points.to_vec(),
+            Color32::WHITE,
+            Stroke::NONE,
+        ));
     }
 }

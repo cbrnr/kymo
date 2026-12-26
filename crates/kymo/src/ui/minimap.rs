@@ -29,6 +29,7 @@ use kymo_core::service::TileService;
 use kymo_core::tile::SignalVersion;
 use kymo_core::{AnnotationStore, ChannelId, GridId, Recording};
 
+use crate::action::Action;
 use crate::annotations::{self, AnnotationColor, Legend, Mark, Marks, Span};
 use crate::signal::Signal;
 use crate::ui::palette::annotation_color;
@@ -287,8 +288,8 @@ pub struct Shown {
     pub top: Option<f64>,
     /// A new height, in points, before [`height`] limits it.
     pub height: Option<f32>,
-    /// Whether Hide Minimap was chosen.
-    pub hide: bool,
+    /// What the app is to do: hide the minimap, or play as the drum beside it asks.
+    pub action: Option<Action>,
     /// What lies under the pointer.
     pub pointer: Option<Pointer>,
 }
@@ -565,7 +566,7 @@ impl Minimap {
                 ui.close();
             }
             if ui.button(HIDE).clicked() {
-                shown.hide = true;
+                shown.action = Some(Action::ToggleMinimap);
                 ui.close();
             }
         });

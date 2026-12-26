@@ -2,6 +2,7 @@
 //! time axis, scrollbars and the minimap.
 
 use super::*;
+use crate::ui::menus::check_item;
 
 /// Widest the channel names column gets by itself, as a fraction of the trace region and
 /// in ems (the body font's size; "NEDE_FlightParams_0" fits, "POR X - (Point of regard)"
@@ -139,7 +140,7 @@ impl Viewer {
         self.names_edge(ui, id, region.names_width, names_drag, traces);
         // Before the minimap, whose rows follow the filters too.
         self.follow_filters(ui.ctx(), now);
-        let asked = self.show_bars(ui, id, &region);
+        let asked = self.show_bars(ui, id, &region, keymap);
         self.point(ui, &region);
         self.follow_paper_scale(ui.ctx(), traces);
         self.request_tiles(width_px);
@@ -218,6 +219,9 @@ impl Viewer {
             let textures = self.minimap.textures();
             let size = (duration as f32, traces.width());
             drum::draw(ui.painter(), rect, textures, front as f32, size, visuals);
+            if self.drum_hovered {
+                drum::draw_symbol(ui.painter(), rect, self.playing());
+            }
         }
         asked
     }
@@ -327,7 +331,13 @@ impl Viewer {
 
     /// The scrollbars or the minimap, and the view moved as they ask. Returns what the
     /// minimap asked for, its height already limited.
-    fn show_bars(&mut self, ui: &mut Ui, id: egui::Id, region: &Region) -> minimap::Shown {
+    fn show_bars(
+        &mut self,
+        ui: &mut Ui,
+        id: egui::Id,
+        region: &Region,
+        keymap: &Keymap,
+    ) -> minimap::Shown {
         if let Some(bar) = region.time_bar
             && let Some(start) = scrollbar::show(
                 ui,
@@ -341,10 +351,14 @@ impl Viewer {
             self.view.pan(start - self.view.start());
         }
         self.minimap_pointer = None;
-        let asked = match region.minimap {
+        let mut asked = match region.minimap {
             Some(rect) => self.show_minimap(ui, id, region, rect),
             None => minimap::Shown::default(),
         };
+        if let Some(rect) = region.drum {
+            let action = self.turn_drum(ui, id, rect, region.traces.width(), keymap);
+            asked.action = asked.action.or(action);
+        }
         let rows = self.view.rows() as f64;
         if let Some(top) = scrollbar::show(
             ui,
@@ -355,6 +369,50 @@ impl Viewer {
             self.view.top()..self.view.top() + rows,
         ) {
             self.view.set_top(top);
+        }
+        asked
+    }
+
+    /// The drum's input: a click plays or pauses, a drag turns it, the traces following, and
+    /// a right-click offers the playback speeds. Returns what the app is to do.
+    fn turn_drum(
+        &mut self,
+        ui: &Ui,
+        id: egui::Id,
+        rect: Rect,
+        width: f32,
+        keymap: &Keymap,
+    ) -> Option<Action> {
+        let mut asked = None;
+        let playable = self.playable();
+        let response = ui.interact(rect, id.with("drum"), Sense::click_and_drag());
+        let label = if self.playing() { "Pause" } else { "Play" };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, playable, label));
+        self.drum_hovered = playable && response.hovered() && !response.dragged();
+        if playable && response.clicked() {
+            asked = Some(Action::TogglePlayback);
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let duration = self.view.duration();
+            let per_point = drum::seconds_per_point(duration as f32, width);
+            // Later times come from the right.
+            let moved = -response.drag_delta().x * per_point;
+            self.view.pan(f64::from(moved));
+        }
+        response.context_menu(|ui| {
+            ui.weak("Playback Speed");
+            for speed in Speed::ALL {
+                let on = speed == self.playback_speed;
+                if check_item(ui, true, on, true, speed.label(), None).clicked() {
+                    asked = Some(Action::PlaybackSpeed(speed));
+                    ui.close();
+                }
+            }
+        });
+        if playable {
+            let shortcut = shortcut_hint(Action::TogglePlayback, keymap);
+            response.on_hover_text(format!("{label}{shortcut}"));
         }
         asked
     }

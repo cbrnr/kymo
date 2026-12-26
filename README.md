@@ -62,6 +62,7 @@ The following sections show keyboard shortcuts for macOS. On Windows and Linux, 
 
 - Scroll and zoom with the trackpad, mouse wheel, or keyboard. Jump to the beginning or end, go to a specific time, or fit the entire recording on the screen.
 - Play a recording with <kbd>Space</kbd> (**Go → Play**): the traces scroll by themselves, in real time or up to 50 times faster (**Go → Playback Speed**, which Kymo remembers). You can zoom, scale, and move through the recording meanwhile. The status line shows the speed; click it to pause.
+- The drum beside the minimap, after the [kymograph](https://en.wikipedia.org/wiki/Kymograph) that gave Kymo its name, shows the part of the minimap around the current position and turns as you move through the recording. Click it to play or pause, drag it to move, and right-click it to choose the speed.
 - Show times of day instead of times from the start (**View → Show Clock Time**), for example 23:15:30 in an overnight recording, with the date once it runs past midnight. **Go → Go to Time** then takes a time of day, or a time from the start after +.
 - Move through the channels and choose how many to display at once.
 - Hover over a trace to see its value at that point in the status line.
@@ -260,6 +261,9 @@ On Windows and Linux, use <kbd>Ctrl</kbd>, <kbd>Alt</kbd>, and <kbd>Shift</kbd> 
 | Move to another part of the recording | Click or drag the minimap |
 | Resize the minimap | Drag its top edge |
 | Minimap options | Right-click the minimap |
+| Play or pause | Click the drum beside the minimap |
+| Move in small steps | Drag the drum |
+| Playback speed | Right-click the drum |
 
 ## Roadmap
 

@@ -5238,7 +5238,7 @@ fn click_at_time(harness: &mut Harness<'_, KymoApp>, t: f64) {
 }
 
 /// A primary drag from `from` to `to`, through the middle.
-fn drag(harness: &mut Harness<'_, KymoApp>, from: egui::Pos2, to: egui::Pos2) {
+pub(crate) fn drag(harness: &mut Harness<'_, KymoApp>, from: egui::Pos2, to: egui::Pos2) {
     hover(harness, from);
     harness.drag_at(from);
     harness.step();
@@ -11504,7 +11504,7 @@ fn the_minimap_resizes_from_its_top_edge() {
 }
 
 /// A secondary click at `pos`.
-fn secondary_click(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
+pub(crate) fn secondary_click(harness: &mut Harness<'_, KymoApp>, pos: egui::Pos2) {
     hover(harness, pos);
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton {
