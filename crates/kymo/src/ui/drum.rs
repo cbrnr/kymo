@@ -5,9 +5,7 @@
 use std::f32::consts::PI;
 
 use eframe::egui::emath::GuiRounding as _;
-use eframe::egui::{
-    Color32, Mesh, Painter, Rect, Shape, Stroke, StrokeKind, TextureId, Visuals, pos2, vec2,
-};
+use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, TextureId, Visuals, pos2, vec2};
 
 /// The drum's width, in points: narrower where the names column is.
 const WIDTH: f32 = 22.0;
@@ -25,7 +23,7 @@ const MAGNIFIED: (f32, f32) = (1.0, 12.0);
 /// flat strip. More than on a real cylinder, so it shows on one this narrow.
 const CURVE: f32 = 1.0;
 /// How bright the surface is at the edges, where it turns away; 1 at the front.
-const EDGE_LIGHT: f32 = 0.2;
+const EDGE_LIGHT: f32 = 0.4;
 /// Strips the surface is drawn in.
 const STEPS: usize = 48;
 
@@ -102,6 +100,4 @@ pub fn draw(
         }
         painter.add(Shape::mesh(mesh));
     }
-    let edge = Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.6));
-    painter.rect_stroke(rect, 2.0, edge, StrokeKind::Inside);
 }
