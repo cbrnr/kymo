@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Rangef, Rect, Sense, Stroke, StrokeKind, TextureHandle,
-    TextureOptions, Ui, pos2,
+    TextureId, TextureOptions, Ui, pos2,
 };
 use kymo_core::pyramid::Spread;
 use kymo_core::service::TileService;
@@ -849,6 +849,22 @@ impl Minimap {
         self.levels_revision += 1;
     }
 
+    /// The textures of the whole recording that are drawn over each other, `signals` as in
+    /// [`Input::signals`]: the signals, the annotations over the strip's height and those of
+    /// channels.
+    pub fn textures(&self, signals: bool) -> impl Iterator<Item = TextureId> {
+        let rows = signals && !self.rows.is_empty();
+        let marks = rows && !self.row_marks.is_empty();
+        [
+            self.signal_texture.as_ref().filter(|_| rows),
+            self.texture.as_ref(),
+            self.row_texture.as_ref().filter(|_| marks),
+        ]
+        .into_iter()
+        .flatten()
+        .map(TextureHandle::id)
+    }
+
     fn paint(&self, ui: &Ui, rect: Rect, window: Rect, hot: bool, resizing: bool, signals: bool) {
         let visuals = ui.visuals();
         let ppp = ui.pixels_per_point();
@@ -856,21 +872,9 @@ impl Minimap {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         if signals {
             painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
-            if !self.rows.is_empty()
-                && let Some(texture) = &self.signal_texture
-            {
-                painter.image(texture.id(), rect, uv, Color32::WHITE);
-            }
         }
-        if let Some(texture) = &self.texture {
-            painter.image(texture.id(), rect, uv, Color32::WHITE);
-        }
-        if signals
-            && !self.rows.is_empty()
-            && !self.row_marks.is_empty()
-            && let Some(texture) = &self.row_texture
-        {
-            painter.image(texture.id(), rect, uv, Color32::WHITE);
+        for texture in self.textures(signals) {
+            painter.image(texture, rect, uv, Color32::WHITE);
         }
         let grid = visuals.widgets.noninteractive.bg_stroke.color;
 

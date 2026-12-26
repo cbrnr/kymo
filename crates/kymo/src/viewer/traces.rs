@@ -213,10 +213,11 @@ impl Viewer {
         }
         self.draw_names(&painter, &region, &slots, visuals);
         if let Some(rect) = region.drum {
-            let seconds = ui.input(|i| i.stable_dt);
-            let (window, radius) = (self.view.shown(), rect.width() / 2.0);
-            self.drum.follow(window, traces.width(), seconds, radius);
-            self.drum.draw(ui.painter(), rect, visuals);
+            let (window, duration) = (self.view.shown(), self.view.duration());
+            let front = (window.start + window.end) / 2.0 / duration;
+            let textures = self.minimap.textures(self.minimap_signals);
+            let width = traces.width();
+            drum::draw(ui.painter(), rect, textures, front as f32, width, visuals);
         }
         asked
     }
@@ -279,13 +280,7 @@ impl Viewer {
                 pos2(full.right(), traces.bottom()),
             ),
             minimap,
-            drum: drum::place(
-                Rect::from_min_max(
-                    pos2(full.left(), traces.bottom()),
-                    pos2(traces.left(), full.bottom()),
-                ),
-                NAME_PADDING,
-            ),
+            drum: minimap.and_then(|rect| drum::place(rect, full.left(), NAME_PADDING)),
             size_px: [(right - left) as u32, (bottom - top) as u32],
             ppp,
             names_width,
