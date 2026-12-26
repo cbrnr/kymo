@@ -132,6 +132,7 @@ impl Viewer {
             0.0
         };
         self.advance_window(ui.ctx(), now, seconds);
+        self.play_on(ui, now, width_px);
         let names_drag = region.names_drag.clone();
         self.names_edge(ui, id, region.names_width, names_drag, traces);
         // Before the minimap, whose rows follow the filters too.
@@ -276,6 +277,27 @@ impl Viewer {
             names_drag: narrowest_drag..=widest_drag,
             small,
             body,
+        }
+    }
+
+    /// Moves the window on while the recording plays, and stops at its end.
+    fn play_on(&mut self, ui: &Ui, now: f64, width_px: u32) {
+        if !self.playback.playing() {
+            return;
+        }
+        // Changes on their way (a zoom, a jump) arrive first, as a pan would cut them short.
+        let changing = self.view.changing();
+        let held = changing || ui.input(|i| i.pointer.any_down() || i.modifiers.shift);
+        let start = self.view.start();
+        let pixel = self.view.span() / f64::from(width_px.max(1));
+        let speed = f64::from(self.playback_speed.factor());
+        if let Some(next) = self.playback.advance(now, speed, held, start, pixel) {
+            self.view.pan(next - start);
+        }
+        if self.view.at_end() && !changing {
+            self.playback.pause();
+        } else {
+            ui.ctx().request_repaint();
         }
     }
 

@@ -576,7 +576,7 @@ fn brute_mean(channel: u32, range: Range<u64>) -> Option<f64> {
             n += 1;
         }
     }
-    (n > 0).then(|| sum / n as f64)
+    (n > 0).then_some(sum / n as f64)
 }
 
 fn close(a: f64, b: f64) -> bool {

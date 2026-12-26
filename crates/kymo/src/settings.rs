@@ -10,6 +10,7 @@ use kymo_core::tile::DEFAULT_BUDGET;
 use crate::annotations::{AnnotationColors, Rgb};
 use crate::display::Calibrations;
 use crate::filters::{self, TypeFilters};
+use crate::playback::Speed;
 use crate::render::DEFAULT_GPU_BUDGET;
 use crate::types::{TypeSet, TypeSettings};
 use crate::ui::minimap;
@@ -51,6 +52,7 @@ const MINIMAP_HEIGHT_KEY: &str = "kymo.minimap_height";
 const MINIMAP_SIGNALS_KEY: &str = "kymo.minimap_signals";
 const CLOCK_TIME_KEY: &str = "kymo.clock_time";
 const PAPER_SCALE_KEY: &str = "kymo.paper_scale";
+const PLAYBACK_SPEED_KEY: &str = "kymo.playback_speed";
 const THEME_KEY: &str = "kymo.theme";
 const ANIMATIONS_KEY: &str = "kymo.animations";
 const ANNOTATION_COLORS_KEY: &str = "kymo.annotation_colors";
@@ -199,6 +201,8 @@ pub struct Settings {
     pub clock_time: bool,
     /// Whether amplitudes are per millimeter on screen and time a paper speed, as on paper.
     pub paper_scale: bool,
+    /// How fast recordings play.
+    pub playback_speed: Speed,
     /// Per channel type: its color, Remove Offset, and scaling each channel on its own.
     pub types: TypeSettings,
     /// Per channel type: the cutoffs its channels are filtered with while Apply Filters is
@@ -232,6 +236,7 @@ impl Default for Settings {
             minimap_signals: true,
             clock_time: false,
             paper_scale: false,
+            playback_speed: Speed::default(),
             types: TypeSettings::default(),
             filters: TypeFilters::default(),
             theme: Theme::System,
@@ -293,6 +298,9 @@ impl Settings {
             paper_scale: get(PAPER_SCALE_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.paper_scale),
+            playback_speed: get(PLAYBACK_SPEED_KEY)
+                .and_then(|v| Speed::parse(&v))
+                .unwrap_or(defaults.playback_speed),
             types: {
                 let mut types = get(CHANNEL_TYPES_KEY)
                     .map(|text| parse_types(&text))
@@ -335,6 +343,7 @@ impl Settings {
         storage.set_string(MINIMAP_SIGNALS_KEY, self.minimap_signals.to_string());
         storage.set_string(CLOCK_TIME_KEY, self.clock_time.to_string());
         storage.set_string(PAPER_SCALE_KEY, self.paper_scale.to_string());
+        storage.set_string(PLAYBACK_SPEED_KEY, self.playback_speed.factor().to_string());
         storage.set_string(CHANNEL_TYPES_KEY, format_types(&self.types));
         storage.set_string(SENSITIVITIES_KEY, format_sensitivities(&self.types));
         storage.set_string(FILTERS_KEY, format_filters(&self.filters));
@@ -383,6 +392,7 @@ impl Settings {
             minimap_signals: self.minimap_signals,
             clock_time: self.clock_time,
             paper_scale: self.paper_scale,
+            playback_speed: self.playback_speed,
             types: self.types,
             filters: self.filters,
             theme: self.theme,

@@ -4,6 +4,7 @@
 use kymo_core::stim::{EventOptions, EventRule};
 
 use crate::keymap::Platform;
+use crate::playback::Speed;
 
 /// A command from a key or a menu item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -44,6 +45,11 @@ pub enum Action {
     ToEnd,
     /// Asks for a time and moves the window to start there.
     GoToTime,
+    /// Lets the window move through the recording by itself, or stops it (see
+    /// [`crate::playback`]).
+    TogglePlayback,
+    /// Plays this fast, now or from the next time on (a setting, real time by default).
+    PlaybackSpeed(Speed),
     ZoomIn,
     ZoomOut,
     /// 20 s from the current start.
@@ -126,7 +132,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 63] = [
+    pub const ALL: [Action; 70] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -149,6 +155,13 @@ impl Action {
         Action::ToStart,
         Action::ToEnd,
         Action::GoToTime,
+        Action::TogglePlayback,
+        Action::PlaybackSpeed(Speed::X1),
+        Action::PlaybackSpeed(Speed::X2),
+        Action::PlaybackSpeed(Speed::X5),
+        Action::PlaybackSpeed(Speed::X10),
+        Action::PlaybackSpeed(Speed::X20),
+        Action::PlaybackSpeed(Speed::X50),
         Action::ZoomIn,
         Action::ZoomOut,
         Action::DefaultWindow,
@@ -218,6 +231,8 @@ impl Action {
             Action::ToStart => "Start of Recording",
             Action::ToEnd => "End of Recording",
             Action::GoToTime => "Go to Time…",
+            Action::TogglePlayback => "Play / Pause",
+            Action::PlaybackSpeed(speed) => speed.label(),
             Action::ZoomIn => "Zoom In",
             Action::ZoomOut => "Zoom Out",
             Action::DefaultWindow => "Default Window",
@@ -274,6 +289,7 @@ impl Action {
                 | Action::ToggleClockTime
                 | Action::TogglePaperScale
                 | Action::ToggleFilters
+                | Action::PlaybackSpeed(_)
                 | Action::StimEveryChange
                 | Action::StimFromZero
                 | Action::StimIncreasing
@@ -283,13 +299,16 @@ impl Action {
     }
 
     /// Whether the checkable action is one choice of several that exclude each other (the
-    /// stim annotation rules), shown with a radio button in the egui menus. Native menus
+    /// playback speeds, the stim annotation rules), shown with a radio button in the egui menus. Native menus
     /// keep the checkmark: macOS marks such choices that way too, and muda has no radio
     /// items for Windows.
     pub fn radio(self) -> bool {
         matches!(
             self,
-            Action::StimEveryChange | Action::StimFromZero | Action::StimIncreasing
+            Action::PlaybackSpeed(_)
+                | Action::StimEveryChange
+                | Action::StimFromZero
+                | Action::StimIncreasing
         )
     }
 
@@ -341,6 +360,7 @@ impl Action {
                 | Action::ToggleMinimap
                 | Action::ToggleClockTime
                 | Action::TogglePaperScale
+                | Action::PlaybackSpeed(_)
         )
     }
 

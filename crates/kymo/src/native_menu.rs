@@ -19,7 +19,7 @@ use muda::{
 };
 
 use crate::action::Action;
-use crate::keymap::{Chord, Platform};
+use crate::keymap::{Chord, Keymap, Platform};
 use crate::menu::{Item, Role, SystemItem, menu_bar};
 use crate::recent::Recent;
 use crate::render::adapter_label;
@@ -35,8 +35,9 @@ pub struct NativeMenu {
     items: Vec<(Action, Entry)>,
     actions: HashMap<MenuId, Action>,
     events: Receiver<MenuId>,
+    platform: Platform,
     /// What each item showed at the last [`update`](Self::update).
-    shown: HashMap<Action, (bool, Option<bool>)>,
+    shown: HashMap<Action, (bool, Option<bool>, Option<&'static str>)>,
     /// File → Open Recent, and the labels it shows (`None` until first filled).
     recent: Option<Submenu>,
     recent_shown: Option<Vec<String>>,
@@ -75,6 +76,7 @@ pub fn key_accelerator(chord: Chord) -> Option<KeyAccelerator> {
         EguiKey::Delete => Some(Key::Named(NamedKey::Delete)),
         EguiKey::Escape => Some(Key::Named(NamedKey::Escape)),
         EguiKey::F10 => Some(Key::Named(NamedKey::F10)),
+        EguiKey::Space => character(" "),
         EguiKey::Plus => character("+"),
         EguiKey::Minus => character("-"),
         EguiKey::Equals => character("="),
@@ -171,6 +173,7 @@ impl NativeMenu {
             items,
             actions,
             events,
+            platform,
             shown: HashMap::new(),
             recent,
             recent_shown: None,
@@ -296,22 +299,33 @@ impl NativeMenu {
     }
 
     /// The actions of the menu items chosen since the last call.
-    pub fn poll(&self) -> Vec<Action> {
-        self.events
-            .try_iter()
+    pub fn poll(&mut self) -> Vec<Action> {
+        let chosen: Vec<Action> = (self.events.try_iter())
             .filter_map(|id| self.actions.get(&id).copied())
-            .collect()
+            .collect();
+        // Choosing a checkable item flips its checkmark, also where nothing changes (the
+        // current one of several choices): the next update sets it again.
+        for action in &chosen {
+            self.shown.remove(action);
+        }
+        chosen
     }
 
     /// Enables, disables and checks items as `state` says; touches only what changed.
     pub fn update(&mut self, state: &dyn MenuState) {
         for (action, entry) in &self.items {
-            let now = (state.enabled(*action), state.checked(*action));
+            let label = state.label(*action);
+            let now = (state.enabled(*action), state.checked(*action), label);
             if self.shown.get(action) == Some(&now) {
                 continue;
             }
             match entry {
-                Entry::Plain(item) => item.set_enabled(now.0),
+                Entry::Plain(item) => {
+                    item.set_enabled(now.0);
+                    if let Some(label) = label {
+                        item.set_text(item_text(label, Keymap::chord(*action), self.platform));
+                    }
+                }
                 Entry::Check(item) => {
                     item.set_enabled(now.0);
                     item.set_checked(now.1.unwrap_or(false));
@@ -327,6 +341,16 @@ impl NativeMenu {
             }
             self.recent_shown = Some(labels);
         }
+    }
+}
+
+/// An item's `label`, with its shortcut where the menu only shows it.
+fn item_text(label: &str, shortcut: Option<Chord>, platform: Platform) -> String {
+    match shortcut {
+        Some(chord) if !platform.menu_takes_shortcuts() => {
+            format!("{label}\t{}", chord.display(platform))
+        }
+        _ => label.to_owned(),
     }
 }
 
@@ -369,12 +393,7 @@ fn append(
                 attached,
                 checkable,
             } => {
-                let text = match shortcut {
-                    Some(chord) if !platform.menu_takes_shortcuts() => {
-                        format!("{label}\t{}", chord.display(platform))
-                    }
-                    _ => (*label).to_owned(),
-                };
+                let text = item_text(label, *shortcut, platform);
                 let accelerator = shortcut.filter(|_| *attached).and_then(key_accelerator);
                 let entry = if *checkable {
                     let item = CheckMenuItem::with_id(action_id(*action), text, true, false, None);

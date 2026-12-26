@@ -28,6 +28,7 @@ mod motion;
 mod native_menu;
 mod opened;
 mod palette;
+mod playback;
 mod readout;
 mod render;
 mod row_values;

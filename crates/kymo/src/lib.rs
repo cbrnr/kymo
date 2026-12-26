@@ -24,6 +24,7 @@ pub mod native_menu;
 #[path = "no_native_menu.rs"]
 pub mod native_menu;
 pub mod opened;
+pub mod playback;
 pub mod recent;
 pub mod render;
 pub mod row_values;

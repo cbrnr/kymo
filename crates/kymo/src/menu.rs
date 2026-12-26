@@ -5,6 +5,7 @@ use eframe::egui::Key;
 
 use crate::action::Action;
 use crate::keymap::{Chord, Keymap, Platform};
+use crate::playback::Speed;
 
 /// Items the system provides on macOS, with their standard behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,6 +245,12 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         role: Role::Plain,
         items: vec![
             a(Action::GoToTime),
+            Item::Separator,
+            a(Action::TogglePlayback),
+            Item::Submenu {
+                title: "Playback Speed",
+                items: Speed::ALL.map(|s| a(Action::PlaybackSpeed(s))).to_vec(),
+            },
             Item::Separator,
             a(Action::ToStart),
             a(Action::ToEnd),

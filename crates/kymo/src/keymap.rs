@@ -179,6 +179,7 @@ pub const BINDINGS: &[(Action, Chord)] = &[
     (Action::PageLeft, Chord::alt(Key::ArrowLeft)),
     (Action::PageRight, Chord::alt(Key::ArrowRight)),
     (Action::GoToTime, Chord::cmd(Key::G)),
+    (Action::TogglePlayback, Chord::key(Key::Space)),
     (Action::ToStart, Chord::cmd(Key::ArrowLeft)),
     (Action::ToStart, Chord::key(Key::Home)),
     (Action::ToEnd, Chord::cmd(Key::ArrowRight)),

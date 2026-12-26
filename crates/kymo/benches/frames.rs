@@ -3,7 +3,7 @@
 //! the keys and the trackpad do:
 //!
 //! ```text
-//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter HIGH LOW]
+//! cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play SPEED] [--filter HIGH LOW]
 //! ```
 //!
 //! The window (1280×800, vsync off, drawing continuously) opens FILE at the default view
@@ -42,6 +42,13 @@
 //!   [`EDIT_FRAMES`] frames from the traces' left edge to near their right; then Default
 //!   Window (not timed) returns to the opening view, inside the measurement.
 //!
+//! With `--play`, then playback at that speed instead of the steps above, with vsync on, as
+//! in the app:
+//!
+//! - **play:** [`PLAY_FRAMES`] frames of it. The report also says how far the window moved from frame
+//!   to frame: whole pixels, which should differ by one at most, also where a frame came
+//!   late.
+//!
 //! With `--edit`, then annotation editing, one input per frame (for the target of 60 Hz
 //! with 10,000 annotations, `kymo-testgen edf+c-annotations`): annotation mode on,
 //!
@@ -72,6 +79,7 @@ use kymo::action::Action;
 use kymo::app::{KymoApp, Menus, Options};
 use kymo::filters::{self, Side, TypeFilters};
 use kymo::keymap::Platform;
+use kymo::playback::Speed;
 use kymo::settings::{Settings, TraceWidth, UNLIMITED};
 use kymo::ui::gpu::Gpu;
 use kymo::view::ViewState;
@@ -99,6 +107,8 @@ const PINCHES_PER_DOUBLING: f32 = 16.0;
 /// Frames of each editing drag, moving the pointer a point per frame.
 const EDIT_FRAMES: usize = 120;
 const UNDO_STEPS: usize = 20;
+/// Frames the recording plays for with `--play`: 20 s at 60 Hz.
+const PLAY_FRAMES: usize = 1200;
 
 fn main() {
     // `cargo bench` passes `--bench`.
@@ -117,6 +127,14 @@ fn main() {
     let fresh = args.iter().any(|a| a == "--fresh");
     let edit = args.iter().any(|a| a == "--edit");
     let measure = args.iter().any(|a| a == "--measure");
+    let play = rest.iter().position(|a| a == "--play").map(|at| {
+        let speed = rest.drain(at..rest.len().min(at + 2)).nth(1);
+        speed.and_then(|s| Speed::parse(&s)).unwrap_or_else(|| {
+            let speeds = Speed::ALL.map(|s| s.factor().to_string());
+            eprintln!("--play takes a speed: {}", speeds.join(", "));
+            std::process::exit(2);
+        })
+    });
     let settings = Settings {
         trace_width: if args.iter().any(|a| a == "--thin") {
             TraceWidth::Thin
@@ -133,6 +151,7 @@ fn main() {
         // The sidecars of a long recording can be larger than the limit, which would delete
         // the filtered signal's as the recording opens, and others in the user's cache.
         disk_cache_mb: UNLIMITED,
+        playback_speed: play.unwrap_or_default(),
         ..Settings::default()
     };
     let files: Vec<PathBuf> = rest
@@ -148,12 +167,12 @@ fn main() {
     let [path] = &files[..] else {
         if args.is_empty() {
             eprintln!(
-                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter HIGH LOW]`"
+                "skipping: run `cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play SPEED] [--filter HIGH LOW]`"
             );
             return;
         }
         eprintln!(
-            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--filter HIGH LOW]"
+            "usage: cargo bench -p kymo --bench frames -- FILE [--fresh] [--thin|--thick] [--minimap] [--edit] [--measure] [--play SPEED] [--filter HIGH LOW]"
         );
         std::process::exit(2);
     };
@@ -183,6 +202,7 @@ fn main() {
         filter,
         fresh,
         measure,
+        play: play.is_some(),
         edit,
     };
     let report = run(path, sidecar_dir, settings.clone(), sequence);
@@ -301,7 +321,9 @@ fn run(path: &Path, sidecar_dir: PathBuf, settings: Settings, sequence: Sequence
         ..Default::default()
     };
     native.wgpu_options.wgpu_setup = kymo::render::wgpu_setup();
-    native.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+    if !sequence.play {
+        native.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+    }
     eframe::run_native(
         "kymo-bench",
         native,
@@ -336,6 +358,8 @@ struct Sequence {
     fresh: bool,
     /// Whether a measurement comes before the view phases.
     measure: bool,
+    /// Whether the recording plays instead of the view phases.
+    play: bool,
     /// Whether annotation editing follows them.
     edit: bool,
 }
@@ -351,6 +375,7 @@ enum Phase {
     Measure,
     /// Default Window, after measuring (not timed).
     MeasureBack,
+    Play,
     Pan,
     ZoomOut,
     ZoomIn,
@@ -371,9 +396,10 @@ enum Phase {
 }
 
 impl Phase {
-    const MEASURED: [Phase; 16] = [
+    const MEASURED: [Phase; 17] = [
         Phase::Filter,
         Phase::Measure,
+        Phase::Play,
         Phase::Pan,
         Phase::ZoomOut,
         Phase::ZoomIn,
@@ -398,6 +424,7 @@ impl Phase {
             Phase::MeasureFit => "fit",
             Phase::Measure => "measure",
             Phase::MeasureBack => "back",
+            Phase::Play => "play",
             Phase::Pan => "pan",
             Phase::ZoomOut => "zoom out",
             Phase::ZoomIn => "zoom in",
@@ -442,7 +469,8 @@ impl Phase {
             Phase::FilterOverview => Phase::MeasureFit,
             Phase::MeasureFit => Phase::Measure,
             Phase::Measure => Phase::MeasureBack,
-            Phase::MeasureBack => Phase::Pan,
+            Phase::MeasureBack => Phase::Play,
+            Phase::Play => Phase::Pan,
             Phase::Pan => Phase::ZoomOut,
             Phase::ZoomOut => Phase::ZoomIn,
             Phase::ZoomIn => Phase::PageDown,
@@ -559,6 +587,17 @@ impl Script {
                 Phase::MeasureBack => {
                     (self.count == 0).then_some(Input::Key(Action::DefaultWindow))
                 }
+                Phase::Play if !self.sequence.play => None,
+                Phase::Play => match self.count {
+                    0 | PLAY_FRAMES => Some(Input::Key(Action::TogglePlayback)),
+                    1..PLAY_FRAMES => Some(Input::Wait),
+                    _ => {
+                        // Instead of the view phases.
+                        self.count = 0;
+                        self.phase = Phase::EditMode;
+                        continue;
+                    }
+                },
                 Phase::Pan => (self.count < PAN_STEPS).then_some(Input::Key(Action::PanRight)),
                 Phase::ZoomOut => (!whole).then_some(Input::Key(Action::ZoomOut)),
                 Phase::ZoomIn => (self.count < self.undo).then_some(Input::Key(Action::ZoomIn)),
@@ -643,6 +682,8 @@ struct Report {
     /// The farthest the traces were drawn beyond the edges in the overscroll phase, in
     /// fractions of the trace area's width and height.
     overscroll: [f64; 2],
+    /// Where the window started at each frame while playing, in seconds.
+    played: Vec<f64>,
 }
 
 impl Report {
@@ -707,6 +748,20 @@ impl Report {
             100.0 * self.overscroll[0],
             100.0 * self.overscroll[1]
         );
+        // Without the first frames, which fill the display's queue at once.
+        let steps: Vec<f64> = (self.played.windows(2).skip(60))
+            .map(|w| w[1] - w[0])
+            .collect();
+        if !steps.is_empty() {
+            let least = steps.iter().copied().fold(f64::INFINITY, f64::min);
+            let steps = Stats::of(steps);
+            println!(
+                "playback: {} per frame (p50), {} to {}",
+                ms(steps.p50),
+                ms(least),
+                ms(steps.max)
+            );
+        }
         if let Some((s, phase)) = self.overview {
             println!(
                 "filtered overview: complete {s:.1} s after the start, in {}",
@@ -911,6 +966,10 @@ impl eframe::App for Bench {
 
         let started = Instant::now();
         self.app.frame(ui);
+        if let Some(viewer) = self.app.viewer().filter(|v| v.playing()) {
+            let start = viewer.view().start();
+            self.report.borrow_mut().played.push(start);
+        }
         self.last_frame = Some((now, phase, started.elapsed().as_secs_f64()));
         ctx.request_repaint();
         if let Some(error) = self.app.error() {

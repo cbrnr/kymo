@@ -349,7 +349,7 @@ pub(crate) fn effective_rate(segments: &[Segment]) -> Option<f64> {
             seconds += step * (s.len - 1) as f64;
         }
     }
-    (samples > 0.0 && seconds > 0.0).then(|| samples / seconds)
+    (samples > 0.0 && seconds > 0.0).then_some(samples / seconds)
 }
 
 /// A stream's grid: its pieces (times relative to `t0`), and where each segment's samples

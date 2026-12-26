@@ -26,6 +26,7 @@ use crate::document::{self, Document, Loading, error_text, file_name, format_dur
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::opened::Inbox;
+use crate::playback::Speed;
 use crate::recent::Recent;
 use crate::save::write_file;
 use crate::settings::{
@@ -773,6 +774,9 @@ impl KymoApp {
             minimap: self.options.settings.minimap,
             clock_time: self.options.settings.clock_time,
             paper_scale: self.options.settings.paper_scale,
+            playback_speed: self.options.settings.playback_speed,
+            playable: viewer.is_some_and(Viewer::playable),
+            playing: viewer.is_some_and(Viewer::playing),
             filters: self.filters_on && viewer.is_some(),
             start_time: viewer.is_none_or(Viewer::has_start_time),
             stim: viewer.is_some_and(Viewer::has_stim),
@@ -1021,7 +1025,7 @@ impl KymoApp {
 
         let mut actions = self
             .native_menu
-            .as_ref()
+            .as_mut()
             .map(NativeMenu::poll)
             .unwrap_or_default();
         actions.extend(self.key_actions(&ctx));
@@ -1378,6 +1382,10 @@ impl KymoApp {
                 paper_scale: !self.options.settings.paper_scale,
                 ..self.options.settings.clone()
             }),
+            Action::PlaybackSpeed(speed) => self.set_settings(Settings {
+                playback_speed: speed,
+                ..self.options.settings.clone()
+            }),
             Action::ToggleFilters => {
                 let filters = &self.options.settings.filters;
                 if self.filters_on || self.viewer().is_some_and(|v| v.filtered_by(filters)) {
@@ -1419,16 +1427,20 @@ impl KymoApp {
     }
 
     /// The actions of this frame's key presses, unless a text field has the keyboard. Esc
-    /// with a menu or popup open only closes it. While a window over the recording is
-    /// active, it has the keys without ⌘ (Ctrl), as the system's active window does, but Esc
-    /// (which closes it) and F10 (the menus').
+    /// with a menu or popup open only closes it, and Space picks from it. While a window over
+    /// the recording is active, it has the keys without ⌘ (Ctrl), as the system's active
+    /// window does, but Esc (which closes it) and F10 (the menus').
     fn key_actions(&self, ctx: &egui::Context) -> Vec<Action> {
         if ctx.text_edit_focused() || self.asking() {
             return Vec::new();
         }
         let window = self.windows.active().is_some();
-        let to_window = |action: Action, modifiers: egui::Modifiers| {
-            window && !modifiers.command && !matches!(action, Action::Deselect | Action::ShowMenu)
+        let ignored = |action: Action, modifiers: egui::Modifiers, repeat: bool| {
+            let to_window = window
+                && !modifiers.command
+                && !matches!(action, Action::Deselect | Action::ShowMenu);
+            // Holding Space plays or pauses once.
+            to_window || repeat && action == Action::TogglePlayback
         };
         // Esc in a text field: egui took the keyboard back before this frame's widgets.
         let popup = egui::Popup::is_any_open(ctx) || self.viewer().is_some_and(Viewer::was_typing);
@@ -1440,27 +1452,29 @@ impl KymoApp {
                         key,
                         pressed: true,
                         modifiers,
+                        repeat,
                         ..
                     } if self.menu_takes_keys() => self
                         .keymap
                         .egui_action(key, modifiers)
-                        .filter(|&a| !to_window(a, modifiers)),
+                        .filter(|&a| !ignored(a, modifiers, repeat)),
                     Event::Key {
                         key,
                         pressed: true,
                         modifiers,
+                        repeat,
                         ..
                     } => self
                         .keymap
                         .action(key, modifiers)
-                        .filter(|&a| !to_window(a, modifiers)),
+                        .filter(|&a| !ignored(a, modifiers, repeat)),
                     _ => None,
                 })
                 .collect()
         });
         actions
             .into_iter()
-            .filter(|&a| !(popup && a == Action::Deselect))
+            .filter(|&a| !(popup && matches!(a, Action::Deselect | Action::TogglePlayback)))
             .collect()
     }
 
@@ -2186,6 +2200,10 @@ struct AppMenuState {
     minimap: bool,
     clock_time: bool,
     paper_scale: bool,
+    playback_speed: Speed,
+    /// Whether there is more to play than the window shows.
+    playable: bool,
+    playing: bool,
     filters: bool,
     /// Whether the recording has a start time for Show Clock Time; true without one.
     start_time: bool,
@@ -2221,6 +2239,7 @@ impl MenuState for AppMenuState {
             }
             Action::SelectBadChannels => self.bad_channels,
             Action::ToggleClockTime => self.start_time,
+            Action::TogglePlayback => self.playable,
             Action::ShowMenu => self.menu_button,
             Action::OpenRecent(index) => usize::from(index) < self.recent.len(),
             Action::ClearRecent => !self.recent.is_empty(),
@@ -2240,10 +2259,15 @@ impl MenuState for AppMenuState {
             // Off where it can't apply.
             Action::ToggleClockTime => Some(self.clock_time && self.start_time),
             Action::TogglePaperScale => Some(self.paper_scale),
+            Action::PlaybackSpeed(speed) => Some(speed == self.playback_speed),
             Action::ToggleFilters => Some(self.filters),
             Action::ToggleEditing => Some(self.editing),
             _ => action.stim_checked(self.stim_options),
         }
+    }
+
+    fn label(&self, action: Action) -> Option<&'static str> {
+        (action == Action::TogglePlayback).then_some(if self.playing { "Pause" } else { "Play" })
     }
 
     fn recent(&self) -> Vec<String> {

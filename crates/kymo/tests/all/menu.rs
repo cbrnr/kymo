@@ -7,6 +7,7 @@ use eframe::egui::Modifiers;
 use kymo::action::Action;
 use kymo::keymap::{BINDINGS, Chord, Keymap, Platform};
 use kymo::menu::{Item, Role, SystemItem, leaves, menu_bar, taken_chords};
+use kymo::playback::Speed;
 
 fn modifiers(platform: Platform, chord: Chord) -> Modifiers {
     let mac = platform == Platform::Mac;
@@ -284,6 +285,7 @@ fn only_command_shortcuts_are_attached() {
                             | Action::ToggleClockTime
                             | Action::TogglePaperScale
                             | Action::ToggleFilters
+                            | Action::PlaybackSpeed(_)
                             | Action::StimEveryChange
                             | Action::StimFromZero
                             | Action::StimIncreasing
@@ -317,6 +319,8 @@ fn grays_out_what_needs_a_recording() {
             Action::TogglePaperScale,
         ]
         .into();
+        // For the next recording.
+        expected.extend(Speed::ALL.map(Action::PlaybackSpeed));
         if platform != Platform::Mac {
             expected.insert(Action::About);
             expected.insert(Action::ToggleMenuBar);

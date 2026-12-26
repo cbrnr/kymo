@@ -8,7 +8,7 @@ use kymo::view::{
     Area, DEFAULT_ROWS, SCALE_STEP, SENSITIVITIES, ScaleGroup, Snap, UnitKey, ViewState,
     snap_sensitivity, snap_speed,
 };
-use kymo_core::testing::NoReader;
+use kymo_core::testing::{NoReader, single_grid};
 use kymo_core::tile::{Direction, prefetch, tiles_for_view};
 use kymo_core::{
     Channel, ChannelId, ChannelKind, Grid, GridId, Header, Opened, Quantity, Recording, SampleType,
@@ -16,7 +16,7 @@ use kymo_core::{
 };
 use proptest::prelude::*;
 
-use crate::common::KINDS;
+use crate::common::{KINDS, i16_rows};
 
 /// `eeg` EEG channels in µV at 1000 Hz, plus an EOG channel in mV and a stim channel at
 /// 250 Hz, over `seconds`.
@@ -2128,4 +2128,25 @@ fn sensitivities_are_in_the_types_quantity_or_the_channels_unit() {
     let mut types = types::TypeSettings::default();
     types.set_sensitivity(&ChannelKind::STIM, Some(1.0));
     assert_eq!(types.sensitivity(&ChannelKind::STIM), None);
+}
+
+/// Every window that can't move any further is at the end, also where its start and length
+/// don't add up to the duration, by rounding.
+#[test]
+fn the_end_is_found_despite_rounding() {
+    let mut rounded = 0;
+    for i in 0..400 {
+        let rate = 100.0 + f64::from(i) * 1.37;
+        let data = i16_rows(vec![vec![0.0; 20_011]]);
+        let recording = Recording::new(single_grid(rate, data)).unwrap().0;
+        let mut view = ViewState::new(&recording);
+        view.zoom(1.3 + f64::from(i) * 0.01, 0.0);
+        assert!(!view.at_end());
+        view.apply(Action::ToEnd);
+        assert!(view.at_end());
+        // Drawn there at once.
+        view.advance(0.0, 0.0);
+        rounded += usize::from(view.time().end < view.duration());
+    }
+    assert!(rounded > 0, "nothing was rounded");
 }

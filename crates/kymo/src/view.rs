@@ -428,6 +428,12 @@ impl ViewState {
         }
     }
 
+    /// Whether the window lies at the recording's end, or is on its way there.
+    pub fn at_end(&self) -> bool {
+        // As `clamp` puts it there: `start + span` may round to less than the duration.
+        self.start >= self.duration - self.span
+    }
+
     /// Seconds drawn across the trace area: [`time`](Self::time), moved by the
     /// [`overscroll`](Self::overscroll), so beyond the recording's edges while rubber
     /// banding.
@@ -747,7 +753,7 @@ impl ViewState {
     /// changes sent the window; `None` without it.
     pub fn speed(&self) -> Option<f64> {
         let [width, _] = self.area_mm?;
-        self.paper_scale.then(|| width / self.span)
+        self.paper_scale.then_some(width / self.span)
     }
 
     /// Makes the span that of the paper speed set (see
@@ -1353,6 +1359,7 @@ impl ViewState {
             }
             Action::Open
             | Action::GoToTime
+            | Action::TogglePlayback
             | Action::OpenRecent(_)
             | Action::ClearRecent
             | Action::Close
@@ -1372,6 +1379,7 @@ impl ViewState {
             | Action::TogglePaperScale
             | Action::ToggleFilters
             | Action::Filters
+            | Action::PlaybackSpeed(_)
             | Action::AutoScale
             | Action::StimEveryChange
             | Action::StimFromZero

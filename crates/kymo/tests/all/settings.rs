@@ -7,6 +7,7 @@ use eframe::egui::Color32;
 use kymo::annotations::AnnotationColors;
 use kymo::display::Calibrations;
 use kymo::filters::{OFF as NO_FILTER, TypeFilters, band, starting_band};
+use kymo::playback::Speed;
 use kymo::settings::{
     DEFAULT_CHANNELS, DEFAULT_WINDOW_S, DISK_CACHE_MB, GPU_MEMORY_MB, OFF, PAPER_SPEED, SESSION,
     Settings, TILE_CACHE_MB, Theme, TraceWidth, UNLIMITED, nearest,
@@ -56,6 +57,7 @@ fn defaults_without_storage_or_values() {
     assert!(!defaults.clock_time);
     assert!(!defaults.paper_scale);
     assert_eq!(defaults.paper_speed, 30.0);
+    assert_eq!(defaults.playback_speed, Speed::X1);
     assert_eq!(defaults.theme, Theme::System);
     assert!(defaults.animations);
     assert_eq!(Settings::load(None), defaults);
@@ -101,6 +103,7 @@ fn saved_settings_read_back() {
         minimap_signals: false,
         clock_time: true,
         paper_scale: true,
+        playback_speed: Speed::X20,
         types: types(
             &[
                 ChannelKind::EEG,
@@ -191,6 +194,7 @@ fn unreadable_values_are_defaults_and_others_kept() {
         minimap_signals: false,
         clock_time: true,
         paper_scale: true,
+        playback_speed: Speed::X20,
         types: types(
             &[ChannelKind::EEG],
             &[ChannelKind::MISC],
@@ -226,6 +230,13 @@ fn unreadable_values_are_defaults_and_others_kept() {
             "kymo.disk_cache_mb",
             Settings {
                 disk_cache_mb: defaults.disk_cache_mb,
+                ..saved.clone()
+            },
+        ),
+        (
+            "kymo.playback_speed",
+            Settings {
+                playback_speed: defaults.playback_speed,
                 ..saved.clone()
             },
         ),
@@ -373,6 +384,7 @@ fn values_out_of_range_are_clamped() {
         minimap_signals: true,
         clock_time: false,
         paper_scale: false,
+        playback_speed: Speed::X1,
         types: TypeSettings::default(),
         filters: TypeFilters::default(),
         theme: Theme::System,

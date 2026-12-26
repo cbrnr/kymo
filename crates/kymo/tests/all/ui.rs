@@ -1300,7 +1300,7 @@ pub(crate) fn window_mean(
         sum += values.clone().map(|&x| f64::from(x)).sum::<f64>();
         n += values.count();
     }
-    (n > 0).then(|| sum / n as f64)
+    (n > 0).then_some(sum / n as f64)
 }
 
 /// Whether every visible channel's baseline is its brute-force mean over the view where
