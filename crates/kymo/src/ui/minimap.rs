@@ -1,8 +1,8 @@
 //! The minimap: a strip below the time axis, in place of the time scrollbar, over the
-//! whole recording. It shows the annotations, where the window on screen lies and, with
-//! signals shown, a row per shown channel: how far its signal spreads over each column, so
+//! whole recording. It shows the annotations, where the window on screen lies and a row per
+//! shown channel: how far its signal spreads over each column, so
 //! artifacts stand out bright and flat stretches dark, gaps empty. A press centers the window
-//! there (in time, and with signals in rows) and dragging on moves it, a press on the window
+//! there (in time and rows) and dragging on moves it, a press on the window
 //! moves it as grabbed; the top edge
 //! drags to resize the strip, and a right-click opens its menu.
 //!
@@ -31,7 +31,6 @@ use kymo_core::{AnnotationStore, ChannelId, GridId, Recording};
 
 use crate::annotations::{self, AnnotationColor, Legend, Mark, Marks, Span};
 use crate::signal::Signal;
-use crate::ui::menus::check_item;
 use crate::ui::palette::annotation_color;
 use crate::view::ViewState;
 
@@ -42,7 +41,7 @@ pub const MAX_FRACTION: f32 = 0.25;
 /// Its height at first and after Reset Height, in points: the lowest, so it takes as little
 /// room from the traces as it can until it is made taller.
 pub const DEFAULT_HEIGHT: f32 = MIN_HEIGHT;
-/// The narrowest (and, with signals, the lowest) the window's rectangle gets, in points, so
+/// The narrowest and the lowest the window's rectangle gets, in points, so
 /// it stays visible and grabbable over long recordings and many channels.
 pub const MIN_WINDOW: f32 = 6.0;
 /// How far from the top edge it can be grabbed, in points.
@@ -70,7 +69,6 @@ const BRIGHTEST: f32 = 0.75;
 /// made for it (while the window is resized, the old ones are stretched).
 const SETTLE: f64 = 0.25;
 /// The context menu's items.
-pub const SHOW_SIGNALS: &str = "Show Signals";
 pub const RESET_HEIGHT: &str = "Reset Height";
 pub const HIDE: &str = "Hide Minimap";
 
@@ -133,16 +131,15 @@ pub fn start_for(t: f64, grab: f64, span: f64, duration: f64) -> f64 {
     start.clamp(0.0, (duration - span).max(0.0))
 }
 
-/// The strip's pixel columns, `width_px` of them, back to front: the `background`, the
-/// annotations' bands (translucent, in their order) and lines (solid) in their colors from
-/// `color_of`. Every mark spans the strip's height, so this row is all it shows of them.
+/// The strip's pixel columns, `width_px` of them, back to front: the bands
+/// (translucent, in their order) and lines (solid) of the annotations over the strip's
+/// height, in their colors from `color_of`; transparent elsewhere, so the signals show.
 pub fn pixels(
     marks: &Marks,
     width_px: u32,
-    background: Color32,
     color_of: impl Fn(AnnotationColor) -> Color32,
 ) -> Vec<Color32> {
-    let mut row = vec![background; width_px as usize];
+    let mut row = vec![Color32::TRANSPARENT; width_px as usize];
     let mut paint = |columns: &Range<u32>, color: Color32| {
         let end = columns.end.min(width_px) as usize;
         for pixel in &mut row[(columns.start as usize).min(end)..end] {
@@ -286,12 +283,10 @@ pub fn row_pixels(
 pub struct Shown {
     /// A new start for the window, in seconds.
     pub start: Option<f64>,
-    /// A new first row on screen, with signals shown.
+    /// A new first row on screen.
     pub top: Option<f64>,
     /// A new height, in points, before [`height`] limits it.
     pub height: Option<f32>,
-    /// Whether Show Signals was chosen, to show them (`true`) or not.
-    pub signals: Option<bool>,
     /// Whether Hide Minimap was chosen.
     pub hide: bool,
     /// What lies under the pointer.
@@ -302,7 +297,7 @@ pub struct Shown {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pointer {
     pub time: f64,
-    /// The channel of the row, with signals shown.
+    /// The channel of the row; none without rows.
     pub channel: Option<ChannelId>,
     /// The descriptions of the annotations there.
     pub under: Vec<String>,
@@ -438,14 +433,13 @@ fn read_on_thread(
 #[derive(Default)]
 pub struct Minimap {
     /// The annotations' marks, and the store's revision, the legend's shown and colors
-    /// revisions, the duration, the width in physical pixels and (with signals) the rows'
-    /// revision they were made for.
+    /// revisions, the duration, the width in physical pixels and the rows' revision they were made for.
     marks: Marks,
-    marks_for: Option<(u64, u64, u64, u64, u32, Option<u64>)>,
-    /// The row of pixels of the marks over the strip's height, and whether it lies over
-    /// signals and the theme it was made for.
+    marks_for: Option<(u64, u64, u64, u64, u32, u64)>,
+    /// The row of pixels of the marks over the strip's height, and the theme it was
+    /// made for.
     texture: Option<TextureHandle>,
-    texture_for: Option<(bool, bool, Color32)>,
+    texture_for: Option<(bool, Color32)>,
     /// The texture of the marks of channels' rows, the marks it shows and the texture rows
     /// and theme it was made for.
     row_texture: Option<TextureHandle>,
@@ -471,7 +465,7 @@ pub struct Minimap {
     signal_texture: Option<TextureHandle>,
     signal_for: Option<(u64, u64, usize, Color32, Color32)>,
     /// While a press on the strip holds the window: the time it holds, after the window's
-    /// start, in seconds, and (with signals) the row, after its first row.
+    /// start, in seconds, and the row, after its first row.
     grab: Option<(f64, f64)>,
 }
 
@@ -482,13 +476,7 @@ pub struct Input<'a> {
     /// The recording's length and the window's times, in seconds.
     pub duration: f64,
     pub window: Range<f64>,
-    /// Where signals are shown: the view, for its rows, and the tile service, for the
-    /// pyramids.
-    pub signals: Option<Signals<'a>>,
-}
-
-/// What the minimap's signals need.
-pub struct Signals<'a> {
+    /// The view, for its rows, and the tile service, for the pyramids.
     pub view: &'a ViewState,
     pub service: &'a TileService,
 }
@@ -527,21 +515,15 @@ impl Minimap {
         let time_of = |x: f32| time_at(f64::from(x - rect.left()), duration, width);
         let ppp = ui.pixels_per_point();
         let window = window_on(rect.x_range(), duration, &input.window, ppp);
-        // With signals, the rows: all of them over the strip's height, and those on screen.
-        let rows = input.signals.as_ref().map(|s| {
-            let view = s.view;
-            let count = view.row_count() as f64;
-            let on_screen = view.top()..view.top() + view.rows() as f64;
-            (view, count, on_screen)
-        });
-        let row_of = |y: f32, count: f64| {
-            time_at(f64::from(y - rect.top()), count, f64::from(rect.height()))
-        };
-        let rows_window = match &rows {
-            Some((_, count, on_screen)) if *count > 0.0 => {
-                window_on(rect.y_range(), *count, on_screen, ppp)
-            }
-            _ => rect.y_range(),
+        // The rows: all of them over the strip's height, and those on screen.
+        let view = input.view;
+        let count = view.row_count() as f64;
+        let on_screen = view.top()..view.top() + view.rows() as f64;
+        let row_of = |y: f32| time_at(f64::from(y - rect.top()), count, f64::from(rect.height()));
+        let rows_window = if count > 0.0 {
+            window_on(rect.y_range(), count, &on_screen, ppp)
+        } else {
+            rect.y_range()
         };
         let window_rect = Rect::from_x_y_ranges(window, rows_window);
 
@@ -554,42 +536,30 @@ impl Minimap {
             {
                 // Where the press was on the window, else the window's middle.
                 let on_window = window_rect.contains(press);
-                let time = if on_window {
-                    time_of(press.x) - input.window.start
+                self.grab = Some(if on_window {
+                    (
+                        time_of(press.x) - input.window.start,
+                        row_of(press.y) - on_screen.start,
+                    )
                 } else {
-                    span / 2.0
-                };
-                let row = match &rows {
-                    Some((_, count, on_screen)) if on_window => {
-                        row_of(press.y, *count) - on_screen.start
-                    }
-                    Some((_, _, on_screen)) => (on_screen.end - on_screen.start) / 2.0,
-                    None => 0.0,
-                };
-                self.grab = Some((time, row));
+                    (span / 2.0, (on_screen.end - on_screen.start) / 2.0)
+                });
             }
             if let (Some((grab, grab_row)), Some(p)) = (self.grab, pointer) {
                 let start = start_for(time_of(p.x), grab, span, duration);
                 if start != input.window.start {
                     shown.start = Some(start);
                 }
-                if let Some((_, count, on_screen)) = &rows {
-                    let visible = on_screen.end - on_screen.start;
-                    let top = start_for(row_of(p.y, *count), grab_row, visible, *count);
-                    if top != on_screen.start {
-                        shown.top = Some(top);
-                    }
+                let visible = on_screen.end - on_screen.start;
+                let top = start_for(row_of(p.y), grab_row, visible, count);
+                if top != on_screen.start {
+                    shown.top = Some(top);
                 }
             }
         } else {
             self.grab = None;
         }
         response.context_menu(|ui| {
-            let on = input.signals.is_some();
-            if check_item(ui, true, on, false, SHOW_SIGNALS, None).clicked() {
-                shown.signals = Some(!on);
-                ui.close();
-            }
             if ui.button(RESET_HEIGHT).clicked() {
                 shown.height = Some(DEFAULT_HEIGHT);
                 ui.close();
@@ -619,13 +589,11 @@ impl Minimap {
         }
 
         if let Some(p) = response.hover_pos().filter(|_| !resizing) {
-            let channel = rows.as_ref().and_then(|(view, count, _)| {
-                let row = row_of(p.y, *count).floor().max(0.0) as usize;
-                let channels = view.row_channels();
-                channels
-                    .get(row.min(channels.len().saturating_sub(1)))
-                    .copied()
-            });
+            let row = row_of(p.y).floor().max(0.0) as usize;
+            let channels = view.row_channels();
+            let channel = channels
+                .get(row.min(channels.len().saturating_sub(1)))
+                .copied();
             let slack = (POINTER_SLACK * ppp).round() as u32;
             let x = f64::from((p.x - rect.left()) * ppp);
             let under = annotations::overview_under(
@@ -651,14 +619,7 @@ impl Minimap {
         self.update(ui, input, width_px, height_px);
         if ui.is_rect_visible(rect) {
             let hot = response.dragged() || response.hovered() && !resizing;
-            self.paint(
-                ui,
-                rect,
-                window_rect,
-                hot,
-                resizing,
-                input.signals.is_some(),
-            );
+            self.paint(ui, rect, window_rect, hot, resizing);
         }
         shown
     }
@@ -668,11 +629,8 @@ impl Minimap {
         let visuals = ui.visuals();
         let background = visuals.extreme_bg_color;
         let color_of = |c| annotation_color(c, visuals);
-        let signals = input.signals.as_ref();
-        if let Some(s) = signals
-            && s.view.row_channels() != self.rows.as_slice()
-        {
-            self.rows = s.view.row_channels().to_vec();
+        if input.view.row_channels() != self.rows.as_slice() {
+            self.rows = input.view.row_channels().to_vec();
             self.rows_revision += 1;
         }
 
@@ -682,7 +640,7 @@ impl Minimap {
             input.legend.colors_revision(),
             input.duration.to_bits(),
             width_px,
-            signals.map(|_| self.rows_revision),
+            self.rows_revision,
         );
         let mut marks_changed = false;
         if self.marks_for != Some(marks_for) {
@@ -691,7 +649,7 @@ impl Minimap {
                 input.legend,
                 input.duration,
                 width_px,
-                signals.map(|s| s.view),
+                input.view,
             );
             self.marks_for = Some(marks_for);
             marks_changed = true;
@@ -704,16 +662,10 @@ impl Minimap {
                 self.row_marks_changed = true;
             }
         }
-        let texture_for = (signals.is_some(), visuals.dark_mode, background);
+        let texture_for = (visuals.dark_mode, background);
         if marks_changed || self.texture_for != Some(texture_for) {
             self.texture_for = Some(texture_for);
-            // Over signals, the annotations let them show through.
-            let under = if signals.is_some() {
-                Color32::TRANSPARENT
-            } else {
-                background
-            };
-            let row = pixels(&self.marks, width_px, under, color_of);
+            let row = pixels(&self.marks, width_px, color_of);
             set_texture(
                 ui,
                 &mut self.texture,
@@ -723,9 +675,6 @@ impl Minimap {
             );
         }
 
-        let Some(s) = signals else {
-            return;
-        };
         let rows = self.rows.len();
         let texture = texture_rows(rows, height_px);
         if rows > 0 {
@@ -746,12 +695,13 @@ impl Minimap {
             }
         }
 
-        self.spreads.update(ui.ctx(), s.service, s.view.signal());
+        self.spreads
+            .update(ui.ctx(), input.service, input.view.signal());
         self.update_levels(
             ui,
             input.duration,
             width_px,
-            s.service.recording().channels().len(),
+            input.service.recording().channels().len(),
         );
         let Some((_, levels_width)) = self.levels_size else {
             return;
@@ -849,11 +799,10 @@ impl Minimap {
         self.levels_revision += 1;
     }
 
-    /// The textures of the whole recording that are drawn over each other, `signals` as in
-    /// [`Input::signals`]: the signals, the annotations over the strip's height and those of
+    /// The textures of the whole recording that are drawn over each other: the signals, the annotations over the strip's height and those of
     /// channels.
-    pub fn textures(&self, signals: bool) -> impl Iterator<Item = TextureId> {
-        let rows = signals && !self.rows.is_empty();
+    pub fn textures(&self) -> impl Iterator<Item = TextureId> {
+        let rows = !self.rows.is_empty();
         let marks = rows && !self.row_marks.is_empty();
         [
             self.signal_texture.as_ref().filter(|_| rows),
@@ -865,15 +814,13 @@ impl Minimap {
         .map(TextureHandle::id)
     }
 
-    fn paint(&self, ui: &Ui, rect: Rect, window: Rect, hot: bool, resizing: bool, signals: bool) {
+    fn paint(&self, ui: &Ui, rect: Rect, window: Rect, hot: bool, resizing: bool) {
         let visuals = ui.visuals();
         let ppp = ui.pixels_per_point();
         let painter = ui.painter_at(rect.expand2(egui::vec2(0.0, 1.0)));
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        if signals {
-            painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
-        }
-        for texture in self.textures(signals) {
+        painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
+        for texture in self.textures() {
             painter.image(texture, rect, uv, Color32::WHITE);
         }
         let grid = visuals.widgets.noninteractive.bg_stroke.color;

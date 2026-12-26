@@ -9,7 +9,6 @@ use crate::settings::{
 };
 use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::focus::{self, Ring};
-use crate::ui::minimap;
 use crate::ui::push_button::PushButton;
 use crate::ui::stepper::stepper;
 use crate::ui::types::CHANNEL_TYPES;
@@ -181,15 +180,6 @@ pub fn settings_window(
                             });
                             ui.end_row();
                             hint(ui, "Seconds and channels shown when a recording opens.");
-                            ui.label("Minimap");
-                            focus::control(ui, Ring::Checkbox, |ui| {
-                                ui.checkbox(&mut settings.minimap_signals, minimap::SHOW_SIGNALS)
-                            });
-                            ui.end_row();
-                            hint(
-                                ui,
-                                "A coarse picture of each channel under the annotations.",
-                            );
                             budget_row(
                                 ui,
                                 "Tile Cache",

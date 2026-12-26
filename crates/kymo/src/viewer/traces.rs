@@ -215,7 +215,7 @@ impl Viewer {
         if let Some(rect) = region.drum {
             let (window, duration) = (self.view.shown(), self.view.duration());
             let front = (window.start + window.end) / 2.0 / duration;
-            let textures = self.minimap.textures(self.minimap_signals);
+            let textures = self.minimap.textures();
             let size = (duration as f32, traces.width());
             drum::draw(ui.painter(), rect, textures, front as f32, size, visuals);
         }
@@ -377,10 +377,8 @@ impl Viewer {
                 legend: &self.legend,
                 duration: self.view.duration(),
                 window: self.view.time(),
-                signals: self.minimap_signals.then_some(minimap::Signals {
-                    view: &self.view,
-                    service,
-                }),
+                view: &self.view,
+                service,
             },
         );
         if let Some(start) = asked.start {
@@ -388,9 +386,6 @@ impl Viewer {
         }
         if let Some(top) = asked.top {
             self.view.set_top(top);
-        }
-        if let Some(signals) = asked.signals {
-            self.minimap_signals = signals;
         }
         asked.height = asked
             .height

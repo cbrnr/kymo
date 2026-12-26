@@ -383,13 +383,13 @@ proptest! {
 }
 
 /// What `overview_marks` must cover: every shown annotation over the whole recording,
-/// over the strip's height, or with `rows` over the rows of its shown channels.
+/// over the strip's height, or where it is tied to channels over the rows of those shown.
 fn overview_brute_force(
     store: &AnnotationStore,
     legend: &Legend,
     duration: f64,
     width: u32,
-    rows: Option<&ViewState>,
+    view: &ViewState,
 ) -> Coverage {
     let mut cover = Coverage::new();
     let w = f64::from(width);
@@ -399,14 +399,11 @@ fn overview_brute_force(
         if !entry.shown {
             continue;
         }
-        let spans: Vec<Span> = match rows {
-            Some(view) if !d.channels.is_empty() && d.origin != Origin::Stim => d
-                .channels
-                .iter()
-                .filter_map(|&c| view.row_of(c))
-                .map(Span::Row)
-                .collect(),
-            _ => vec![Span::All],
+        let spans: Vec<Span> = if d.channels.is_empty() || d.origin == Origin::Stim {
+            vec![Span::All]
+        } else {
+            let rows = d.channels.iter().filter_map(|&c| view.row_of(c));
+            rows.map(Span::Row).collect()
         };
         let x0 = d.onset / duration * w;
         let x1 = d.end() / duration * w;
@@ -428,23 +425,23 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     /// The minimap's marks: every pixel column a shown annotation touches anywhere in the
-    /// recording holds a mark of its color over the whole height, or, where the minimap
-    /// has rows, over the rows of its shown channels (stim annotations over the height); no
+    /// recording holds a mark of its color over the whole height, or, where it is
+    /// tied to channels, over the rows of those shown (stim annotations over the height); no
     /// other column does, and there are no labels.
     #[test]
     fn overview_marks_cover_exactly_the_shown_annotations(
         annotations in proptest::collection::vec(annotation(), 0..200),
         hidden in proptest::collection::vec(0..14usize, 0..4),
         width in 1..2000u32,
-        rows in proptest::option::of(view(&recording())),
+        view in view(&recording()),
     ) {
         let store = AnnotationStore::from_data(annotations);
         let mut legend = Legend::new(&store, false);
         for d in hidden {
             legend.set_shown(None, &format!("d{d}"), false);
         }
-        let marks = overview_marks(&store, &legend, 600.0, width, rows.as_ref());
-        let want = overview_brute_force(&store, &legend, 600.0, width, rows.as_ref());
+        let marks = overview_marks(&store, &legend, 600.0, width, &view);
+        let want = overview_brute_force(&store, &legend, 600.0, width, &view);
         check(&marks, &want, width)?;
         prop_assert!(marks.labels.is_empty());
     }
@@ -459,22 +456,16 @@ proptest! {
         width in 1..2000u32,
         x in 0.0..1.0f64,
         slack in 0..4u32,
-        rows in proptest::option::of((view(&recording()), 0..8u32)),
+        view in view(&recording()),
+        channel in 0..8u32,
     ) {
         let store = AnnotationStore::from_data(annotations);
         let mut legend = Legend::new(&store, false);
         for d in hidden {
             legend.set_shown(None, &format!("d{d}"), false);
         }
-        // With rows, the pointer is over a shown channel's.
-        let (rows, channel) = match rows {
-            Some((view, c)) => {
-                let c = ChannelId(c);
-                prop_assume!(view.row_of(c).is_some());
-                (Some(view), Some(c))
-            }
-            None => (None, None),
-        };
+        // A shown channel, as under the pointer, or none.
+        let channel = Some(ChannelId(channel)).filter(|&c| view.row_of(c).is_some());
         let x = x * f64::from(width);
         let at = (x.floor() as u32).min(width - 1);
         let near = at.saturating_sub(slack)..at + 1 + slack;
@@ -482,10 +473,10 @@ proptest! {
             .iter()
             .filter(|a| {
                 let alone = AnnotationStore::from_data(vec![a.data.clone()]);
-                let pointed = channel.and_then(|c| rows.as_ref()?.row_of(c)).map(Span::Row);
-                overview_brute_force(&alone, &legend, 600.0, width, rows.as_ref())
+                let pointed = channel.and_then(|c| view.row_of(c)).map(Span::Row);
+                overview_brute_force(&alone, &legend, 600.0, width, &view)
                     .into_iter()
-                    .filter(|((_, span), _)| pointed.is_none() || *span == Span::All || Some(*span) == pointed)
+                    .filter(|((_, span), _)| *span == Span::All || Some(*span) == pointed)
                     .any(|(_, (bands, lines))| bands.union(&lines).any(|c| near.contains(c)))
             })
             .map(|a| a.id)

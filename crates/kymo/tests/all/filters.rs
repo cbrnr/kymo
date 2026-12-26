@@ -734,7 +734,7 @@ fn recorded_tiles_are_asked_for_while_the_overview_builds() {
 /// Shows the minimap and waits for its rows.
 fn with_minimap(harness: &mut Harness<'_, KymoApp>) {
     let mut settings = harness.state().settings().clone();
-    (settings.minimap, settings.minimap_signals) = (true, true);
+    settings.minimap = true;
     harness.state_mut().set_settings(settings);
     let grids = viewer(harness).document().recording.grids().len();
     step_until(harness, "the minimap's rows", |app| {

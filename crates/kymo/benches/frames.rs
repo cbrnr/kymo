@@ -63,7 +63,7 @@
 //! directory during the run, as on a first open, and after it, with `--filter`, the filtered
 //! signal's.
 //! Traces are drawn Medium wide, as by default, or Thin with `--thin`, Thick with `--thick`.
-//! With `--minimap`, the minimap is shown below the traces throughout, with signals.
+//! With `--minimap`, the minimap is shown below the traces throughout.
 
 // A measuring tool: panicking on a broken input is the point.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -219,14 +219,7 @@ fn main() {
         }
     );
     println!("traces: {}", settings.trace_width.label());
-    println!(
-        "minimap: {}",
-        if settings.minimap {
-            "on, with signals"
-        } else {
-            "off"
-        }
-    );
+    println!("minimap: {}", if settings.minimap { "on" } else { "off" });
     println!("filters: {}", filter.map_or("off".into(), band_text));
     report.print();
     match peak_resident_bytes() {

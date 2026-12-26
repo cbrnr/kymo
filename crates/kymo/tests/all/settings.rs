@@ -50,7 +50,7 @@ fn defaults_without_storage_or_values() {
     assert_eq!(defaults.default_window_s, 20.0);
     assert_eq!(defaults.default_channels, 20);
     assert_eq!(defaults.trace_width, TraceWidth::Medium);
-    assert!(defaults.minimap && defaults.minimap_signals);
+    assert!(defaults.minimap);
     assert!(defaults.status_bar);
     // Its menus under the toolbar's menu button (Windows, Linux).
     assert!(!defaults.menu_bar);
@@ -100,7 +100,6 @@ fn saved_settings_read_back() {
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
-        minimap_signals: false,
         clock_time: true,
         paper_scale: true,
         playback_speed: Speed::X20,
@@ -191,7 +190,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
         scale_bars: false,
         minimap: true,
         minimap_height: 80.5,
-        minimap_signals: false,
         clock_time: true,
         paper_scale: true,
         playback_speed: Speed::X20,
@@ -297,13 +295,6 @@ fn unreadable_values_are_defaults_and_others_kept() {
             },
         ),
         (
-            "kymo.minimap_signals",
-            Settings {
-                minimap_signals: defaults.minimap_signals,
-                ..saved.clone()
-            },
-        ),
-        (
             "kymo.clock_time",
             Settings {
                 clock_time: defaults.clock_time,
@@ -381,7 +372,6 @@ fn values_out_of_range_are_clamped() {
         scale_bars: true,
         minimap: false,
         minimap_height: 1.0,
-        minimap_signals: true,
         clock_time: false,
         paper_scale: false,
         playback_speed: Speed::X1,

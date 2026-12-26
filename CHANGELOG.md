@@ -4,6 +4,9 @@
 ### ✨ Added
 - Add Go → Play (Space) and Go → Playback Speed to scroll through a recording automatically ([#115](https://github.com/cbrnr/kymo/pull/115) by [Clemens Brunner](https://github.com/cbrnr)).
 
+### 🌀 Changed
+- Always show the signals in the minimap and remove its Show Signals option ([#116](https://github.com/cbrnr/kymo/pull/116) by [Clemens Brunner](https://github.com/cbrnr)).
+
 ### 🔧 Fixed
 - Keep the checkmark when choosing the menu item that is already checked, such as the current stim annotation rule ([#115](https://github.com/cbrnr/kymo/pull/115) by [Clemens Brunner](https://github.com/cbrnr)).
 

@@ -7541,7 +7541,6 @@ fn settings_put_appearance_first_and_memory_last() {
         "Channel Types",
         "Paper Scale",
         "Opens With",
-        "Minimap",
         "Tile Cache",
         "GPU Memory",
     ]
@@ -11547,15 +11546,6 @@ fn the_minimaps_menu_resets_its_height_and_hides_it() {
         minimap::DEFAULT_HEIGHT
     );
 
-    // Show Signals, on by default, turns them off and on.
-    assert!(harness.state().settings().minimap_signals);
-    for on in [false, true] {
-        secondary_click(&mut harness, rect.center());
-        harness.get_by_label(minimap::SHOW_SIGNALS).click();
-        harness.run_steps(2);
-        assert_eq!(harness.state().settings().minimap_signals, on);
-    }
-
     secondary_click(&mut harness, rect.center());
     harness.get_by_label(minimap::HIDE).click();
     harness.run_steps(2);
@@ -11567,74 +11557,70 @@ fn the_minimaps_menu_resets_its_height_and_hides_it() {
 #[test]
 fn hovering_the_minimap_names_its_time_and_annotations() {
     let file = TempFile::preset("edf+c-annotations");
-    for signals in [false, true] {
-        let settings = Settings {
-            minimap: true,
-            minimap_signals: signals,
-            minimap_height: 80.0,
-            ..options().settings
-        };
-        let mut harness = window_with(file.path(), settings);
-        ready(&mut harness);
-        let rect = viewer(&harness).layout().unwrap().minimap.unwrap();
-        let ppp = harness.ctx.pixels_per_point();
-        let width_px = (rect.width() * ppp).round() as u32;
-        for (fx, fy) in [(0.1, 0.2), (0.37, 0.5), (0.8, 0.9)] {
-            let p = egui::pos2(
-                rect.left() + rect.width() * fx,
-                rect.top() + rect.height() * fy,
-            );
-            hover(&mut harness, p);
-            harness.step();
-            let viewer = viewer(&harness);
-            let duration = viewer.view().duration();
-            let time = f64::from((p.x - rect.left()) / rect.width()) * duration;
-            // With signals, the channel of the row under the pointer, named without a
-            // reading.
-            let rows = viewer.view().row_channels();
-            let row = ((p.y - rect.top()) / rect.height() * rows.len() as f32) as usize;
-            let channel = signals.then(|| rows[row]);
-            let under = annotations::overview_under(
-                &viewer.document().annotations,
-                viewer.legend(),
-                duration,
-                width_px,
-                f64::from((p.x - rect.left()) * ppp),
-                (2.0 * ppp).round() as u32,
-                channel,
-            );
-            assert!(!under.is_empty());
-            let rec = &viewer.document().recording;
-            let want = format!(
-                "{} · {}",
-                status::pointer_text(
-                    time,
-                    status::time_decimals(rec.sfreq()),
-                    Clock::for_end(duration),
-                    channel.map(|c| (rec.channel(c).name.as_str(), None)),
-                ),
-                status::annotations_text(under.iter().map(|a| a.data.description.as_str())),
-            );
-            assert_eq!(viewer.status().left, want, "signals {signals}");
-        }
+    let settings = Settings {
+        minimap: true,
+        minimap_height: 80.0,
+        ..options().settings
+    };
+    let mut harness = window_with(file.path(), settings);
+    ready(&mut harness);
+    let rect = viewer(&harness).layout().unwrap().minimap.unwrap();
+    let ppp = harness.ctx.pixels_per_point();
+    let width_px = (rect.width() * ppp).round() as u32;
+    for (fx, fy) in [(0.1, 0.2), (0.37, 0.5), (0.8, 0.9)] {
+        let p = egui::pos2(
+            rect.left() + rect.width() * fx,
+            rect.top() + rect.height() * fy,
+        );
+        hover(&mut harness, p);
+        harness.step();
+        let viewer = viewer(&harness);
+        let duration = viewer.view().duration();
+        let time = f64::from((p.x - rect.left()) / rect.width()) * duration;
+        // The channel of the row under the pointer, named without a
+        // reading.
+        let rows = viewer.view().row_channels();
+        let row = ((p.y - rect.top()) / rect.height() * rows.len() as f32) as usize;
+        let channel = Some(rows[row]);
+        let under = annotations::overview_under(
+            &viewer.document().annotations,
+            viewer.legend(),
+            duration,
+            width_px,
+            f64::from((p.x - rect.left()) * ppp),
+            (2.0 * ppp).round() as u32,
+            channel,
+        );
+        assert!(!under.is_empty());
+        let rec = &viewer.document().recording;
+        let want = format!(
+            "{} · {}",
+            status::pointer_text(
+                time,
+                status::time_decimals(rec.sfreq()),
+                Clock::for_end(duration),
+                channel.map(|c| (rec.channel(c).name.as_str(), None)),
+            ),
+            status::annotations_text(under.iter().map(|a| a.data.description.as_str())),
+        );
+        assert_eq!(viewer.status().left, want);
     }
 }
 
-/// A window on `path` with the minimap shown `height` points tall, signals or not, its
-/// spreads read and drawn; screenshots render on the shared GPU.
-fn minimap_window(path: &Path, height: f32, signals: bool) -> Harness<'static, KymoApp> {
+/// A window on `path` with the minimap shown `height` points tall, its spreads read
+/// and drawn; screenshots render on the shared GPU.
+fn minimap_window(path: &Path, height: f32) -> Harness<'static, KymoApp> {
     let mut harness = screenshot_window(path);
     ready(&mut harness);
     let settings = Settings {
         minimap: true,
         minimap_height: height,
-        minimap_signals: signals,
         ..harness.state().settings().clone()
     };
     harness.state_mut().set_settings(settings);
     let grids = viewer(&harness).document().recording.grids().len();
     step_until(&mut harness, "the spreads", |app| {
-        !signals || app.viewer().unwrap().minimap().spreads_read() == grids
+        app.viewer().unwrap().minimap().spreads_read() == grids
     });
     harness.run_steps(2);
     harness
@@ -11652,7 +11638,7 @@ fn pixel_at(harness: &mut Harness<'_, KymoApp>, p: egui::Pos2) -> [u8; 3] {
 fn the_minimaps_rows_show_the_signals_and_leave_gaps_empty() {
     // 10 min of channels with 3 gaps, without the trigger channel's events.
     let file = without_triggers("edf+d-mixed");
-    let mut harness = minimap_window(file.path(), 100.0, true);
+    let mut harness = minimap_window(file.path(), 100.0);
     let rect = viewer(&harness).layout().unwrap().minimap.unwrap();
     let (gap, present) = {
         let viewer = viewer(&harness);
@@ -11708,7 +11694,7 @@ fn the_minimap_draws_channel_annotations_in_their_rows() {
     // 12 channels, annotations on some; without the stim events, which come every half
     // second.
     let file = without_triggers("fif-float32-meg");
-    let mut harness = minimap_window(file.path(), 160.0, true);
+    let mut harness = minimap_window(file.path(), 160.0);
     let rect = viewer(&harness).layout().unwrap().minimap.unwrap();
     let saturation = |[r, g, b]: [u8; 3]| r.max(g).max(b) - r.min(g).min(b);
     let (x, inside, outside) = {
@@ -11770,26 +11756,6 @@ fn the_minimap_draws_channel_annotations_in_their_rows() {
 }
 
 #[test]
-fn settings_show_or_hide_the_minimaps_signals() {
-    let file = TempFile::preset("bdf+c-small");
-    let mut harness = window(file.path());
-    ready(&mut harness);
-    let ctx = harness.ctx.clone();
-    harness.state_mut().perform(&ctx, Action::Settings);
-    harness.run_steps(3);
-    assert!(harness.state().settings().minimap_signals);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, minimap::SHOW_SIGNALS)
-        .click();
-    harness.run_steps(2);
-    assert!(!harness.state().settings().minimap_signals);
-    // Restore Defaults shows them again, as it is a setting of its own.
-    harness.get_by_label("Restore Defaults").click();
-    harness.run_steps(2);
-    assert!(harness.state().settings().minimap_signals);
-}
-
-#[test]
 fn the_minimap_moves_the_rows_with_the_window() {
     // 32 channels.
     let file = TempFile::preset("edf+c-annotations");
@@ -11828,15 +11794,6 @@ fn the_minimap_moves_the_rows_with_the_window() {
     let want = count - rows + row_of(to.y) - row_of(from.y);
     let top = view(&harness).top();
     assert!((top - want).abs() < 1e-3, "{top}, want {want}");
-
-    // Without signals, a click moves only the time.
-    secondary_click(&mut harness, rect.center());
-    harness.get_by_label(minimap::SHOW_SIGNALS).click();
-    harness.run_steps(2);
-    assert!(!harness.state().settings().minimap_signals);
-    let before = view(&harness).top();
-    click(&mut harness, egui::pos2(x, rect.top() + 4.0));
-    assert_eq!(view(&harness).top(), before);
 }
 
 #[test]
