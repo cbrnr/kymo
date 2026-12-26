@@ -44,6 +44,9 @@ pub enum Action {
     ToEnd,
     /// Asks for a time and moves the window to start there.
     GoToTime,
+    /// Lets the window move through the recording by itself, or stops it (see
+    /// [`crate::playback`]).
+    TogglePlayback,
     ZoomIn,
     ZoomOut,
     /// 20 s from the current start.
@@ -126,7 +129,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 63] = [
+    pub const ALL: [Action; 64] = [
         Action::Open,
         Action::OpenRecent(0),
         Action::ClearRecent,
@@ -149,6 +152,7 @@ impl Action {
         Action::ToStart,
         Action::ToEnd,
         Action::GoToTime,
+        Action::TogglePlayback,
         Action::ZoomIn,
         Action::ZoomOut,
         Action::DefaultWindow,
@@ -218,6 +222,7 @@ impl Action {
             Action::ToStart => "Start of Recording",
             Action::ToEnd => "End of Recording",
             Action::GoToTime => "Go to Time…",
+            Action::TogglePlayback => "Play / Pause",
             Action::ZoomIn => "Zoom In",
             Action::ZoomOut => "Zoom Out",
             Action::DefaultWindow => "Default Window",

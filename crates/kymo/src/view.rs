@@ -428,6 +428,12 @@ impl ViewState {
         }
     }
 
+    /// Whether the window lies at the recording's end, or is on its way there.
+    pub fn at_end(&self) -> bool {
+        // As `clamp` puts it there: `start + span` may round to less than the duration.
+        self.start >= self.duration - self.span
+    }
+
     /// Seconds drawn across the trace area: [`time`](Self::time), moved by the
     /// [`overscroll`](Self::overscroll), so beyond the recording's edges while rubber
     /// banding.
@@ -1353,6 +1359,7 @@ impl ViewState {
             }
             Action::Open
             | Action::GoToTime
+            | Action::TogglePlayback
             | Action::OpenRecent(_)
             | Action::ClearRecent
             | Action::Close

@@ -31,6 +31,7 @@ use crate::history::{self, Change, History, Mark};
 use crate::keymap::{Keymap, Platform};
 use crate::measure::{self, Measurement, Span};
 use crate::motion::{self, RowMotion, Slot};
+use crate::playback::Playback;
 use crate::render::{Scene, faded};
 use crate::row_values::{Edge, MAX_LABEL_ROOM, RowValues, row_values};
 use crate::scale;
@@ -195,6 +196,8 @@ pub struct Viewer {
     motion: RowMotion,
     /// Whether rows move to their new places instead of jumping there.
     animations: bool,
+    /// The window moving on by itself.
+    playback: Playback,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
@@ -347,6 +350,7 @@ impl Viewer {
             layout: None,
             motion: RowMotion::new(),
             animations: true,
+            playback: Playback::default(),
             missing: 0,
             filters: None,
             filters_at: None,
@@ -963,6 +967,17 @@ impl Viewer {
                 self.opening_fit = false;
                 self.fit_without_standard = self.auto_scale;
             }
+            Action::TogglePlayback => {
+                if self.playback.playing() {
+                    self.playback.pause();
+                } else {
+                    if self.view.at_end() {
+                        self.view.pan(-self.view.duration());
+                    }
+                    self.playback.play();
+                }
+                return true;
+            }
             Action::ToggleEditing => {
                 self.finish_drag();
                 self.editing = !self.editing;
@@ -1047,6 +1062,11 @@ impl Viewer {
     /// it, and is not for the traces.
     pub fn was_typing(&self) -> bool {
         self.typing
+    }
+
+    /// Whether the recording plays (see [`crate::playback`]).
+    pub fn playing(&self) -> bool {
+        self.playback.playing()
     }
 
     /// Whether a drag is creating, moving or resizing an annotation.

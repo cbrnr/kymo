@@ -75,6 +75,7 @@ pub fn key_accelerator(chord: Chord) -> Option<KeyAccelerator> {
         EguiKey::Delete => Some(Key::Named(NamedKey::Delete)),
         EguiKey::Escape => Some(Key::Named(NamedKey::Escape)),
         EguiKey::F10 => Some(Key::Named(NamedKey::F10)),
+        EguiKey::Space => character(" "),
         EguiKey::Plus => character("+"),
         EguiKey::Minus => character("-"),
         EguiKey::Equals => character("="),

@@ -1419,16 +1419,20 @@ impl KymoApp {
     }
 
     /// The actions of this frame's key presses, unless a text field has the keyboard. Esc
-    /// with a menu or popup open only closes it. While a window over the recording is
-    /// active, it has the keys without ⌘ (Ctrl), as the system's active window does, but Esc
-    /// (which closes it) and F10 (the menus').
+    /// with a menu or popup open only closes it, and Space picks from it. While a window over
+    /// the recording is active, it has the keys without ⌘ (Ctrl), as the system's active
+    /// window does, but Esc (which closes it) and F10 (the menus').
     fn key_actions(&self, ctx: &egui::Context) -> Vec<Action> {
         if ctx.text_edit_focused() || self.asking() {
             return Vec::new();
         }
         let window = self.windows.active().is_some();
-        let to_window = |action: Action, modifiers: egui::Modifiers| {
-            window && !modifiers.command && !matches!(action, Action::Deselect | Action::ShowMenu)
+        let ignored = |action: Action, modifiers: egui::Modifiers, repeat: bool| {
+            let to_window = window
+                && !modifiers.command
+                && !matches!(action, Action::Deselect | Action::ShowMenu);
+            // Holding Space plays or pauses once.
+            to_window || repeat && action == Action::TogglePlayback
         };
         // Esc in a text field: egui took the keyboard back before this frame's widgets.
         let popup = egui::Popup::is_any_open(ctx) || self.viewer().is_some_and(Viewer::was_typing);
@@ -1440,27 +1444,29 @@ impl KymoApp {
                         key,
                         pressed: true,
                         modifiers,
+                        repeat,
                         ..
                     } if self.menu_takes_keys() => self
                         .keymap
                         .egui_action(key, modifiers)
-                        .filter(|&a| !to_window(a, modifiers)),
+                        .filter(|&a| !ignored(a, modifiers, repeat)),
                     Event::Key {
                         key,
                         pressed: true,
                         modifiers,
+                        repeat,
                         ..
                     } => self
                         .keymap
                         .action(key, modifiers)
-                        .filter(|&a| !to_window(a, modifiers)),
+                        .filter(|&a| !ignored(a, modifiers, repeat)),
                     _ => None,
                 })
                 .collect()
         });
         actions
             .into_iter()
-            .filter(|&a| !(popup && a == Action::Deselect))
+            .filter(|&a| !(popup && matches!(a, Action::Deselect | Action::TogglePlayback)))
             .collect()
     }
 

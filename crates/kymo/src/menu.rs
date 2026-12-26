@@ -244,6 +244,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         role: Role::Plain,
         items: vec![
             a(Action::GoToTime),
+            a(Action::TogglePlayback),
             Item::Separator,
             a(Action::ToStart),
             a(Action::ToEnd),
