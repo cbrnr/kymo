@@ -297,11 +297,16 @@ impl NativeMenu {
     }
 
     /// The actions of the menu items chosen since the last call.
-    pub fn poll(&self) -> Vec<Action> {
-        self.events
-            .try_iter()
+    pub fn poll(&mut self) -> Vec<Action> {
+        let chosen: Vec<Action> = (self.events.try_iter())
             .filter_map(|id| self.actions.get(&id).copied())
-            .collect()
+            .collect();
+        // Choosing a checkable item flips its checkmark, also where nothing changes (the
+        // current one of several choices): the next update sets it again.
+        for action in &chosen {
+            self.shown.remove(action);
+        }
+        chosen
     }
 
     /// Enables, disables and checks items as `state` says; touches only what changed.

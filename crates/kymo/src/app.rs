@@ -1021,7 +1021,7 @@ impl KymoApp {
 
         let mut actions = self
             .native_menu
-            .as_ref()
+            .as_mut()
             .map(NativeMenu::poll)
             .unwrap_or_default();
         actions.extend(self.key_actions(&ctx));
