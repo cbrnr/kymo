@@ -26,6 +26,10 @@ const CURVE: f32 = 1.0;
 const EDGE_LIGHT: f32 = 0.4;
 /// Half the size of the play and pause symbols, in points.
 const SYMBOL: f32 = 5.0;
+/// Seconds in which a drum let go while turning slows down to about a third.
+const SLOWS: f32 = 0.5;
+/// The slowest it still turns by itself, in points per second.
+const RESTS: f32 = 8.0;
 /// Strips the surface is drawn in.
 const STEPS: usize = 48;
 
@@ -49,6 +53,27 @@ fn magnified(duration: f32, width: f32) -> f32 {
 /// minimap `width` points wide.
 pub fn seconds_per_point(duration: f32, width: f32) -> f32 {
     duration / (width * magnified(duration, width))
+}
+
+/// The drum turning on by itself after it was let go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coast {
+    /// In points of its front per second, positive to the right.
+    speed: f32,
+}
+
+impl Coast {
+    /// Let go at `speed` points per second; `None` if that is too slow to turn on.
+    pub fn new(speed: f32) -> Option<Coast> {
+        (speed.is_finite() && speed.abs() > RESTS).then_some(Coast { speed })
+    }
+
+    /// How many points it turns in the next `seconds`, and how it goes on, if it does.
+    pub fn advance(self, seconds: f32) -> (f32, Option<Coast>) {
+        let left = (-seconds / SLOWS).exp();
+        let turned = self.speed * SLOWS * (1.0 - left);
+        (turned, Coast::new(self.speed * left))
+    }
 }
 
 /// Draws the drum in `rect`, with `textures` over each other around it, each the whole

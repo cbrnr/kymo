@@ -43,7 +43,7 @@ use crate::types::TypeSettings;
 use crate::ui::axis::{self, Clock, WallClock};
 use crate::ui::calibrate::CALIBRATE_SCREEN;
 use crate::ui::dotted::{self, Dots};
-use crate::ui::drum;
+use crate::ui::drum::{self, Coast};
 use crate::ui::gpu::Gpu;
 use crate::ui::header::{
     AnnotationPanel, DescriptionField, HeaderSource, TypeWindows, description_field_id,
@@ -204,6 +204,10 @@ pub struct Viewer {
     playback_speed: Speed,
     /// Whether the pointer is over the drum, to play or pause with a click.
     drum_hovered: bool,
+    /// The drum turning on after it was let go, and where it left the window; whether the
+    /// press on it that goes on has stopped that, so it isn't a click.
+    drum_coast: Option<(Coast, f64)>,
+    drum_caught: bool,
     /// Tiles the last frame wanted that weren't cached.
     missing: usize,
     /// What channels are filtered with, the types' revision [`ViewState::signal`] follows
@@ -357,6 +361,8 @@ impl Viewer {
             playback: Playback::default(),
             playback_speed: Speed::default(),
             drum_hovered: false,
+            drum_coast: None,
+            drum_caught: false,
             missing: 0,
             filters: None,
             filters_at: None,

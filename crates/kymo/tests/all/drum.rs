@@ -7,10 +7,10 @@ use kymo::action::Action;
 use kymo::app::KymoApp;
 use kymo::playback::Speed;
 use kymo::settings::Settings;
-use kymo::ui::drum::{place, seconds_per_point};
+use kymo::ui::drum::{Coast, place, seconds_per_point};
 use kymo_testgen::TempFile;
 
-use crate::ui::{click, drag, ready, secondary_click, viewer, window_with_short_frames};
+use crate::ui::{click, drag, hover, ready, secondary_click, viewer, window_with_short_frames};
 
 /// The minimap shown, with the drum beside it, and where the drum is.
 fn with_drum(harness: &mut Harness<'_, KymoApp>) -> Rect {
@@ -114,9 +114,16 @@ fn a_drag_turns_it() {
     let file = TempFile::preset("edf+c-annotations");
     let mut harness = window_with_short_frames(file.path());
     let drum = with_drum(&mut harness);
+    // Without animations it stops where it is let go.
+    let settings = Settings {
+        animations: false,
+        ..harness.state().settings().clone()
+    };
+    harness.state_mut().set_settings(settings);
     let (from, to) = (drum.center(), drum.center() - vec2(60.0, 0.0));
     let start = viewer(&harness).view().start();
     drag(&mut harness, from, to);
+    harness.run_steps(30);
     let moved = viewer(&harness).view().start() - start;
     let width = viewer(&harness).layout().unwrap().traces.width();
     let duration = viewer(&harness).view().duration() as f32;
@@ -137,4 +144,86 @@ fn its_menu_has_the_speeds() {
     harness.run_steps(3);
     assert_eq!(harness.state().settings().playback_speed, Speed::X10);
     assert!(!viewer(&harness).playing());
+}
+
+/// However long the frames are, a drum let go turns equally far, ever slower.
+#[test]
+fn a_coast_slows_down_and_ends() {
+    let far = |seconds: f32| {
+        let (mut coast, mut far, mut last) = (Coast::new(-600.0), 0.0, f32::INFINITY);
+        while let Some(now) = coast {
+            let (turned, next) = now.advance(seconds);
+            assert!(turned < 0.0 && turned.abs() < last, "{turned}");
+            (coast, far, last) = (next, far + turned, turned.abs());
+        }
+        far
+    };
+    assert!((far(1.0 / 60.0) - far(1.0 / 120.0)).abs() < 1.0);
+    assert!((-300.0..-250.0).contains(&far(1.0 / 60.0)));
+    assert_eq!(Coast::new(2.0), None);
+}
+
+/// Let go while moving, the drum turns on and comes to rest; a click only stops it, and
+/// playback goes on once it rests.
+#[test]
+fn a_flick_turns_it_on_until_a_click() {
+    let file = TempFile::preset("edf+c-annotations");
+    let mut harness = window_with_short_frames(file.path());
+    let drum = with_drum(&mut harness);
+    let start = |h: &Harness<'_, KymoApp>| viewer(h).view().start();
+    let (from, to) = (drum.center(), drum.center() - vec2(40.0, 0.0));
+
+    drag(&mut harness, from, to);
+    let let_go = start(&harness);
+    harness.run_steps(10);
+    let on = start(&harness);
+    assert!(on > let_go);
+    click(&mut harness, drum.center());
+    harness.run_steps(2);
+    let stopped = start(&harness);
+    harness.run_steps(20);
+    assert_eq!(start(&harness), stopped);
+    assert!(!viewer(&harness).playing());
+
+    drag(&mut harness, from, to);
+    harness.run_steps(300);
+    let rest = start(&harness);
+    assert!(rest > stopped);
+    harness.run_steps(20);
+    assert_eq!(start(&harness), rest);
+
+    // At rest, a click plays; a flick back moves against it, then it plays on.
+    click(&mut harness, drum.center());
+    harness.run_steps(30);
+    assert!(viewer(&harness).playing());
+    let before = start(&harness);
+    drag(&mut harness, from, from + vec2(20.0, 0.0));
+    harness.run_steps(20);
+    assert!(start(&harness) < before);
+    harness.run_steps(250);
+    let later = start(&harness);
+    harness.run_steps(30);
+    assert!(viewer(&harness).playing() && start(&harness) > later);
+}
+
+/// Held still before it is let go, the drum stays where it is.
+#[test]
+fn held_still_it_does_not_turn_on() {
+    let file = TempFile::preset("edf+c-annotations");
+    let mut harness = window_with_short_frames(file.path());
+    let drum = with_drum(&mut harness);
+    let start = |h: &Harness<'_, KymoApp>| viewer(h).view().start();
+    let (from, to) = (drum.center(), drum.center() - vec2(40.0, 0.0));
+    let before = start(&harness);
+
+    hover(&mut harness, from);
+    harness.drag_at(from);
+    harness.step();
+    hover(&mut harness, to);
+    harness.run_steps(30);
+    let held = start(&harness);
+    assert!(held > before);
+    harness.drop_at(to);
+    harness.run_steps(30);
+    assert_eq!(start(&harness), held);
 }

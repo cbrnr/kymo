@@ -301,7 +301,9 @@ impl Viewer {
         }
         // Changes on their way (a zoom, a jump) arrive first, as a pan would cut them short.
         let changing = self.view.changing();
-        let held = changing || ui.input(|i| i.pointer.any_down() || i.modifiers.shift);
+        let held = changing
+            || self.drum_coast.is_some()
+            || ui.input(|i| i.pointer.any_down() || i.modifiers.shift);
         let start = self.view.start();
         let pixel = self.view.span() / f64::from(width_px.max(1));
         let speed = f64::from(self.playback_speed.factor());
@@ -373,7 +375,8 @@ impl Viewer {
         asked
     }
 
-    /// The drum's input: a click plays or pauses, a drag turns it, the traces following, and
+    /// The drum's input: a click plays or pauses, a drag turns it, the traces following (it
+    /// turns on for a moment if let go while moving, as animations play), and
     /// a right-click offers the playback speeds. Returns what the app is to do.
     fn turn_drum(
         &mut self,
@@ -389,16 +392,32 @@ impl Viewer {
         let label = if self.playing() { "Pause" } else { "Play" };
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, playable, label));
         self.drum_hovered = playable && response.hovered() && !response.dragged();
-        if playable && response.clicked() {
+        // A press anywhere stops the drum; on it, that is all it does unless it drags on.
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.drum_caught = self.drum_coast.take().is_some();
+        }
+        if playable && response.clicked() && !self.drum_caught {
             asked = Some(Action::TogglePlayback);
         }
+        // Later times come from the right.
+        let per_point = -drum::seconds_per_point(self.view.duration() as f32, width);
         if response.dragged_by(egui::PointerButton::Primary) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            let duration = self.view.duration();
-            let per_point = drum::seconds_per_point(duration as f32, width);
-            // Later times come from the right.
-            let moved = -response.drag_delta().x * per_point;
-            self.view.pan(f64::from(moved));
+            self.view
+                .pan(f64::from(response.drag_delta().x * per_point));
+        } else if response.drag_stopped_by(egui::PointerButton::Primary) && self.animations {
+            let speed = ui.input(|i| i.pointer.velocity().x);
+            self.drum_coast = Coast::new(speed).map(|coast| (coast, self.view.start()));
+        }
+        // Until the window moves in another way, or no further.
+        if let Some((coast, start)) = self.drum_coast.take()
+            && self.view.start() == start
+        {
+            let (turned, on) = coast.advance(ui.input(|i| i.stable_dt));
+            self.view.pan(f64::from(turned * per_point));
+            let now = self.view.start();
+            self.drum_coast = on.filter(|_| now != start).map(|coast| (coast, now));
+            ui.ctx().request_repaint();
         }
         response.context_menu(|ui| {
             ui.weak("Playback Speed");
