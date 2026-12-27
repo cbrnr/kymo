@@ -54,6 +54,8 @@ env:
   CARGO_TERM_COLOR: always
   # The oldest macOS Kymo.app runs on (its LSMinimumSystemVersion), for C code too.
   MACOSX_DEPLOYMENT_TARGET: "11.0"
+  # No debug info, which none of the files would have: builds faster, with smaller caches.
+  CARGO_PROFILE_RELEASE_DEBUG: "false"
   MACOS_IDENTITY: "Developer ID Application: CLEMENS BRUNNER (9UC2D22DW3)"
   MACOS_TEAM: 9UC2D22DW3
 
@@ -88,7 +90,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}-${{ matrix.os }}
-      # Strip symbols and debug info on macOS and Linux (MSVC keeps them in a .pdb anyway)
+      # Strip symbols on macOS and Linux (MSVC keeps them in a .pdb anyway)
       - run: cargo build --release --locked -p kymo --target ${{ matrix.target }}
         env:
           CARGO_PROFILE_RELEASE_STRIP: ${{ runner.os == 'Windows' && 'none' || 'symbols' }}
