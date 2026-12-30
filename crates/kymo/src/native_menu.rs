@@ -246,6 +246,7 @@ impl NativeMenu {
         // sends it a message to redraw the bar.
         #[allow(unsafe_code)]
         let _ = unsafe { self.menu.set_theme_for_hwnd(hwnd, bar) };
+        redraw_frame(hwnd);
     }
 
     /// Shows the menu bar on the window, or takes it off (its menus stay usable through
@@ -482,6 +483,33 @@ fn allow_dark_mode(hwnd: isize) {
             let allow: unsafe extern "system" fn(isize, bool) -> bool = std::mem::transmute(f);
             allow(hwnd, true);
         }
+    }
+}
+
+/// Redraws the frame of `hwnd` with its menu bar, in place of what muda does for a new theme:
+/// it posts messages that the window was activated and deactivated, ending with what it is
+/// then. The theme is first set while the window is hidden, and once it is shown and active
+/// the last of them would make it look inactive, and winit take it for that.
+#[cfg(windows)]
+fn redraw_frame(hwnd: isize) {
+    use windows_sys::Win32::Graphics::Gdi::{RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MSG, PM_REMOVE, PeekMessageW, WM_NCACTIVATE,
+    };
+    // SAFETY: `hwnd` is eframe's live window, on whose thread this runs; `MSG` is plain data,
+    // for which zeros are valid, and null stands for the whole window. Windows sends its own
+    // `WM_NCACTIVATE` and never posts it, so only muda's are taken from the queue.
+    #[allow(unsafe_code)]
+    unsafe {
+        let hwnd = hwnd as _;
+        let mut message: MSG = std::mem::zeroed();
+        while PeekMessageW(&mut message, hwnd, WM_NCACTIVATE, WM_NCACTIVATE, PM_REMOVE) != 0 {}
+        RedrawWindow(
+            hwnd,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            RDW_FRAME | RDW_INVALIDATE,
+        );
     }
 }
 
