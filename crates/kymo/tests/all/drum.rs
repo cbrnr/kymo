@@ -10,7 +10,9 @@ use kymo::settings::Settings;
 use kymo::ui::drum::{Coast, place, seconds_per_point};
 use kymo_testgen::{Spec, Tal, TempFile};
 
-use crate::ui::{click, drag, hover, ready, secondary_click, viewer, window_with_short_frames};
+use crate::ui::{
+    click, drag, hover, ready, secondary_click, step_until, viewer, window_with_short_frames,
+};
 
 /// The minimap shown, with the drum beside it, and where the drum is.
 fn with_drum(harness: &mut Harness<'_, KymoApp>) -> Rect {
@@ -24,15 +26,16 @@ fn with_drum(harness: &mut Harness<'_, KymoApp>) -> Rect {
     viewer(harness).layout().unwrap().drum.unwrap()
 }
 
-/// An hour with annotations of (onset, duration) in seconds.
+/// An hour with annotations of (onset, duration) in seconds, each with its own description.
 fn with_events(annotations: &[(f64, f64)]) -> TempFile {
     let mut spec = Spec::preset("edf+c-annotations").unwrap();
     spec.annotations = annotations
         .iter()
-        .map(|&(onset, duration)| Tal {
+        .enumerate()
+        .map(|(i, &(onset, duration))| Tal {
             onset,
             duration: Some(duration),
-            texts: vec!["event".into()],
+            texts: vec![format!("event {i}")],
         })
         .collect();
     TempFile::written(&spec)
@@ -42,6 +45,10 @@ fn with_events(annotations: &[(f64, f64)]) -> TempFile {
 fn colors(file: &TempFile) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
     let mut harness = window_with_short_frames(file.path());
     let drum = with_drum(&mut harness);
+    let grids = viewer(&harness).document().recording.grids().len();
+    step_until(&mut harness, "the signals", |app| {
+        app.viewer().unwrap().minimap().spreads_read() == grids
+    });
     harness.run_steps(30);
     let image = harness.render().unwrap();
     assert_eq!(harness.ctx.pixels_per_point(), 1.0);
@@ -94,8 +101,9 @@ fn stands_beside_the_minimap_as_high_or_is_left_out() {
 /// Its front shows what the minimap has at the middle of the window.
 #[test]
 fn its_front_is_the_middle_of_the_window() {
-    // The signals alone, as annotations are narrower than on the minimap.
-    let file = with_events(&[]);
+    // One after another, each many of the minimap's pixels long and in another color.
+    let minutes: Vec<_> = (0..60).map(|i| (f64::from(i) * 60.0, 60.0)).collect();
+    let file = with_events(&minutes);
     let mut harness = window_with_short_frames(file.path());
     ready(&mut harness);
     assert_eq!(viewer(&harness).layout().unwrap().drum, None);
