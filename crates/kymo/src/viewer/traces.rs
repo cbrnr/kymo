@@ -214,14 +214,17 @@ impl Viewer {
         }
         self.draw_names(&painter, &region, &slots, visuals);
         if let Some(rect) = region.drum {
-            let (window, duration) = (self.view.shown(), self.view.duration());
-            let front = (window.start + window.end) / 2.0 / duration;
-            let textures = self.minimap.textures();
-            let size = (duration as f32, traces.width());
-            drum::draw(ui.painter(), rect, textures, front as f32, size, visuals);
-            if self.drum_hovered {
-                drum::draw_symbol(ui.painter(), rect, self.playing());
-            }
+            let window = self.view.shown();
+            let front = (window.start + window.end) / 2.0;
+            let shown = drum::Shown {
+                signals: self.minimap.signals(),
+                store: &self.document.annotations,
+                legend: &self.legend,
+                view: &self.view,
+                front,
+                width: traces.width(),
+            };
+            drum::draw(ui.painter(), rect, &shown, visuals);
         }
         asked
     }
@@ -391,7 +394,6 @@ impl Viewer {
         let response = ui.interact(rect, id.with("drum"), Sense::click_and_drag());
         let label = if self.playing() { "Pause" } else { "Play" };
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, playable, label));
-        self.drum_hovered = playable && response.hovered() && !response.dragged();
         // A press anywhere stops the drum; on it, that is all it does unless it drags on.
         if ui.input(|i| i.pointer.any_pressed()) {
             self.drum_caught = self.drum_coast.take().is_some();
