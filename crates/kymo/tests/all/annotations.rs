@@ -5,7 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use kymo::annotations::AnnotationColor::{self, Palette};
 use kymo::annotations::{
-    COLORS, Legend, Mark, Marks, Span, marks, overview_marks, overview_under, span_y, under,
+    COLORS, Legend, Mark, Marks, Span, marks, overview_marks, overview_under, span_y,
+    surface_marks, under,
 };
 use kymo::view::ViewState;
 use kymo_core::testing::{MemData, single_grid};
@@ -444,6 +445,21 @@ proptest! {
         let want = overview_brute_force(&store, &legend, 600.0, width, &view);
         check(&marks, &want, width)?;
         prop_assert!(marks.labels.is_empty());
+    }
+
+    /// On an evenly spaced surface over the whole recording, the marks are the minimap's.
+    #[test]
+    fn surface_marks_are_the_overview_ones_where_times_are_even(
+        annotations in proptest::collection::vec(annotation(), 0..200),
+        width in 1..2000u32,
+        view in view(&recording()),
+    ) {
+        let store = AnnotationStore::from_data(annotations);
+        let legend = Legend::new(&store, false);
+        let x_at = |t: f64| t / 600.0 * f64::from(width);
+        let all = 0.0..f64::INFINITY;
+        let got = surface_marks(&store, &legend, all, width, x_at, |c| view.row_of(c));
+        prop_assert_eq!(got, overview_marks(&store, &legend, 600.0, width, &view));
     }
 
     /// The annotations under the pointer over the minimap are exactly the shown ones with

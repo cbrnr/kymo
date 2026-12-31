@@ -49,7 +49,7 @@ pub const MIN_WINDOW: f32 = 6.0;
 const EDGE_GRAB: f32 = 3.0;
 /// Opacity of annotation bands; higher than on the traces, as only the signals lie behind
 /// them.
-const BAND_ALPHA: f32 = 0.5;
+pub(crate) const BAND_ALPHA: f32 = 0.5;
 /// Opacity of the shade over what lies outside the window, and under the pointer or while
 /// the window is dragged; the width of the window's outline, in points.
 const SHADE_ALPHA: f32 = 0.55;
@@ -800,19 +800,22 @@ impl Minimap {
         self.levels_revision += 1;
     }
 
-    /// The textures of the whole recording that are drawn over each other: the signals, the annotations over the strip's height and those of
-    /// channels.
-    pub fn textures(&self) -> impl Iterator<Item = TextureId> {
-        let rows = !self.rows.is_empty();
-        let marks = rows && !self.row_marks.is_empty();
-        [
-            self.signal_texture.as_ref().filter(|_| rows),
-            self.texture.as_ref(),
-            self.row_texture.as_ref().filter(|_| marks),
-        ]
-        .into_iter()
-        .flatten()
-        .map(TextureHandle::id)
+    /// The texture of the signals' rows, over the whole recording.
+    pub fn signals(&self) -> Option<TextureId> {
+        let texture = self.signal_texture.as_ref();
+        texture
+            .filter(|_| !self.rows.is_empty())
+            .map(TextureHandle::id)
+    }
+
+    /// The textures of the whole recording that are drawn over each other: the signals, the
+    /// annotations over the strip's height and those of channels.
+    fn textures(&self) -> impl Iterator<Item = TextureId> {
+        let marks = !self.rows.is_empty() && !self.row_marks.is_empty();
+        let row_texture = self.row_texture.as_ref().filter(|_| marks);
+        let annotations = [self.texture.as_ref(), row_texture];
+        let annotations = annotations.into_iter().flatten().map(TextureHandle::id);
+        self.signals().into_iter().chain(annotations)
     }
 
     fn paint(&self, ui: &Ui, rect: Rect, window: Rect, hot: bool, resizing: bool) {

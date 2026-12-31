@@ -8,9 +8,11 @@ use kymo::app::KymoApp;
 use kymo::playback::Speed;
 use kymo::settings::Settings;
 use kymo::ui::drum::{Coast, place, seconds_per_point};
-use kymo_testgen::TempFile;
+use kymo_testgen::{Spec, Tal, TempFile};
 
-use crate::ui::{click, drag, hover, ready, secondary_click, viewer, window_with_short_frames};
+use crate::ui::{
+    click, drag, hover, ready, secondary_click, step_until, viewer, window_with_short_frames,
+};
 
 /// The minimap shown, with the drum beside it, and where the drum is.
 fn with_drum(harness: &mut Harness<'_, KymoApp>) -> Rect {
@@ -22,6 +24,64 @@ fn with_drum(harness: &mut Harness<'_, KymoApp>) -> Rect {
     harness.state_mut().set_settings(settings);
     harness.run_steps(3);
     viewer(harness).layout().unwrap().drum.unwrap()
+}
+
+/// An hour with annotations of (onset, duration) in seconds, each with its own description.
+fn with_events(annotations: &[(f64, f64)]) -> TempFile {
+    let mut spec = Spec::preset("edf+c-annotations").unwrap();
+    spec.annotations = annotations
+        .iter()
+        .enumerate()
+        .map(|(i, &(onset, duration))| Tal {
+            onset,
+            duration: Some(duration),
+            texts: vec![format!("event {i}")],
+        })
+        .collect();
+    TempFile::written(&spec)
+}
+
+/// The colors of the drum's pixels along its middle, and down its center from a pixel above.
+fn colors(file: &TempFile) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
+    let mut harness = window_with_short_frames(file.path());
+    let drum = with_drum(&mut harness);
+    let grids = viewer(&harness).document().recording.grids().len();
+    step_until(&mut harness, "the signals", |app| {
+        app.viewer().unwrap().minimap().spreads_read() == grids
+    });
+    harness.run_steps(30);
+    let image = harness.render().unwrap();
+    assert_eq!(harness.ctx.pixels_per_point(), 1.0);
+    let [left, top, right, bottom] =
+        [drum.left(), drum.top(), drum.right(), drum.bottom()].map(|v| v as u32);
+    let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+    let across = (left..right).map(|x| image.get_pixel(x, y).0).collect();
+    let down = (top - 1..bottom).map(|y| image.get_pixel(x, y).0).collect();
+    (across, down)
+}
+
+/// However much wider than in the minimap the recording is around it.
+#[test]
+fn events_are_a_pixel_wide_and_longer_annotations_as_long_as_they_are() {
+    let (bare, _) = colors(&with_events(&[]));
+    // At the front, the middle of the 20 s on screen, a pixel is 0.37 s.
+    let changed = |annotations: &[(f64, f64)]| {
+        let (across, _) = colors(&with_events(annotations));
+        let changed = across.iter().zip(&bare).enumerate();
+        let changed = changed.filter(|(_, (a, b))| a != b).map(|(i, _)| i);
+        changed.collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&[(10.0, 0.0)]), [11]);
+    assert_eq!(changed(&[(10.0, 1.0)]), [11, 12, 13]);
+}
+
+/// The minimap's topmost pixels are the line along its edge, so the drum starts below them.
+#[test]
+fn its_top_is_level_with_what_the_minimap_shows() {
+    let (_, down) = colors(&with_events(&[(10.0, 0.0)]));
+    assert_eq!(down[0], down[1]);
+    assert_ne!(down[1], down[2]);
+    assert!(down[2..].iter().all(|&c| c == down[2]), "{down:?}");
 }
 
 #[test]
@@ -41,7 +101,9 @@ fn stands_beside_the_minimap_as_high_or_is_left_out() {
 /// Its front shows what the minimap has at the middle of the window.
 #[test]
 fn its_front_is_the_middle_of_the_window() {
-    let file = TempFile::preset("edf+c-annotations");
+    // One after another, each many of the minimap's pixels long and in another color.
+    let minutes: Vec<_> = (0..60).map(|i| (f64::from(i) * 60.0, 60.0)).collect();
+    let file = with_events(&minutes);
     let mut harness = window_with_short_frames(file.path());
     ready(&mut harness);
     assert_eq!(viewer(&harness).layout().unwrap().drum, None);

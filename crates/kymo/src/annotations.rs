@@ -396,12 +396,47 @@ pub fn overview_marks(
     width_px: u32,
     view: &ViewState,
 ) -> Marks {
-    let mut merger = Merger::default();
     if width_px == 0 {
-        return merger.marks;
+        return Marks::default();
     }
+    let row_of = |c| view.row_of(c);
+    unlabeled(store.iter(), legend, row_of, |a| {
+        columns(0.0, duration, a, width_px)
+    })
+}
+
+/// The marks for `store`'s annotations in `time` on a surface `width_px` physical pixels
+/// wide where `x_at` gives a time's place (never falling, but not necessarily even, as on the
+/// drum) and `row_of` a channel's row, if it is shown, of the descriptions `legend` shows:
+/// merged as in [`marks`], without labels.
+pub fn surface_marks(
+    store: &AnnotationStore,
+    legend: &Legend,
+    time: Range<f64>,
+    width_px: u32,
+    x_at: impl Fn(f64) -> f64,
+    row_of: impl Fn(ChannelId) -> Option<usize>,
+) -> Marks {
+    if width_px == 0 {
+        return Marks::default();
+    }
+    unlabeled(store.query(time), legend, row_of, |a| {
+        columns_between(x_at(a.onset), x_at(a.end()), width_px)
+    })
+}
+
+/// The marks, without labels, for `annotations` (by onset) of the descriptions `legend`
+/// shows, over the columns `columns_of` gives (and whether they are a line) and the rows
+/// `row_of` gives.
+fn unlabeled<'s>(
+    annotations: impl Iterator<Item = &'s Annotation>,
+    legend: &Legend,
+    row_of: impl Fn(ChannelId) -> Option<usize>,
+    columns_of: impl Fn(&AnnotationData) -> (Range<u32>, bool),
+) -> Marks {
+    let mut merger = Merger::default();
     let mut spans = Vec::new();
-    for a in store.iter() {
+    for a in annotations {
         let Some(entry) = legend.of(&a.data).filter(|e| e.shown) else {
             continue;
         };
@@ -409,12 +444,12 @@ pub fn overview_marks(
         if spans_all(&a.data) {
             spans.push(Span::All);
         } else {
-            let rows = a.data.channels.iter().filter_map(|&c| view.row_of(c));
+            let rows = a.data.channels.iter().filter_map(|&c| row_of(c));
             spans.extend(rows.map(Span::Row));
             spans.sort();
             spans.dedup();
         }
-        let (columns, line) = columns(0.0, duration, &a.data, width_px);
+        let (columns, line) = columns_of(&a.data);
         for &span in &spans {
             merger.add(entry.color, span, &columns, line);
         }
@@ -601,8 +636,13 @@ fn columns(start: f64, span: f64, a: &AnnotationData, width_px: u32) -> (Range<u
     let width = f64::from(width_px);
     // As `ViewState::x_at`, to the bit.
     let x_at = |t: f64| (t - start) / span * width;
-    let x0 = x_at(a.onset);
-    let x1 = x_at(a.end());
+    columns_between(x_at(a.onset), x_at(a.end()), width_px)
+}
+
+/// The pixel columns of a mark from `x0` to `x1`, of `width_px` (`> 0`), and whether it is a
+/// line.
+fn columns_between(x0: f64, x1: f64, width_px: u32) -> (Range<u32>, bool) {
+    let width = f64::from(width_px);
     let first = column(x0, width_px - 1);
     if x1 - x0 < 1.0 {
         (first..first + 1, true)
